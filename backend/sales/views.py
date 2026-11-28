@@ -369,10 +369,11 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
                 total_refund_amount += line_total
 
             # Generate sequential return number: RET-<YYYYMMDD>-<0001>
-            today_str = timezone.now().strftime('%Y%m%d')
+            local_today = timezone.localdate()
+            today_str = local_today.strftime('%Y%m%d')
             daily_count = SalesReturn.objects.filter(
                 shop=shop,
-                created_at__date=timezone.now().date()
+                created_at__date=local_today
             ).count() + 1
             return_number = f"RET-{today_str}-{daily_count:04d}"
 
@@ -557,7 +558,7 @@ class PDChequeViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         Returns PENDING cheques due within the next 7 days:
         GET /api/sales/pd-cheques/upcoming/
         """
-        today = timezone.now().date()
+        today = timezone.localdate()
         next_week = today + timedelta(days=7)
 
         upcoming_cheques = self.get_queryset().filter(
@@ -608,7 +609,7 @@ class DashboardAnalyticsView(APIView):
         if not shop or not shop.is_active:
             raise PermissionDenied("Active shop membership required.")
 
-        today = timezone.now().date()
+        today = timezone.localdate()
 
         # Parse 'days' parameter (defaults to 1 for today's metrics)
         try:
@@ -790,7 +791,7 @@ class DashboardSummaryView(APIView):
             raise PermissionDenied("Active shop membership required.")
 
         perms = get_request_permissions(request)
-        today = timezone.now().date()
+        today = timezone.localdate()
         thirty_days_ago = today - timedelta(days=29)
 
         payload = {}
