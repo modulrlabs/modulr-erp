@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
+  BarChart3,
   CreditCard,
   FileText,
   LayoutDashboard,
@@ -56,6 +57,17 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Invoices',
     icon: FileText,
     anyOf: ['sales.view_all_invoices', 'sales.view_own_invoices'],
+  },
+  {
+    to: '/reports',
+    label: 'Reports',
+    icon: BarChart3,
+    anyOf: [
+      'dashboard.view_owner',
+      'dashboard.view_operational',
+      'dashboard.view_finance',
+      'dashboard.view_profit',
+    ],
   },
   {
     to: '/inventory',

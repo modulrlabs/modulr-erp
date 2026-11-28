@@ -15,6 +15,7 @@ import { DashboardPage } from './features/dashboard/DashboardPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
 import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
+import { ReportsPage } from './features/reports/ReportsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StaffPage } from './features/staff/StaffPage';
 import { getDefaultHomeRoute, useAuthStore } from './stores/authStore';
@@ -184,6 +185,20 @@ export const App: React.FC = () => {
                 }
               >
                 <Route path="/invoices" element={<InvoicesPage />} />
+              </Route>
+              <Route
+                element={
+                  <PermissionGuard
+                    anyOf={[
+                      'dashboard.view_owner',
+                      'dashboard.view_operational',
+                      'dashboard.view_finance',
+                      'dashboard.view_profit',
+                    ]}
+                  />
+                }
+              >
+                <Route path="/reports" element={<ReportsPage />} />
               </Route>
               <Route element={<PermissionGuard permission="inventory.view_products" />}>
                 <Route path="/inventory" element={<InventoryPage />} />

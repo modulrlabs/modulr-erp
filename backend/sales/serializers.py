@@ -291,10 +291,11 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
             # GENERATE SEQUENTIAL INVOICE NUMBER
             # Format: INV-<YYYYMMDD>-<0001>
             # ------------------------------------------------------------------
-            today_str = timezone.now().strftime('%Y%m%d')
+            local_today = timezone.localdate()
+            today_str = local_today.strftime('%Y%m%d')
             daily_count = Invoice.objects.filter(
                 shop=shop,
-                created_at__date=timezone.now().date()
+                created_at__date=local_today
             ).count() + 1
             invoice_number = f"INV-{today_str}-{daily_count:04d}"
 

@@ -400,3 +400,70 @@ export interface CsvImportResponse {
   updated: number;
   errors: string[];
 }
+
+export interface ReportPeriod {
+  date_from: string;
+  date_to: string;
+}
+
+export interface PaymentBreakdownItem {
+  payment_method: PaymentMethod;
+  invoice_count: number;
+  total_amount: string;
+  amount_paid: string;
+  credit_amount: string;
+}
+
+export interface DailySalesPoint {
+  date: string;
+  invoice_count: number;
+  net_sales: string;
+}
+
+export interface SalesSummaryReport {
+  period: ReportPeriod;
+  invoice_count: number;
+  gross_sales: string;
+  total_discount: string;
+  total_tax: string;
+  total_returns: string;
+  net_sales: string;
+  voided_count: number;
+  voided_amount: string;
+  total_cash_collected: string;
+  total_credit_issued: string;
+  payment_breakdown: PaymentBreakdownItem[];
+  daily_trend: DailySalesPoint[];
+}
+
+export interface DailyProfitPoint {
+  date: string;
+  net_revenue: string;
+  cogs: string;
+  gross_profit: string;
+  margin_pct: string;
+}
+
+export interface TopProductProfitItem {
+  product_id: string;
+  product_name: string;
+  sku: string;
+  units_sold: string;
+  net_revenue: string;
+  cogs: string;
+  gross_profit: string;
+  margin_pct: string;
+}
+
+export interface ProfitReport {
+  period: ReportPeriod;
+  net_revenue: string;
+  total_discount: string;
+  net_cogs: string;
+  gross_profit: string;
+  margin_pct: string;
+  daily_profit: DailyProfitPoint[];
+  top_products: TopProductProfitItem[];
+}
+
+export type ReportExportType = 'summary' | 'profit';
