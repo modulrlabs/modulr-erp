@@ -72,7 +72,7 @@ class PaginationFilteringAndSoftDeleteTests(APITestCase):
             cheque_number='CHQ-1001',
             bank_name='Commercial Bank',
             amount=Decimal('5000.00'),
-            due_date=timezone.now().date() + timedelta(days=2),
+            due_date=timezone.localdate() + timedelta(days=2),
             status=PDCheque.Status.PENDING,
         )
         res_upcoming = self.client.get('/api/sales/pd-cheques/upcoming/')
@@ -111,7 +111,7 @@ class PaginationFilteringAndSoftDeleteTests(APITestCase):
         self.assertEqual([p['name'] for p in res_ord.data['results']], ['Zeta High', 'Alpha Low'])
 
         # Invoice status & date filtering
-        today = timezone.now().date()
+        today = timezone.localdate()
         Invoice.objects.create(
             shop=self.shop,
             invoice_number='INV-OK-1',
