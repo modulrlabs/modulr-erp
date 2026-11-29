@@ -54,13 +54,13 @@ This document is the authoritative specification for **RBAC v2** defined in [`ba
 | `settings.manage_shop` | `ACTIVE` | Modify shop profile, feature flags, and `ShopSettings` |
 | `audit.view_all` | `ACTIVE` | View all shop-wide immutable audit log entries |
 | `audit.view_staff` | `ACTIVE` | View audit log entries for staff operational actions |
+| `purchasing.view` | `ACTIVE` | View suppliers, goods received notes (GRNs), and supplier payments |
+| `purchasing.manage` | `ACTIVE` | Create/edit suppliers, record GRNs, and pay suppliers |
 
 ### Reserved Phase-2 Permissions
 
 | Permission Code | Status | Description |
 | :--- | :--- | :--- |
-| `purchasing.view` | `RESERVED` | View supplier purchase orders and bills (Phase 2) |
-| `purchasing.manage` | `RESERVED` | Create and receive supplier purchase orders (Phase 2) |
 | `expenses.view` | `RESERVED` | View store operating expenses (Phase 2) |
 | `expenses.manage` | `RESERVED` | Record and categorize store operating expenses (Phase 2) |
 | `shifts.manage_own` | `RESERVED` | Open and close own POS cash register shift (Phase 2) |
