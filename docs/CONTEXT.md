@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / `v1.1.0` + Stage 3B):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), and Stage 3B Backend (Suppliers, GRNs, Supplier Payments in `backend/purchasing/`) are implemented.
+**Current Branch State (`dev` / `v1.1.0` + Stage 3B):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), and Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend) are implemented.
 
 ---
 
@@ -163,6 +163,7 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 | `/invoices` | `InvoicesPage` (+ `InvoiceDetailModal`) | `PermissionGuard` (`sales.view_*_invoices`) | — |
 | `/reports` | `ReportsPage` | `PermissionGuard` (`dashboard.view_owner/operational/finance/profit`) | — |
 | `/inventory` | `InventoryPage` (+ `CsvImportModal`) | `PermissionGuard` (`inventory.view_products`) | `INVENTORY_MANAGER` |
+| `/purchasing` | `PurchasingPage` (+ `NewGRNModal`, `SupplierPaymentModal`) | `PermissionGuard` (`purchasing.view` \| `purchasing.manage`) | — |
 | `/customers` | `CustomersPage` | `FeatureGuard('enable_credit_module')` + `PermissionGuard` | — |
 | `/cheques` | `ChequesPage` | `FeatureGuard('enable_credit_module')` + `PermissionGuard('cheques.view')` | — |
 | `/staff` | `StaffPage` | `PermissionGuard` (`staff.manage*`) | — |
@@ -205,9 +206,8 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B Backend (`purchasing`: Suppliers, GRNs with Weighted Average Cost, Supplier Payments).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`).
 - **Planned / Reserved (Phase 2+):**
-  - Stage 3B Frontend (Suppliers, GRNs, Supplier Payments UI)
   - Store Operating Expenses (`expenses.view`, `expenses.manage`)
   - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)
   - Dedicated Stock Valuation & Movement Export Reports (`reports.view_sales`, `reports.view_stock`)
