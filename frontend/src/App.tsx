@@ -15,6 +15,7 @@ import { DashboardPage } from './features/dashboard/DashboardPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
 import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
+import { PurchasingPage } from './features/purchasing/PurchasingPage';
 import { ReportsPage } from './features/reports/ReportsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StaffPage } from './features/staff/StaffPage';
@@ -202,6 +203,13 @@ export const App: React.FC = () => {
               </Route>
               <Route element={<PermissionGuard permission="inventory.view_products" />}>
                 <Route path="/inventory" element={<InventoryPage />} />
+              </Route>
+              <Route
+                element={
+                  <PermissionGuard anyOf={['purchasing.view', 'purchasing.manage']} />
+                }
+              >
+                <Route path="/purchasing" element={<PurchasingPage />} />
               </Route>
               <Route element={<FeatureGuard feature="enable_credit_module" />}>
                 <Route

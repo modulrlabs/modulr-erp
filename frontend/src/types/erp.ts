@@ -467,3 +467,99 @@ export interface ProfitReport {
 }
 
 export type ReportExportType = 'summary' | 'profit';
+
+export interface Supplier {
+  id: number;
+  public_id: string;
+  name: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  address: string;
+  total_payable_balance: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreateSupplierPayload {
+  name: string;
+  contact_person?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+}
+
+export type UpdateSupplierPayload = Partial<CreateSupplierPayload>;
+
+export type GRNPaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CHEQUE' | 'CREDIT';
+
+export interface GRNItem {
+  id: number;
+  public_id: string;
+  product: number;
+  product_name: string;
+  product_barcode: string;
+  quantity: string;
+  unit_cost: string;
+  line_total: string;
+}
+
+export interface GRN {
+  id: number;
+  public_id: string;
+  grn_number: string;
+  supplier: number;
+  supplier_public_id: string;
+  supplier_name: string;
+  supplier_invoice_number: string;
+  received_by: number;
+  received_by_name: string;
+  received_date: string;
+  total_amount: string;
+  amount_paid: string;
+  credit_amount: string;
+  payment_method: GRNPaymentMethod;
+  notes: string;
+  items: GRNItem[];
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface CreateGRNPayload {
+  supplier: number;
+  supplier_invoice_number?: string;
+  received_date?: string;
+  payment_method: GRNPaymentMethod;
+  amount_paid?: string | null;
+  notes?: string;
+  items: {
+    product_id: number;
+    quantity: string;
+    unit_cost: string;
+  }[];
+}
+
+export type SupplierPaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CHEQUE';
+
+export interface SupplierPayment {
+  id: number;
+  public_id: string;
+  supplier: number;
+  supplier_public_id: string;
+  supplier_name: string;
+  amount_paid: string;
+  payment_method: SupplierPaymentMethod;
+  reference_number: string;
+  notes: string;
+  paid_by: number;
+  paid_by_name: string;
+  created_at: string;
+}
+
+export interface CreateSupplierPaymentPayload {
+  supplier: number;
+  amount_paid: string;
+  payment_method: SupplierPaymentMethod;
+  reference_number?: string;
+  notes?: string;
+}

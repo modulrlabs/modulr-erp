@@ -70,7 +70,12 @@ def api_root_view(request):
                 "credit_payments": "/api/sales/credit-payments/",
                 "pd_cheques": "/api/sales/pd-cheques/",
                 "upcoming_cheques": "/api/sales/pd-cheques/upcoming/",
-            }
+            },
+            "purchasing": {
+                "suppliers": "/api/purchasing/suppliers/",
+                "grns": "/api/purchasing/grns/",
+                "payments": "/api/purchasing/payments/",
+            },
         }
     })
 
@@ -88,4 +93,5 @@ urlpatterns = [
     path('api/dashboard/summary/', DashboardSummaryView.as_view(), name='dashboard-summary'),
     path('api/inventory/', include('inventory.urls')),
     path('api/sales/', include('sales.urls')),
+    path('api/purchasing/', include('purchasing.urls')),
 ]

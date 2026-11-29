@@ -1,0 +1,213 @@
+# Modulr ERP — Project & Architecture Context (`docs/CONTEXT.md`)
+
+**Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
+**Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
+**Current Branch State (`dev` / `v1.1.0` + Stage 3B):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), and Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend) are implemented.
+
+---
+
+## 1. Tech Stack
+
+### Backend (`backend/`)
+- **Framework:** Python 3.13, Django 6.1.3, Django REST Framework 3.18.3
+- **Auth & Security:** `djangorestframework_simplejwt` 5.5.1, `django-axes` 9.0.0, `argon2-cffi` 25.1.0, `django-cors-headers` 4.9.0
+- **Filtering & API Docs:** `django-filter` 26.2, `drf-spectacular` 0.30.0 (OpenAPI 3.0 / Swagger / ReDoc)
+- **Database:** PostgreSQL (`psycopg2-binary` 2.9.13) in production/local (`USE_POSTGRES`), SQLite fallback in CI
+- **Quality & Security Tooling:** `ruff` 0.17.6, `bandit` 1.9.4, `pip-audit` 2.10.1
+
+### Frontend (`frontend/`)
+- **Framework:** React 19.3.1, TypeScript ~6.0.3, Vite 8.3.x
+- **Styling & Icons:** Tailwind CSS 4.3.5 (`@tailwindcss/vite`), `lucide-react` 1.79.0
+- **State & Data Fetching:** Zustand 5.1.0 (in-memory auth/RBAC state), TanStack Query (`@tanstack/react-query` 5.108.4), Axios 1.21.1
+- **Routing & Math:** `react-router-dom` 7.18.7, `decimal.js` 10.6.0 (`ROUND_HALF_UP` LKR precision)
+
+---
+
+## 2. Repository Structure
+
+```text
+businezz-erp/
+├── .github/workflows/ci.yml       # Ruff, Bandit, pip-audit, Django test suite
+├── ARCHITECTURE.md                # High-level multi-tenant architectural design
+├── docs/
+│   ├── CONTEXT.md                 # This file — full engineering & feature context
+│   └── PERMISSIONS.md             # Authoritative RBAC v2 registry & 5-role matrix
+├── backend/
+│   ├── pyproject.toml             # Ruff lint rules (py313, line-length 120)
+│   ├── requirements.txt           # Production Python dependencies
+│   ├── requirements-dev.txt       # Ruff, Bandit, pip-audit
+│   ├── config/
+│   │   ├── settings.py            # DRF, SimpleJWT, Axes, CORS/CSRF, Asia/Colombo TZ
+│   │   └── urls.py                # Root API routing + /api/docs/, /api/redoc/
+│   ├── core/                      # Tenancy, Auth, RBAC v2, Staff, ShopSettings, AuditLog
+│   ├── inventory/                 # Categories, Products, StockMovement ledger, CSV import
+│   ├── purchasing/                # Suppliers, GRNs (Weighted Avg Cost), SupplierPayments
+│   └── sales/                     # Customers, Invoices, Returns, CreditPayments, PDCheques, Reports
+└── frontend/
+    ├── package.json
+    └── src/
+        ├── App.tsx                # Session restore, focus auth sync, route guards
+        ├── index.css              # Tailwind v4 + @media print 80mm thermal receipt CSS
+        ├── types/erp.ts           # Strict TypeScript contracts matching DRF serializers
+        ├── lib/money.ts           # decimal.js money/quantity helpers & formatLKR()
+        ├── api/                   # apiClient (Axios interceptors), inventory.ts, sales.ts
+        ├── stores/authStore.ts    # Memory-only accessToken, permissions[], home routing
+        ├── hooks/                 # usePermission, useOnline, useIdleTimeout (15m)
+        ├── components/            # Layout, Guards (Protected/Permission/Feature), Can
+        └── features/              # auth, dashboard, pos, invoices, inventory, customers, cheques, staff, settings, reports
+```
+
+---
+
+## 3. Core Architecture & Security Rules
+
+### A. Row-Level Multi-Tenancy & Public UUIDs
+- **Root Tenant Boundary:** `core.models.Shop` (`public_id`, `is_active`, `enable_credit_module`, `enable_whatsapp_alerts`).
+- **Model Isolation:** Business models inherit `core.models.ShopAwareModel` (provides `public_id` UUID, `shop` FK, `created_at`, `updated_at`).
+- **ViewSet Isolation:** ViewSets use `core.mixins.ShopScopedViewSetMixin`, which:
+  1. Verifies `request.user.is_authenticated` and `user.shop.is_active` (`403` otherwise).
+  2. Filters `get_queryset()` by `shop=request.user.shop` (and `is_deleted=False` for soft-delete models).
+  3. Injects `shop=request.user.shop` on `perform_create()`.
+  4. Sets `lookup_field = 'public_id'` so detail/action URLs always use UUIDs (never sequential integer IDs).
+
+### B. Authentication & Session Security
+- **Custom JWT Auth:** `core.authentication.ShopJWTAuthentication` loads `User.objects.select_related('shop__settings')` on every request and rejects inactive users or suspended shops immediately.
+- **Token Storage (XSS-Safe):**
+  - **Access Token:** Short-lived (`10` minutes), stored **only in memory** inside `useAuthStore` (never written to `localStorage` or `sessionStorage`).
+  - **Refresh Token:** Long-lived (`7` days, rotating + blacklisted after rotation), stored in an `HttpOnly` cookie (`/api/auth/token/refresh/`). Cookie endpoints enforce `X-Requested-With: XMLHttpRequest` CSRF protection.
+- **Brute-Force Protection (`django-axes`):** Locks out after `5` failed login attempts (`['username', 'ip_address']`) for `15` minutes.
+- **Forced Password Change:** Staff created or password-reset by an Owner/Manager have `must_change_password=True`; `EnforcePasswordChange` blocks all non-auth-lifecycle endpoints with `403` (`code: "password_change_required"`), and the frontend redirects to `/change-password`.
+- **Frontend Idle Timeout:** `useIdleTimeout` automatically logs out and redirects to `/login` after `15` minutes of inactivity.
+
+### C. RBAC v2 & Modular Feature Flags
+See [docs/PERMISSIONS.md](PERMISSIONS.md) for the complete permission table and 5-role matrix.
+- **5 Roles (`ROLE_HIERARCHY`):** `OWNER` (100), `MANAGER` (80), `INVENTORY_MANAGER` (60), `ACCOUNTANT` (60, strictly read-only), `CASHIER` (40).
+- **Live Permission Evaluation:** `core.rbac.get_effective_permissions(user)` computes effective `module.action` permissions from DB state (`User.role` + `ShopSettings` manager delegation toggles + `Shop.enable_credit_module`).
+- **ShopSettings Manager Toggles:**
+  - `managers_can_edit_products` -> `inventory.manage_products`
+  - `managers_can_view_cost_price` -> `inventory.view_cost_price`
+  - `managers_can_view_profit` -> `dashboard.view_profit`
+  - `managers_can_manage_purchasing` -> `purchasing.manage`
+  - `managers_can_manage_cashiers` -> `staff.manage_cashiers_only`
+- **Feature-Flag Gating:** When `shop.enable_credit_module` is `False`, all `credit.*` and `cheques.*` permissions are stripped server-side for every role (including `OWNER`), and frontend routes/nav links are gated via `FeatureGuard`.
+
+### D. Financial Precision, Tax & Immutability
+- **Zero Floating-Point Money Math:** Backend uses Python `Decimal` (`ROUND_HALF_UP`); frontend uses `decimal.js` via `frontend/src/lib/money.ts` (`parseMoney`, `parseQuantity`, `formatLKR`, `sumMoney`, `multiplyMoney`, `subtractMoney`). Never use JS `Number` or `parseFloat` for currency/quantities.
+- **Tax & Discount Rules:** `ShopSettings` configures `tax_mode` (`NONE`, `INCLUSIVE`, `EXCLUSIVE`), `tax_rate_pct`, `tax_label`, and `cashier_max_discount_pct`. Checkout snapshots tax configuration onto each `Invoice` so subsequent settings edits never alter historical bills.
+- **Cost Snapshots:** `InvoiceItem.cost_price_at_sale` and `SalesReturnItem.cost_price_at_sale` freeze wholesale cost at checkout time for historical gross profit/COGS reports.
+- **Idempotent POS Checkout:** `POST /api/sales/invoices/` accepts an `Idempotency-Key` header (`unique_shop_idempotency_key` constraint) to prevent duplicate invoices on network retries.
+- **Immutable Audit & Ledgers:**
+  - `AuditLog`, `StockMovement`, and `Invoice` forbid `UPDATE`/`DELETE` at the model/queryset/viewset level.
+  - Invoices are reversed only via `POST /api/sales/invoices/{public_id}/void/` or `POST /api/sales/invoices/{public_id}/return/` (restoring stock and reversing customer credit debt).
+  - `Category`, `Product`, and `Customer` use `SoftDeleteModelMixin` + `SoftDeleteViewSetMixin` (`DELETE` sets `is_deleted=True`, `/restore/` restores; deleting a customer with `total_credit_balance > 0` returns `400`).
+
+### E. Timezone Discipline (`Asia/Colombo`)
+- `settings.py` sets `TIME_ZONE = 'Asia/Colombo'` (`UTC+05:30`) and `USE_TZ = True`.
+- PostgreSQL `created_at__date` queries evaluate in `Asia/Colombo` local time.
+- **Rule:** Always use `timezone.localdate()` (backend Python/tests) and local calendar date helpers (frontend) instead of `timezone.now().date()` or `.toISOString().slice(0, 10)` to avoid `00:00–05:30 IST` midnight mismatches.
+
+---
+
+## 4. Backend API Reference
+
+Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, `?page=`, `?page_size=` up to `100`) across list endpoints and `/api/sales/pd-cheques/upcoming/`. Interactive docs are served at `/api/docs/` (Swagger) and `/api/redoc/`.
+
+### Auth, Staff, Settings & Audit (`core`)
+- `POST /api/auth/register/` — Register a new shop + initial `OWNER`
+- `POST /api/auth/login/` — Obtain in-memory `access` token, HttpOnly refresh cookie, `user`, `shop`, `permissions[]`, `must_change_password`
+- `POST /api/auth/token/refresh/` — Rotate refresh cookie and return fresh `access` token (`X-Requested-With` required)
+- `POST /api/auth/logout/` — Blacklist refresh token and clear cookie
+- `GET /api/auth/me/` — Current user, normalized shop + feature flags, live `permissions[]`, `must_change_password`
+- `POST /api/auth/change-password/` — Update password and clear `must_change_password`
+- `GET, POST /api/staff/` | `GET, PATCH /api/staff/{public_id}/` — Staff list/create/role update (`username` immutable; `DELETE` returns `405`; race-safe last-`OWNER` lock)
+- `POST /api/staff/{public_id}/deactivate/` | `/reactivate/` | `/reset-password/`
+- `GET, PATCH /api/core/shop-settings/` — Tax, cashier discount cap, and manager delegation toggles (`settings.manage_shop`)
+- `GET /api/core/audit-logs/` — Immutable audit log viewer (`audit.view_all` or `audit.view_staff`; filters: `action`, `actor__public_id`, `date_from`, `date_to`, `search`)
+
+### Inventory (`inventory`)
+- `GET, POST /api/inventory/categories/` | `GET, PATCH, DELETE /api/inventory/categories/{public_id}/` | `POST .../restore/`
+- `GET, POST /api/inventory/products/` | `GET, PATCH, DELETE /api/inventory/products/{public_id}/` | `POST .../restore/` (supports `?search=`, `?category=`, `?low_stock=true`, `?ordering=`)
+- `GET /api/inventory/products/by-barcode/?code=<barcode>`
+- `POST /api/inventory/products/{public_id}/adjust-stock/` (`inventory.adjust_stock`)
+- `POST /api/inventory/products/upload-csv/` (`multipart/form-data` with `file`; columns: `name, barcode, category, cost_price, selling_price, stock_quantity, reorder_level`)
+
+### Purchasing, GRNs & Supplier Payables (`purchasing`)
+- `GET, POST /api/purchasing/suppliers/` | `GET, PATCH, DELETE /api/purchasing/suppliers/{public_id}/` | `POST .../restore/` (`?has_payable=true`, `?search=`, `?ordering=`; blocks deletion when `total_payable_balance > 0`)
+- `GET, POST /api/purchasing/grns/` | `GET /api/purchasing/grns/{public_id}/` (`?supplier=<uuid>`, `?payment_method=`, `?date_from=`, `?date_to=`, `?search=`; atomic Weighted Average `Product.cost_price` update, `StockMovement` `PURCHASE` ledger entry, and `Supplier.total_payable_balance` update; `DELETE` returns `405`)
+- `GET, POST /api/purchasing/payments/` | `GET /api/purchasing/payments/{public_id}/` (`?supplier=<uuid>`, `?payment_method=`, `?date_from=`, `?date_to=`; validates `0 < amount_paid <= total_payable_balance`; `DELETE` returns `405`)
+
+### Sales, Credit, Cheques, Dashboard & Reports (`sales`)
+- `GET /api/dashboard/summary/` — Role-tailored summary returning only permitted sections (`operational`, `profit`, `cashier`, `inventory`, `finance`)
+- `GET /api/sales/dashboard/` — Legacy/analytics endpoint (`dashboard.view_owner`)
+- `GET, POST /api/sales/invoices/` | `GET /api/sales/invoices/{public_id}/` (`?status=`, `?payment_method=`, `?date_from=`, `?date_to=`, `?search=`, `?ordering=`; `DELETE` returns `405`)
+- `POST /api/sales/invoices/{public_id}/void/` (`sales.void_invoice`)
+- `POST /api/sales/invoices/{public_id}/return/` (`sales.return_invoice`)
+- `GET, POST /api/sales/customers/` | `GET, PATCH, DELETE /api/sales/customers/{public_id}/` | `POST .../restore/` (`?has_credit=true`, `?search=`, `?ordering=`)
+- `GET, POST /api/sales/credit-payments/` (`CASH`, `BANK_TRANSFER`, `CHEQUE`)
+- `GET, POST /api/sales/pd-cheques/` | `GET, PATCH, DELETE /api/sales/pd-cheques/{public_id}/` | `GET /api/sales/pd-cheques/upcoming/` (7-day `PENDING` alerts)
+- `GET /api/sales/reports/summary/` — Aggregated net/gross sales, discounts, tax, returns, voided totals, payment breakdown, daily trend (`?date_from=&date_to=`)
+- `GET /api/sales/reports/profit/` — Net revenue, net COGS (from `cost_price_at_sale`), gross profit, margin %, daily profit trend, top products (`?limit=20`, max `100`)
+- `GET /api/sales/reports/export/` — Formula-injection-escaped CSV export (`?report_type=summary|profit&date_from=&date_to=`)
+
+---
+
+## 5. Frontend Routes & Features (`frontend/src/`)
+
+| Route | Component | Access Guard | Role Default Home |
+| :--- | :--- | :--- | :--- |
+| `/login`, `/register` | `LoginPage`, `RegisterShopPage` | `PublicOnlyRoute` | — |
+| `/change-password` | `ChangePasswordPage` | `ProtectedRoute` | Forced if `mustChangePassword` |
+| `/forbidden` | `ForbiddenPage` | `ProtectedRoute` | — |
+| `/dashboard` | `DashboardPage` | `PermissionGuard` (`dashboard.*`) | `OWNER`, `MANAGER`, `ACCOUNTANT` |
+| `/pos` | `PosCheckoutPage` | `PermissionGuard` (`sales.pos_checkout`) | `CASHIER` |
+| `/invoices` | `InvoicesPage` (+ `InvoiceDetailModal`) | `PermissionGuard` (`sales.view_*_invoices`) | — |
+| `/reports` | `ReportsPage` | `PermissionGuard` (`dashboard.view_owner/operational/finance/profit`) | — |
+| `/inventory` | `InventoryPage` (+ `CsvImportModal`) | `PermissionGuard` (`inventory.view_products`) | `INVENTORY_MANAGER` |
+| `/purchasing` | `PurchasingPage` (+ `NewGRNModal`, `SupplierPaymentModal`) | `PermissionGuard` (`purchasing.view` \| `purchasing.manage`) | — |
+| `/customers` | `CustomersPage` | `FeatureGuard('enable_credit_module')` + `PermissionGuard` | — |
+| `/cheques` | `ChequesPage` | `FeatureGuard('enable_credit_module')` + `PermissionGuard('cheques.view')` | — |
+| `/staff` | `StaffPage` | `PermissionGuard` (`staff.manage*`) | — |
+| `/settings` | `SettingsPage` | `PermissionGuard` (`settings.manage_shop` / `audit.view_*`) | — |
+
+Key UI conventions:
+- **Tablet/Phone-first:** Minimum `44px` (`min-h-[44px]`) touch targets; responsive card lists on mobile (`md:hidden`) and tables on desktop (`hidden md:block`).
+- **Offline Guard:** `useOnline()` renders an offline banner in `Layout.tsx` and disables POS checkout submission while disconnected.
+- **Thermal Printing:** `index.css` styles `#printable-receipt` for `80mm` thermal receipts and `Layout.tsx` applies `print:hidden` to navigation chrome.
+- **Permission Refresh:** `App.tsx` runs a `['auth', 'me']` TanStack Query with `refetchOnWindowFocus: true`, and `client.ts` triggers `syncAuthMe()` in the background on `403` responses.
+
+---
+
+## 6. Local Development & Quality Gates
+
+### Backend (`cd backend`)
+```powershell
+# Activate venv and run server
+.venv\Scripts\python.exe manage.py migrate
+.venv\Scripts\python.exe manage.py runserver
+
+# CI Quality & Security Gates
+.venv\Scripts\ruff.exe check .
+.venv\Scripts\bandit.exe -r . -x "./.venv,./venv,*/tests*.py,*/test_*.py"
+.venv\Scripts\pip-audit.exe -r requirements.txt
+.venv\Scripts\python.exe manage.py test
+```
+*(In bash/CI, replace `.venv\Scripts\...` with standard activated commands: `ruff check .`, `bandit -r . -x "./.venv,./venv,*/tests*.py,*/test_*.py"`, `pip-audit -r requirements.txt`, `python manage.py test`.)*
+
+### Frontend (`cd frontend`)
+```powershell
+npm install
+npm run dev
+npx tsc --noEmit
+npm run lint
+npm run build
+```
+
+---
+
+## 7. Roadmap Status
+
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`).
+- **Planned / Reserved (Phase 2+):**
+  - Store Operating Expenses (`expenses.view`, `expenses.manage`)
+  - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)
+  - Dedicated Stock Valuation & Movement Export Reports (`reports.view_sales`, `reports.view_stock`)

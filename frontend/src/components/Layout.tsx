@@ -10,6 +10,7 @@ import {
   Settings,
   ShoppingCart,
   Store,
+  Truck,
   User,
   UserCog,
   Users,
@@ -74,6 +75,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Inventory',
     icon: Package,
     permission: 'inventory.view_products',
+  },
+  {
+    to: '/purchasing',
+    label: 'Purchasing',
+    icon: Truck,
+    anyOf: ['purchasing.view', 'purchasing.manage'],
   },
   {
     to: '/customers',

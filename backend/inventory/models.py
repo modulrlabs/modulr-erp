@@ -145,6 +145,7 @@ class StockMovement(ShopAwareModel):
         SALE = 'SALE', 'Sale'
         VOID_RESTORE = 'VOID_RESTORE', 'Void Restoration'
         SALES_RETURN = 'SALES_RETURN', 'Sales Return'
+        PURCHASE = 'PURCHASE', 'Purchase (GRN)'
         CSV_IMPORT = 'CSV_IMPORT', 'CSV Import'
         INITIAL_STOCK = 'INITIAL_STOCK', 'Initial Stock'
         ADJUSTMENT = 'ADJUSTMENT', 'Stock Adjustment'
