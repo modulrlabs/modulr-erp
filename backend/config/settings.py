@@ -71,6 +71,7 @@ INSTALLED_APPS = [
     'core',
     'inventory',
     'sales',
+    'purchasing',
 ]
 
 # Custom User Model for SaaS Multi-tenancy

@@ -54,6 +54,9 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
     'staff.manage_cashiers_only': 'Create, update, and deactivate CASHIER accounts only',
     # Settings
     'settings.manage_shop': 'Modify shop profile, feature flags, and ShopSettings',
+    # Purchasing & Suppliers
+    'purchasing.view': 'View suppliers, goods received notes (GRNs), and supplier payments',
+    'purchasing.manage': 'Create/edit suppliers, record GRNs, and pay suppliers',
     # Audit Logs
     'audit.view_all': 'View all shop-wide immutable audit log entries',
     'audit.view_staff': 'View audit log entries for staff operational actions',
@@ -63,8 +66,6 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
 # Reserved Phase-2 Permissions (unbuilt modules; documented for roadmap parity)
 # ------------------------------------------------------------------------------
 RESERVED_PERMISSION_DESCRIPTIONS: dict[str, str] = {
-    'purchasing.view': 'View supplier purchase orders and bills (Phase 2)',
-    'purchasing.manage': 'Create and receive supplier purchase orders (Phase 2)',
     'expenses.view': 'View store operating expenses (Phase 2)',
     'expenses.manage': 'Record and categorize store operating expenses (Phase 2)',
     'shifts.manage_own': 'Open and close own POS cash register shift (Phase 2)',
@@ -142,9 +143,11 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'inventory.view_cost_price',
         'inventory.adjust_stock',
         'inventory.csv_import',
+        'purchasing.view',
+        'purchasing.manage',
         'dashboard.view_inventory',
     }),
-    # ACCOUNTANT is STRICTLY VIEW-ONLY across financial, ledger, cheque, and audit views.
+    # ACCOUNTANT is STRICTLY VIEW-ONLY across financial, ledger, cheque, purchasing, and audit views.
     'ACCOUNTANT': frozenset({
         'sales.view_all_invoices',
         'inventory.view_products',
@@ -152,6 +155,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'credit.view_customers',
         'credit.view_ledger',
         'cheques.view',
+        'purchasing.view',
         'dashboard.view_profit',
         'dashboard.view_finance',
         'audit.view_all',
