@@ -13,12 +13,15 @@ from core.audit import log_audit_event
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
 from core.permissions import HasPermission
 
-from .filters import ProductFilter
-from .models import Category, Product, StockMovement
+from .filters import ProductBatchFilter, ProductFilter, StockAdjustmentFilter
+from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement
 from .serializers import (
     CategorySerializer,
+    ProductBatchSerializer,
     ProductCSVUploadSerializer,
     ProductSerializer,
+    StockAdjustmentCreateSerializer,
+    StockAdjustmentSerializer,
 )
 
 
@@ -414,3 +417,67 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
             "updated": updated_count,
             "errors": errors,
         }, status=status.HTTP_200_OK if not errors else status.HTTP_207_MULTI_STATUS)
+
+
+class ProductBatchViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Read-only FEFO batch & expiry tracker (`/api/inventory/batches/`).
+    - Allowed: OWNER, INVENTORY_MANAGER, ACCOUNTANT (read-only), and MANAGER when
+      `managers_can_edit_products` or `managers_can_view_cost_price` is enabled.
+    - Denied (403): CASHIER.
+    """
+
+    queryset = ProductBatch.objects.all().select_related('product', 'grn_item')
+    serializer_class = ProductBatchSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    filterset_class = ProductBatchFilter
+    search_fields = ['batch_number', 'product__name', 'product__barcode']
+    ordering_fields = ['expiry_date', 'quantity_remaining', 'created_at']
+    action_permissions = {
+        'list': ('inventory.manage_products', 'inventory.view_cost_price'),
+        'retrieve': ('inventory.manage_products', 'inventory.view_cost_price'),
+    }
+
+
+class StockAdjustmentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    Immutable stock adjustments (`/api/inventory/adjustments/`).
+    - Read: OWNER, INVENTORY_MANAGER, ACCOUNTANT, and permitted MANAGER.
+    - Create: OWNER, INVENTORY_MANAGER, and MANAGER (`managers_can_edit_products`).
+    - Delete/Update: Blocked (405 Method Not Allowed).
+    """
+
+    queryset = StockAdjustment.objects.all().select_related('product', 'batch', 'adjusted_by')
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    filterset_class = StockAdjustmentFilter
+    search_fields = ['product__name', 'reason', 'batch__batch_number']
+    ordering_fields = ['created_at', 'quantity_change']
+    ordering = ['-created_at']
+    http_method_names = ['get', 'post', 'delete', 'head', 'options']
+    action_permissions = {
+        'list': ('inventory.manage_products', 'inventory.view_cost_price'),
+        'retrieve': ('inventory.manage_products', 'inventory.view_cost_price'),
+        'create': 'inventory.manage_products',
+        'destroy': 'inventory.manage_products',
+    }
+
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return StockAdjustmentCreateSerializer
+        return StockAdjustmentSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = StockAdjustmentCreateSerializer(
+            data=request.data,
+            context={'request': request},
+        )
+        serializer.is_valid(raise_exception=True)
+        adjustment = serializer.save()
+        response_serializer = StockAdjustmentSerializer(adjustment, context={'request': request})
+        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+    def destroy(self, request, *args, **kwargs):
+        return Response(
+            {'detail': 'StockAdjustment records are immutable and cannot be deleted.'},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
