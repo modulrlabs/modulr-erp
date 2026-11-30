@@ -227,3 +227,98 @@ class StockMovement(ShopAwareModel):
         Prevent deleting stock ledger rows.
         """
         raise RuntimeError("StockMovement ledger entries are immutable and cannot be deleted.")
+
+
+class ProductBatch(ShopAwareModel):
+    """
+    Tracks inventory lots/batches with optional expiry dates for FEFO deduction.
+    """
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name='batches',
+    )
+    batch_number = models.CharField(max_length=100, db_index=True)
+    expiry_date = models.DateField(null=True, blank=True, db_index=True)
+    quantity_received = models.DecimalField(max_digits=12, decimal_places=3)
+    quantity_remaining = models.DecimalField(max_digits=12, decimal_places=3)
+    unit_cost = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('0.00'),
+    )
+    grn_item = models.ForeignKey(
+        'purchasing.GRNItem',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='batches',
+    )
+
+    class Meta:
+        verbose_name = 'Product Batch'
+        verbose_name_plural = 'Product Batches'
+        ordering = [models.F('expiry_date').asc(nulls_last=True), 'created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'product', 'batch_number'],
+                name='unique_product_batch_per_shop',
+            )
+        ]
+        indexes = [
+            models.Index(fields=['shop', 'product', 'expiry_date', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f"{self.product.name} [{self.batch_number}] (Rem: {self.quantity_remaining})"
+
+
+class StockAdjustment(ShopAwareModel):
+    """
+    Immutable stock adjustment record capturing damage, expiry, theft/loss,
+    audit corrections, and supplier returns.
+    """
+
+    class AdjustmentType(models.TextChoices):
+        DAMAGE = 'DAMAGE', 'Damage'
+        EXPIRED = 'EXPIRED', 'Expired'
+        THEFT_LOSS = 'THEFT_LOSS', 'Theft / Loss'
+        AUDIT_CORRECTION = 'AUDIT_CORRECTION', 'Audit Correction'
+        RETURN_TO_SUPPLIER = 'RETURN_TO_SUPPLIER', 'Return to Supplier'
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name='stock_adjustments',
+    )
+    batch = models.ForeignKey(
+        ProductBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='stock_adjustments',
+    )
+    adjustment_type = models.CharField(
+        max_length=30,
+        choices=AdjustmentType.choices,
+        db_index=True,
+    )
+    quantity_change = models.DecimalField(max_digits=12, decimal_places=3)
+    reason = models.TextField()
+    adjusted_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name='stock_adjustments',
+    )
+
+    class Meta:
+        verbose_name = 'Stock Adjustment'
+        verbose_name_plural = 'Stock Adjustments'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.adjustment_type}: {self.product.name} ({self.quantity_change})"
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("StockAdjustment records are immutable and cannot be deleted.")

@@ -2,6 +2,7 @@ import urllib.parse
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -10,7 +11,7 @@ from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.models import ShopSettings, User
 from core.rbac import get_request_permissions
-from inventory.models import Product, StockMovement
+from inventory.models import Product, ProductBatch, StockMovement
 
 from .models import (
     CreditPayment,
@@ -201,6 +202,26 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
                 # Deduct stock safely
                 product.stock_quantity -= quantity
                 product.save(update_fields=['stock_quantity', 'updated_at'])
+
+                # Deduct from active batches in FEFO order (earliest expiry first, nulls last)
+                active_batches = list(
+                    ProductBatch.objects.select_for_update()
+                    .filter(
+                        shop=shop,
+                        product=product,
+                        quantity_remaining__gt=Decimal('0.000'),
+                    )
+                    .order_by(F('expiry_date').asc(nulls_last=True), 'created_at', 'id')
+                )
+                if active_batches:
+                    remaining_to_deduct = quantity
+                    for batch in active_batches:
+                        if remaining_to_deduct <= Decimal('0.000'):
+                            break
+                        deduct = min(batch.quantity_remaining, remaining_to_deduct)
+                        batch.quantity_remaining -= deduct
+                        batch.save(update_fields=['quantity_remaining', 'updated_at'])
+                        remaining_to_deduct -= deduct
 
                 line_total = (product.selling_price * quantity).quantize(Decimal('0.01'))
                 subtotal += line_total
