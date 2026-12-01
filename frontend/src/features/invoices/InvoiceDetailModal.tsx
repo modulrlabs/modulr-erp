@@ -12,10 +12,13 @@ import {
 } from 'lucide-react';
 import { Can } from '../../components/Can';
 import {
+  ReceiptWidthToggle,
+  ThermalReceipt,
+} from '../../components/ThermalReceipt';
+import { getStoredReceiptWidth, type ReceiptWidth } from '../../lib/receipt';
+import {
   formatLKR,
-  formatMoneyFixed,
   formatQuantityFixed,
-  parseMoney,
   parseQuantity,
 } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
@@ -55,6 +58,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [returnReason, setReturnReason] = useState('');
   const [returnQuantities, setReturnQuantities] = useState<Record<number, string>>({});
   const [returnError, setReturnError] = useState<string | null>(null);
+  const [receiptWidth, setReceiptWidth] = useState<ReceiptWidth>(getStoredReceiptWidth);
 
   const { data: invoice, isLoading, isError } = useQuery<InvoiceResponse>({
     queryKey: ['invoices', 'detail', publicId],
@@ -197,26 +201,17 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const canVoidOrReturn = invoice && invoice.status !== 'VOIDED';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-      <div className="relative w-full max-w-lg rounded-2xl bg-white p-5 sm:p-6 shadow-2xl border border-slate-100 max-h-[92vh] flex flex-col">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close invoice detail"
-          className="print:hidden absolute top-3 right-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
-        >
-          <X className="h-5 w-5" />
-        </button>
-
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 print:static print:inset-auto print:block print:bg-transparent print:backdrop-blur-none print:p-0">
+      <div className="relative w-full max-w-lg rounded-2xl bg-white p-5 sm:p-6 shadow-2xl border border-slate-100 max-h-[92vh] flex flex-col print:static print:max-w-none print:max-h-none print:rounded-none print:border-0 print:p-0 print:shadow-none print:block">
         {isLoading && (
-          <div className="py-16 flex flex-col items-center gap-3 text-slate-500">
+          <div className="print:hidden py-16 flex flex-col items-center gap-3 text-slate-500">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
             <span className="text-sm font-medium">Loading invoice details...</span>
           </div>
         )}
 
         {isError && (
-          <div className="py-10 text-center space-y-3">
+          <div className="print:hidden py-10 text-center space-y-3">
             <AlertCircle className="h-8 w-8 mx-auto text-red-500" />
             <p className="text-sm font-semibold text-red-700">Failed to load invoice details.</p>
           </div>
@@ -224,119 +219,51 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
         {invoice && (
           <>
-            {/* Printable Thermal Receipt Area */}
-            <div id="printable-receipt" className="flex-1 overflow-y-auto pr-1 space-y-4">
-              <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                <h3 className="text-lg font-black text-slate-900 tracking-tight">
-                  {shop?.name || 'Modulr Store'}
-                </h3>
-                {shop?.address && <p className="text-xs text-slate-500">{shop.address}</p>}
-                {shop?.phone && <p className="text-xs text-slate-500">{shop.phone}</p>}
-
-                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-                  <span className="rounded bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
-                    {invoice.invoice_number}
-                  </span>
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getStatusBadgeClass(
-                      invoice.status
-                    )}`}
-                  >
-                    {invoice.status_display || invoice.status}
-                  </span>
-                </div>
-
-                <p className="text-[11px] text-slate-500 mt-1.5">
-                  {new Date(invoice.created_at).toLocaleString()}
-                  {invoice.cashier_name ? ` • Cashier: ${invoice.cashier_name}` : ''}
-                </p>
-                <p className="text-[11px] text-slate-600 mt-0.5">
-                  Customer: <span className="font-semibold">{invoice.customer_name || 'Walk-in Customer'}</span>
-                  {invoice.customer_phone ? ` (${invoice.customer_phone})` : ''}
-                </p>
+            {/* Header Bar with Status Badge, Width Toggle, and Close (Hidden on Print) */}
+            <div className="print:hidden flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="rounded bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                  {invoice.invoice_number}
+                </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getStatusBadgeClass(
+                    invoice.status
+                  )}`}
+                >
+                  {invoice.status_display || invoice.status}
+                </span>
               </div>
 
+              <div className="flex items-center gap-2 shrink-0">
+                <ReceiptWidthToggle width={receiptWidth} onChange={setReceiptWidth} />
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close invoice detail"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Body: Thermal Receipt Preview + Non-Printable Metadata */}
+            <div className="flex-1 overflow-y-auto py-3 space-y-3 print:overflow-visible print:py-0">
               {invoice.status === 'VOIDED' && invoice.void_reason && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
+                <div className="print:hidden rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
                   <span className="font-bold">Void Reason:</span> {invoice.void_reason}
                 </div>
               )}
 
-              {/* Items Summary */}
-              <div className="space-y-1.5 text-xs">
-                {invoice.items.map((item) => {
-                  const returned = returnedByItemId[item.id] ?? new Decimal(0);
-                  return (
-                    <div key={item.id} className="flex justify-between py-1.5 border-b border-slate-100">
-                      <div>
-                        <span className="font-semibold text-slate-800">{item.product_name}</span>
-                        <span className="text-slate-500 block text-[11px]">
-                          {formatQuantityFixed(item.quantity)} x {formatMoneyFixed(item.unit_price)}
-                          {returned.gt(0) && (
-                            <span className="ml-2 font-semibold text-amber-700">
-                              (Returned: {formatQuantityFixed(returned)})
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                      <span className="font-bold text-slate-900">
-                        {formatLKR(item.line_total)}
-                      </span>
-                    </div>
-                  );
-                })}
+              <div className="bg-slate-100/80 rounded-xl py-3 border border-slate-200/80 print:bg-white print:py-0 print:border-0 print:rounded-none">
+                <div className="shadow-sm print:shadow-none">
+                  <ThermalReceipt invoice={invoice} shop={shop} width={receiptWidth} />
+                </div>
               </div>
 
-              {/* Financial Totals */}
-              <div className="border-t border-slate-200 pt-2.5 space-y-1 text-xs">
-                <div className="flex justify-between text-slate-600">
-                  <span>Subtotal</span>
-                  <span>{formatLKR(invoice.subtotal)}</span>
-                </div>
-
-                {parseMoney(invoice.discount).gt(0) && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Discount</span>
-                    <span>- {formatLKR(invoice.discount)}</span>
-                  </div>
-                )}
-
-                {invoice.tax_mode !== 'NONE' && parseMoney(invoice.tax_amount).gt(0) && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>
-                      {invoice.tax_label || 'Tax'} ({invoice.tax_rate_pct}%
-                      {invoice.tax_mode === 'INCLUSIVE' ? ' incl.' : ''})
-                    </span>
-                    <span>{formatLKR(invoice.tax_amount)}</span>
-                  </div>
-                )}
-
-                <div className="flex justify-between text-sm font-extrabold text-slate-900 pt-1.5 border-t border-dashed border-slate-300">
-                  <span>Total Amount</span>
-                  <span>{formatLKR(invoice.total_amount)}</span>
-                </div>
-
-                <div className="flex justify-between text-[11px] text-slate-500">
-                  <span>Payment Method</span>
-                  <span className="font-bold">{invoice.payment_method}</span>
-                </div>
-
-                <div className="flex justify-between text-[11px] text-slate-500">
-                  <span>Amount Paid</span>
-                  <span className="font-bold">{formatLKR(invoice.amount_paid)}</span>
-                </div>
-
-                {parseMoney(invoice.credit_amount).gt(0) && (
-                  <div className="flex justify-between text-xs font-bold text-amber-700">
-                    <span>Credit Balance</span>
-                    <span>{formatLKR(invoice.credit_amount)}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Returns / Credit Notes History */}
+              {/* Returns / Credit Notes History (Hidden on Thermal Print) */}
               {invoice.returns && invoice.returns.length > 0 && (
-                <div className="border-t border-slate-200 pt-3 space-y-2">
+                <div className="print:hidden border-t border-slate-200 pt-3 space-y-2">
                   <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     Credit Notes / Returns
                   </h4>
@@ -354,22 +281,18 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   ))}
                 </div>
               )}
-
-              <div className="text-center text-[11px] text-slate-400 border-t border-dashed border-slate-300 pt-3">
-                Thank you for shopping with us!
-              </div>
             </div>
 
             {/* Action Buttons (Hidden when printing) */}
-            <div className="print:hidden mt-4 pt-4 border-t border-slate-100 space-y-2">
+            <div className="print:hidden mt-3 pt-3 border-t border-slate-100 space-y-2">
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
                 >
                   <Printer className="h-4 w-4" />
-                  <span>Reprint Receipt</span>
+                  <span>Print Receipt</span>
                 </button>
 
                 {invoice.whatsapp_share_url && (
