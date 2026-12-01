@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / `v1.1.0` + Stage 3B):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), and Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend) are implemented.
+**Current Branch State (`dev` / `v1.1.0` + Stage 3C):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), and Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend) are implemented.
 
 ---
 
@@ -208,9 +208,8 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C Backend (`ProductBatch` FEFO tracking, `StockAdjustment`, GRN batch creation, and POS FEFO deduction).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs).
 - **Planned / Reserved (Phase 2+):**
-  - Stage 3C Frontend (Batches/Expiry Alerts & Stock Adjustments UI)
   - Store Operating Expenses (`expenses.view`, `expenses.manage`)
   - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)
   - Dedicated Stock Valuation & Movement Export Reports (`reports.view_sales`, `reports.view_stock`)

@@ -525,6 +525,14 @@ export interface GRN {
   updated_at?: string;
 }
 
+export interface CreateGRNItemPayload {
+  product_id: number;
+  quantity: string;
+  unit_cost: string;
+  batch_number?: string;
+  expiry_date?: string | null;
+}
+
 export interface CreateGRNPayload {
   supplier: number;
   supplier_invoice_number?: string;
@@ -532,11 +540,7 @@ export interface CreateGRNPayload {
   payment_method: GRNPaymentMethod;
   amount_paid?: string | null;
   notes?: string;
-  items: {
-    product_id: number;
-    quantity: string;
-    unit_cost: string;
-  }[];
+  items: CreateGRNItemPayload[];
 }
 
 export type SupplierPaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CHEQUE';
@@ -562,4 +566,54 @@ export interface CreateSupplierPaymentPayload {
   payment_method: SupplierPaymentMethod;
   reference_number?: string;
   notes?: string;
+}
+
+export interface ProductBatch {
+  id: number;
+  public_id: string;
+  product: number;
+  product_public_id: string;
+  product_name: string;
+  batch_number: string;
+  expiry_date: string | null;
+  is_expired: boolean;
+  quantity_received: string;
+  quantity_remaining: string;
+  unit_cost?: string;
+  grn_item: number | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export type StockAdjustmentType =
+  | 'DAMAGE'
+  | 'EXPIRED'
+  | 'THEFT_LOSS'
+  | 'AUDIT_CORRECTION'
+  | 'RETURN_TO_SUPPLIER';
+
+export interface StockAdjustment {
+  id: number;
+  public_id: string;
+  product: number;
+  product_public_id: string;
+  product_name: string;
+  batch: number | null;
+  batch_public_id: string | null;
+  batch_number: string | null;
+  adjustment_type: StockAdjustmentType;
+  adjustment_type_display?: string;
+  quantity_change: string;
+  reason: string;
+  adjusted_by: number;
+  adjusted_by_name: string;
+  created_at: string;
+}
+
+export interface CreateStockAdjustmentPayload {
+  product: number;
+  batch?: number | null;
+  adjustment_type: StockAdjustmentType;
+  quantity_change: string;
+  reason: string;
 }
