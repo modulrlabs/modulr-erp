@@ -910,6 +910,11 @@ export const PosCheckoutPage: React.FC = () => {
         invoice={createdInvoice}
         shop={shop}
         cashierFallback={user?.username}
+        customerPhoneFallback={
+          createdInvoice?.customer
+            ? customers.find((c) => c.id === createdInvoice.customer)?.phone
+            : undefined
+        }
         width={receiptWidth}
         onWidthChange={setReceiptWidth}
         isCheckoutSuccess

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import Decimal from 'decimal.js';
-import { CheckCircle2, Printer, Send, X } from 'lucide-react';
+import { CheckCircle2, MessageCircle, Printer, X } from 'lucide-react';
 import {
   formatLKR,
   formatMoneyFixed,
@@ -12,6 +12,7 @@ import {
   setStoredReceiptWidth,
   type ReceiptWidth,
 } from '../lib/receipt';
+import { buildReceiptWhatsAppText, openWhatsAppShare } from '../lib/whatsapp';
 import type { InvoiceResponse, ShopProfile } from '../types/erp';
 
 function formatReceiptQty(qty: string): string {
@@ -233,6 +234,7 @@ export interface PrintReceiptModalProps {
   invoice: InvoiceResponse | null;
   shop?: ShopProfile | null;
   cashierFallback?: string;
+  customerPhoneFallback?: string | null;
   width: ReceiptWidth;
   onWidthChange: (width: ReceiptWidth) => void;
   onClose: () => void;
@@ -247,6 +249,7 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
   invoice,
   shop,
   cashierFallback,
+  customerPhoneFallback,
   width,
   onWidthChange,
   onClose,
@@ -377,17 +380,19 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               <span>Print Receipt</span>
             </button>
 
-            {invoice.whatsapp_share_url && (
-              <a
-                href={invoice.whatsapp_share_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[44px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-emerald-700 transition-colors"
-              >
-                <Send className="h-4 w-4" />
-                <span>WhatsApp</span>
-              </a>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                openWhatsAppShare(
+                  buildReceiptWhatsAppText(invoice, shop?.name),
+                  invoice.customer_phone || customerPhoneFallback
+                )
+              }
+              className="min-h-[44px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-emerald-700 transition-colors cursor-pointer"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>Share via WhatsApp</span>
+            </button>
           </div>
 
           <button
