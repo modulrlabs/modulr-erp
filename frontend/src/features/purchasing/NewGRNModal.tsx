@@ -14,7 +14,11 @@ import {
   subtractMoney,
   sumMoney,
 } from '../../lib/money';
-import type { GRNPaymentMethod, Product } from '../../types/erp';
+import type {
+  CreateGRNItemPayload,
+  GRNPaymentMethod,
+  Product,
+} from '../../types/erp';
 import { createGRN, getSuppliers } from './purchasing.api';
 
 interface NewGRNModalProps {
@@ -28,6 +32,8 @@ interface DraftLineItem {
   productId: string;
   quantity: string;
   unitCost: string;
+  batchNumber: string;
+  expiryDate: string;
 }
 
 function getLocalTodayStr(): string {
@@ -44,6 +50,8 @@ function makeEmptyLine(index: number): DraftLineItem {
     productId: '',
     quantity: '1.000',
     unitCost: '0.00',
+    batchNumber: '',
+    expiryDate: '',
   };
 }
 
@@ -110,6 +118,7 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
       queryClient.invalidateQueries({ queryKey: ['grns'] });
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['batches'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       resetForm();
       onSuccess?.(created.grn_number);
@@ -179,7 +188,7 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
       return;
     }
 
-    const itemsPayload: { product_id: number; quantity: string; unit_cost: string }[] = [];
+    const itemsPayload: CreateGRNItemPayload[] = [];
     for (let i = 0; i < lines.length; i += 1) {
       const row = lines[i];
       if (!row.productId) {
@@ -196,11 +205,20 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
         setFormError(`Line ${i + 1}: Unit cost cannot be negative.`);
         return;
       }
-      itemsPayload.push({
+      const itemPayload: CreateGRNItemPayload = {
         product_id: parseInt(row.productId, 10),
         quantity: formatQuantityFixed(qtyDec),
         unit_cost: formatMoneyFixed(costDec),
-      });
+      };
+      const trimmedBatch = row.batchNumber.trim();
+      if (trimmedBatch) {
+        itemPayload.batch_number = trimmedBatch;
+      }
+      const trimmedExpiry = row.expiryDate.trim();
+      if (trimmedExpiry) {
+        itemPayload.expiry_date = trimmedExpiry;
+      }
+      itemsPayload.push(itemPayload);
     }
 
     if (effectiveAmountPaidDec.isNegative() || effectiveAmountPaidDec.gt(totalAmountDec)) {
@@ -414,6 +432,45 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                  </div>
+
+                  <div className="sm:col-span-12 grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/70">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        Batch # (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={64}
+                        placeholder="e.g. BATCH-2026-01"
+                        value={row.batchNumber}
+                        onChange={(e) =>
+                          setLines((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, batchNumber: e.target.value } : r
+                            )
+                          )
+                        }
+                        className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-2.5 py-2 text-xs sm:text-sm font-medium text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        Expiry Date (Optional)
+                      </label>
+                      <input
+                        type="date"
+                        value={row.expiryDate}
+                        onChange={(e) =>
+                          setLines((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, expiryDate: e.target.value } : r
+                            )
+                          )
+                        }
+                        className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-2.5 py-2 text-xs sm:text-sm font-medium text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               ))}
