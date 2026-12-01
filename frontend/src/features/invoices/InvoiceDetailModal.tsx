@@ -5,9 +5,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Ban,
+  MessageCircle,
   Printer,
   RotateCcw,
-  Send,
   X,
 } from 'lucide-react';
 import { Can } from '../../components/Can';
@@ -16,6 +16,7 @@ import {
   ThermalReceipt,
 } from '../../components/ThermalReceipt';
 import { getStoredReceiptWidth, type ReceiptWidth } from '../../lib/receipt';
+import { buildReceiptWhatsAppText, openWhatsAppShare } from '../../lib/whatsapp';
 import {
   formatLKR,
   formatQuantityFixed,
@@ -295,17 +296,19 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <span>Print Receipt</span>
                 </button>
 
-                {invoice.whatsapp_share_url && (
-                  <a
-                    href={invoice.whatsapp_share_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                  >
-                    <Send className="h-4 w-4" />
-                    <span>WhatsApp</span>
-                  </a>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    openWhatsAppShare(
+                      buildReceiptWhatsAppText(invoice, shop?.name),
+                      invoice.customer_phone
+                    )
+                  }
+                  className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  <span>Share via WhatsApp</span>
+                </button>
               </div>
 
               {canVoidOrReturn && (
