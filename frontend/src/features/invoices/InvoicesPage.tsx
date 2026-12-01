@@ -74,8 +74,9 @@ export const InvoicesPage: React.FC = () => {
   const hasPrevious = Boolean(data?.previous);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
+    <>
+      <div className="print:hidden space-y-5">
+        {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
@@ -329,12 +330,13 @@ export const InvoicesPage: React.FC = () => {
           </div>
         </div>
       </div>
+      </div>
 
       {/* Invoice Detail / Reprint / Void / Return Modal */}
       <InvoiceDetailModal
         publicId={selectedPublicId}
         onClose={() => setSelectedPublicId(null)}
       />
-    </div>
+    </>
   );
 };

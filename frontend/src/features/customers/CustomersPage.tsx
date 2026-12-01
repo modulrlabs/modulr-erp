@@ -6,6 +6,7 @@ import {
   Banknote,
   ChevronLeft,
   ChevronRight,
+  MessageCircle,
   Plus,
   RefreshCw,
   Search,
@@ -16,6 +17,11 @@ import {
 } from 'lucide-react';
 import { Can } from '../../components/Can';
 import { formatLKR, formatMoneyFixed, parseMoney } from '../../lib/money';
+import {
+  buildCreditReminderWhatsAppText,
+  openWhatsAppShare,
+} from '../../lib/whatsapp';
+import { useAuthStore } from '../../stores/authStore';
 import type { CreditPaymentMethod, Customer } from '../../types/erp';
 import {
   createCustomer,
@@ -25,6 +31,7 @@ import {
 } from './customers.api';
 
 export const CustomersPage: React.FC = () => {
+  const { shop } = useAuthStore();
   const queryClient = useQueryClient();
 
   const [page, setPage] = useState(1);
@@ -328,6 +335,23 @@ export const CustomersPage: React.FC = () => {
                         <td className="py-3 pr-4 pl-3 text-right">
                           <div className="inline-flex items-center justify-end gap-2">
                             {hasDebt && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openWhatsAppShare(
+                                    buildCreditReminderWhatsAppText(customer, shop?.name),
+                                    customer.phone
+                                  )
+                                }
+                                title="Send WhatsApp credit reminder"
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                <span>WhatsApp Reminder</span>
+                              </button>
+                            )}
+
+                            {hasDebt && (
                               <Can permission="credit.record_payment">
                                 <button
                                   type="button"
@@ -395,6 +419,22 @@ export const CustomersPage: React.FC = () => {
                     )}
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {hasDebt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openWhatsAppShare(
+                              buildCreditReminderWhatsAppText(customer, shop?.name),
+                              customer.phone
+                            )
+                          }
+                          className="flex-1 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                          <span>WhatsApp Reminder</span>
+                        </button>
+                      )}
+
                       {hasDebt && (
                         <Can permission="credit.record_payment">
                           <button
@@ -565,12 +605,27 @@ export const CustomersPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs space-y-1">
-              <p className="font-bold text-slate-900">{settleTarget.name}</p>
-              <p className="text-amber-800">
-                Current Outstanding Balance:{' '}
-                <span className="font-black">{formatLKR(settleTarget.total_credit_balance)}</span>
-              </p>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs flex items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="font-bold text-slate-900">{settleTarget.name}</p>
+                <p className="text-amber-800">
+                  Current Outstanding Balance:{' '}
+                  <span className="font-black">{formatLKR(settleTarget.total_credit_balance)}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  openWhatsAppShare(
+                    buildCreditReminderWhatsAppText(settleTarget, shop?.name),
+                    settleTarget.phone
+                  )
+                }
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>WhatsApp Reminder</span>
+              </button>
             </div>
 
             {paymentError && (

@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / `v1.1.0` + Stage 3C):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), and Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend) are implemented.
+**Current Branch State (`dev` / `v1.1.0` + Stage 4C):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), and Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`) are implemented.
 
 ---
 
@@ -47,13 +47,13 @@ businezz-erp/
     ├── package.json
     └── src/
         ├── App.tsx                # Session restore, focus auth sync, route guards
-        ├── index.css              # Tailwind v4 + @media print 80mm thermal receipt CSS
+        ├── index.css              # Tailwind v4 + @media print 80mm/58mm thermal receipt CSS
         ├── types/erp.ts           # Strict TypeScript contracts matching DRF serializers
         ├── lib/money.ts           # decimal.js money/quantity helpers & formatLKR()
         ├── api/                   # apiClient (Axios interceptors), inventory.ts, sales.ts
         ├── stores/authStore.ts    # Memory-only accessToken, permissions[], home routing
-        ├── hooks/                 # usePermission, useOnline, useIdleTimeout (15m)
-        ├── components/            # Layout, Guards (Protected/Permission/Feature), Can
+        ├── hooks/                 # usePermission, useOnline, useIdleTimeout (15m), useBarcodeScanner
+        ├── components/            # Layout, Guards, Can, ThermalReceipt (+ PrintReceiptModal)
         └── features/              # auth, dashboard, pos, invoices, inventory, customers, cheques, staff, settings, reports
 ```
 
@@ -174,7 +174,9 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 Key UI conventions:
 - **Tablet/Phone-first:** Minimum `44px` (`min-h-[44px]`) touch targets; responsive card lists on mobile (`md:hidden`) and tables on desktop (`hidden md:block`).
 - **Offline Guard:** `useOnline()` renders an offline banner in `Layout.tsx` and disables POS checkout submission while disconnected.
-- **Thermal Printing:** `index.css` styles `#printable-receipt` for `80mm` thermal receipts and `Layout.tsx` applies `print:hidden` to navigation chrome.
+- **Thermal Printing:** `index.css` and `ThermalReceipt.tsx` render `#printable-receipt` for `80mm`/`58mm` thermal receipts (`modulr_receipt_width` in `localStorage`); `Layout.tsx` and page wrappers apply `print:hidden` to navigation/page chrome.
+- **Barcode Scanning:** `useBarcodeScanner.ts` captures rapid HID keyboard-wedge scans (`< 50ms`, min 4 chars) without interrupting inputs, alongside POS search-bar `Enter` matching and Web Audio API scan beep (`modulr_pos_sound_muted`).
+- **WhatsApp Deep Links (`lib/whatsapp.ts`):** Formats Sri Lankan numbers (`077...` -> `9477...`), builds plain-text receipt & customer credit reminder summaries using `money.ts`, and opens free `https://wa.me/` links from POS checkout, Invoice Detail, and Customers & Credit Ledger.
 - **Permission Refresh:** `App.tsx` runs a `['auth', 'me']` TanStack Query with `refetchOnWindowFocus: true`, and `client.ts` triggers `syncAuthMe()` in the background on `403` responses.
 
 ---
@@ -208,7 +210,7 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`).
 - **Planned / Reserved (Phase 2+):**
   - Store Operating Expenses (`expenses.view`, `expenses.manage`)
   - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)

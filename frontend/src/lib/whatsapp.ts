@@ -1,0 +1,139 @@
+import Decimal from 'decimal.js';
+import {
+  formatLKR,
+  parseMoney,
+  parseQuantity,
+  subtractMoney,
+} from './money';
+import type { Customer, InvoiceResponse } from '../types/erp';
+
+/**
+ * Formats a Sri Lankan phone number for wa.me deep links.
+ * - Strips spaces, dashes, and '+'
+ * - Converts local numbers starting with '0' (10 digits, e.g. 0771234567) to 94771234567
+ * - Keeps valid 11-digit numbers already starting with '94'
+ * - Returns null for empty or invalid inputs
+ */
+export function formatSriLankanWhatsAppPhone(phone?: string | null): string | null {
+  if (!phone) return null;
+  const cleaned = phone.replace(/[\s\-+]/g, '').trim();
+  if (!cleaned || !/^\d+$/.test(cleaned)) {
+    return null;
+  }
+
+  if (cleaned.startsWith('0')) {
+    const converted = `94${cleaned.slice(1)}`;
+    return /^94\d{9}$/.test(converted) ? converted : null;
+  }
+
+  if (/^94\d{9}$/.test(cleaned)) {
+    return cleaned;
+  }
+
+  return null;
+}
+
+function isWalkInName(name?: string | null): boolean {
+  if (!name) return true;
+  const normalized = name.trim().toLowerCase();
+  return normalized === '' || normalized === 'walk-in' || normalized === 'walk-in customer';
+}
+
+/**
+ * Builds a clean plain-text digital receipt message for WhatsApp sharing.
+ */
+export function buildReceiptWhatsAppText(
+  invoice: InvoiceResponse,
+  shopName?: string | null
+): string {
+  const store = shopName?.trim() || 'Modulr Store';
+  const lines: string[] = [
+    `*${store}*`,
+    `Receipt: ${invoice.invoice_number}`,
+    `Date: ${new Date(invoice.created_at).toLocaleString()}`,
+  ];
+
+  if (!isWalkInName(invoice.customer_name)) {
+    lines.push(`Customer: ${invoice.customer_name}`);
+  }
+
+  if (invoice.status === 'VOIDED') {
+    lines.push('Status: VOIDED');
+  }
+
+  lines.push('', '*Items:*');
+  for (const item of invoice.items) {
+    const qtyStr = parseQuantity(item.quantity).toString();
+    lines.push(`${item.product_name} x ${qtyStr} = ${formatLKR(item.line_total)}`);
+  }
+
+  const discountDec = parseMoney(invoice.discount);
+  const taxDec = parseMoney(invoice.tax_amount);
+  const creditDec = parseMoney(invoice.credit_amount);
+  const rawChangeDec = subtractMoney(invoice.amount_paid, invoice.total_amount);
+  const changeDec = rawChangeDec.isNegative() ? new Decimal(0) : rawChangeDec;
+
+  lines.push('', `Subtotal: ${formatLKR(invoice.subtotal)}`);
+
+  if (discountDec.gt(0)) {
+    lines.push(`Discount: - ${formatLKR(discountDec)}`);
+  }
+
+  if (invoice.tax_mode !== 'NONE' && taxDec.gt(0)) {
+    const inclLabel = invoice.tax_mode === 'INCLUSIVE' ? ' incl.' : '';
+    lines.push(
+      `${invoice.tax_label || 'Tax'} (${invoice.tax_rate_pct}%${inclLabel}): ${formatLKR(taxDec)}`
+    );
+  }
+
+  lines.push(`*Grand Total: ${formatLKR(invoice.total_amount)}*`);
+  lines.push(`Paid (${invoice.payment_method}): ${formatLKR(invoice.amount_paid)}`);
+
+  if (changeDec.gt(0)) {
+    lines.push(`Change: ${formatLKR(changeDec)}`);
+  }
+
+  if (creditDec.gt(0)) {
+    lines.push(`Credit Balance: ${formatLKR(creditDec)}`);
+  }
+
+  lines.push('', 'Thank you for shopping with us!');
+  return lines.join('\n');
+}
+
+/**
+ * Builds a polite, professional English payment reminder for credit customers.
+ */
+export function buildCreditReminderWhatsAppText(
+  customer: Customer,
+  shopName?: string | null
+): string {
+  const store = shopName?.trim() || 'Modulr Store';
+  const balance = formatLKR(customer.total_credit_balance);
+
+  return [
+    `Hello ${customer.name},`,
+    '',
+    `This is a friendly reminder from *${store}* regarding your outstanding credit balance of *${balance}*.`,
+    '',
+    'Kindly arrange settlement at your earliest convenience. Please ignore this message if you have already settled the payment.',
+    '',
+    'Thank you,',
+    store,
+  ].join('\n');
+}
+
+/**
+ * Opens a free https://wa.me/ deep link in a new tab with pre-filled text,
+ * targeting the formatted Sri Lankan WhatsApp number when valid or opening
+ * the WhatsApp contact picker for walk-in / phoneless contacts.
+ */
+export function openWhatsAppShare(text: string, phone?: string | null): void {
+  const formattedPhone = formatSriLankanWhatsAppPhone(phone);
+  const encodedText = encodeURIComponent(text);
+  const url = formattedPhone
+    ? `https://wa.me/${formattedPhone}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`;
+
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
