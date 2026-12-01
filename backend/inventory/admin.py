@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Category, Product, StockMovement
+from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement
 
 
 @admin.register(Category)
@@ -53,3 +53,7 @@ class StockMovementAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+admin.site.register(ProductBatch)
+admin.site.register(StockAdjustment)

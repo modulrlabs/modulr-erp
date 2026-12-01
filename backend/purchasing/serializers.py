@@ -7,7 +7,7 @@ from rest_framework import serializers
 from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.models import Shop
-from inventory.models import Product, StockMovement
+from inventory.models import Product, ProductBatch, StockMovement
 
 from .models import GRN, GRNItem, Supplier, SupplierPayment
 
@@ -96,6 +96,17 @@ class GRNItemInputSerializer(serializers.Serializer):
         decimal_places=2,
         min_value=Decimal('0.00'),
     )
+    batch_number = serializers.CharField(
+        max_length=100,
+        required=False,
+        allow_blank=True,
+        default='',
+    )
+    expiry_date = serializers.DateField(
+        required=False,
+        allow_null=True,
+        default=None,
+    )
 
 
 class GRNCreateSerializer(serializers.Serializer):
@@ -182,6 +193,8 @@ class GRNCreateSerializer(serializers.Serializer):
                     'quantity': qty,
                     'unit_cost': unit_cost,
                     'line_total': line_total,
+                    'batch_number': (item.get('batch_number') or '').strip(),
+                    'expiry_date': item.get('expiry_date'),
                 })
 
             total_amount = total_amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
@@ -239,7 +252,7 @@ class GRNCreateSerializer(serializers.Serializer):
                 product.stock_quantity = old_qty + new_qty
                 product.save(update_fields=['cost_price', 'stock_quantity', 'updated_at'])
 
-                GRNItem.objects.create(
+                grn_item = GRNItem.objects.create(
                     shop=shop,
                     grn=grn,
                     product=product,
@@ -247,6 +260,45 @@ class GRNCreateSerializer(serializers.Serializer):
                     unit_cost=new_cost,
                     line_total=line['line_total'],
                 )
+
+                batch_number = line['batch_number']
+                expiry_date = line['expiry_date']
+                if batch_number or expiry_date is not None:
+                    resolved_batch = batch_number or f'{grn.grn_number}-{product.id}'
+                    existing_batch = ProductBatch.objects.select_for_update().filter(
+                        shop=shop,
+                        product=product,
+                        batch_number=resolved_batch,
+                    ).first()
+                    if existing_batch:
+                        existing_batch.quantity_received += new_qty
+                        existing_batch.quantity_remaining += new_qty
+                        existing_batch.unit_cost = new_cost
+                        if expiry_date is not None:
+                            existing_batch.expiry_date = expiry_date
+                        if existing_batch.grn_item is None:
+                            existing_batch.grn_item = grn_item
+                        existing_batch.save(
+                            update_fields=[
+                                'quantity_received',
+                                'quantity_remaining',
+                                'unit_cost',
+                                'expiry_date',
+                                'grn_item',
+                                'updated_at',
+                            ]
+                        )
+                    else:
+                        ProductBatch.objects.create(
+                            shop=shop,
+                            product=product,
+                            batch_number=resolved_batch,
+                            expiry_date=expiry_date,
+                            quantity_received=new_qty,
+                            quantity_remaining=new_qty,
+                            unit_cost=new_cost,
+                            grn_item=grn_item,
+                        )
 
                 StockMovement.objects.create(
                     shop=shop,

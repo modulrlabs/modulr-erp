@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   FolderPlus,
+  Layers,
   Package,
   Plus,
   RefreshCw,
@@ -23,14 +25,23 @@ import {
   type CreateProductPayload,
 } from '../../api/inventory';
 import { Can } from '../../components/Can';
-import { usePermission } from '../../hooks/usePermission';
+import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { formatLKR, formatMoneyFixed, formatQuantityFixed } from '../../lib/money';
 import type { Category, Product } from '../../types/erp';
+import { AdjustmentsTab } from './AdjustmentsTab';
+import { BatchesTab } from './BatchesTab';
 import { CsvImportModal } from './CsvImportModal';
+
+type InventoryTab = 'products' | 'batches' | 'adjustments';
 
 export const InventoryPage: React.FC = () => {
   const canManageProducts = usePermission('inventory.manage_products');
   const canViewCostPrice = usePermission('inventory.view_cost_price');
+  const canViewBatchesAndAdjustments = useAnyPermission([
+    'inventory.manage_products',
+    'inventory.view_cost_price',
+  ]);
+  const [activeTab, setActiveTab] = useState<InventoryTab>('products');
   const [isCsvModalOpen, setIsCsvModalOpen] = useState<boolean>(false);
 
   // ---------------------------------------------------------------------------
@@ -256,6 +267,63 @@ export const InventoryPage: React.FC = () => {
         }}
       />
 
+      {canViewBatchesAndAdjustments && (
+        <div className="border-b border-slate-200">
+          <nav
+            aria-label="Inventory sections"
+            className="flex gap-1 overflow-x-auto pb-px"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('products');
+                fetchProducts();
+              }}
+              className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                activeTab === 'products'
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+              }`}
+            >
+              <Package className="h-4 w-4" />
+              <span>Products</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('batches')}
+              className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                activeTab === 'batches'
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+              }`}
+            >
+              <Layers className="h-4 w-4" />
+              <span>Batches & Expiry</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('adjustments')}
+              className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                activeTab === 'adjustments'
+                  ? 'border-indigo-600 text-indigo-600'
+                  : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" />
+              <span>Stock Adjustments</span>
+            </button>
+          </nav>
+        </div>
+      )}
+
+      {activeTab === 'batches' && canViewBatchesAndAdjustments && <BatchesTab />}
+
+      {activeTab === 'adjustments' && canViewBatchesAndAdjustments && (
+        <AdjustmentsTab />
+      )}
+
+      {(activeTab === 'products' || !canViewBatchesAndAdjustments) && (
+        <>
       {/* Filter Toolbar */}
       <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm flex flex-col sm:flex-row gap-3">
         {/* Search Input */}
@@ -642,6 +710,8 @@ export const InventoryPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

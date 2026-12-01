@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / `v1.1.0` + Stage 3B):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), and Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend) are implemented.
+**Current Branch State (`dev` / `v1.1.0` + Stage 3C):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), and Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend) are implemented.
 
 ---
 
@@ -130,6 +130,8 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 - `GET /api/inventory/products/by-barcode/?code=<barcode>`
 - `POST /api/inventory/products/{public_id}/adjust-stock/` (`inventory.adjust_stock`)
 - `POST /api/inventory/products/upload-csv/` (`multipart/form-data` with `file`; columns: `name, barcode, category, cost_price, selling_price, stock_quantity, reorder_level`)
+- `GET /api/inventory/batches/` | `GET /api/inventory/batches/{public_id}/` (`ProductBatch` FEFO-ordered; supports `?product=`, `?has_stock=true`, `?expiring_within_days=<int>`; strips `unit_cost` without `inventory.view_cost_price`)
+- `GET, POST /api/inventory/adjustments/` | `GET /api/inventory/adjustments/{public_id}/` (immutable `StockAdjustment`: `DAMAGE`, `EXPIRED`, `THEFT_LOSS`, `AUDIT_CORRECTION`, `RETURN_TO_SUPPLIER`; `DELETE` returns `405`; updates `Product` + optional `ProductBatch`, creates `StockMovement` + `STOCK_ADJUSTED` `AuditLog`)
 
 ### Purchasing, GRNs & Supplier Payables (`purchasing`)
 - `GET, POST /api/purchasing/suppliers/` | `GET, PATCH, DELETE /api/purchasing/suppliers/{public_id}/` | `POST .../restore/` (`?has_payable=true`, `?search=`, `?ordering=`; blocks deletion when `total_payable_balance > 0`)
@@ -206,7 +208,7 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs).
 - **Planned / Reserved (Phase 2+):**
   - Store Operating Expenses (`expenses.view`, `expenses.manage`)
   - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)

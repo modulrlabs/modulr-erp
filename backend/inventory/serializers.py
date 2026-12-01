@@ -1,11 +1,14 @@
 from decimal import Decimal
 
+from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 
+from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.rbac import get_request_permissions
 
-from .models import Category, Product
+from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -184,3 +187,237 @@ class ProductCSVUploadSerializer(serializers.Serializer):
         if value.size > 5 * 1024 * 1024:
             raise serializers.ValidationError("CSV file size must not exceed 5MB.")
         return value
+
+
+class ProductBatchSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.name', read_only=True)
+    product_public_id = serializers.UUIDField(source='product.public_id', read_only=True)
+    is_expired = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductBatch
+        fields = (
+            'id',
+            'public_id',
+            'product',
+            'product_public_id',
+            'product_name',
+            'batch_number',
+            'expiry_date',
+            'is_expired',
+            'quantity_received',
+            'quantity_remaining',
+            'unit_cost',
+            'grn_item',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = fields
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get('request')
+        if request and 'inventory.view_cost_price' not in get_request_permissions(request):
+            self.fields.pop('unit_cost', None)
+
+    def get_is_expired(self, obj) -> bool:
+        if not obj.expiry_date:
+            return False
+        return obj.expiry_date < timezone.localdate()
+
+
+class StockAdjustmentSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.name', read_only=True)
+    product_public_id = serializers.UUIDField(source='product.public_id', read_only=True)
+    batch_number = serializers.CharField(source='batch.batch_number', read_only=True, default=None)
+    batch_public_id = serializers.UUIDField(source='batch.public_id', read_only=True, default=None)
+    adjusted_by_name = serializers.CharField(source='adjusted_by.username', read_only=True)
+    adjustment_type_display = serializers.CharField(
+        source='get_adjustment_type_display', read_only=True
+    )
+
+    class Meta:
+        model = StockAdjustment
+        fields = (
+            'id',
+            'public_id',
+            'product',
+            'product_public_id',
+            'product_name',
+            'batch',
+            'batch_public_id',
+            'batch_number',
+            'adjustment_type',
+            'adjustment_type_display',
+            'quantity_change',
+            'reason',
+            'adjusted_by',
+            'adjusted_by_name',
+            'created_at',
+        )
+        read_only_fields = fields
+
+
+class StockAdjustmentCreateSerializer(serializers.Serializer):
+    """
+    Atomic stock adjustment creation:
+    - Validates adjustment_type sign constraints and non-zero quantity_change
+    - Prevents Product.stock_quantity and ProductBatch.quantity_remaining from dropping below 0
+    - Logs StockMovement (ADJUSTMENT) and AuditLog (STOCK_ADJUSTED)
+    """
+
+    NEGATIVE_ONLY_TYPES = frozenset({
+        StockAdjustment.AdjustmentType.DAMAGE,
+        StockAdjustment.AdjustmentType.EXPIRED,
+        StockAdjustment.AdjustmentType.THEFT_LOSS,
+        StockAdjustment.AdjustmentType.RETURN_TO_SUPPLIER,
+    })
+
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    batch = serializers.PrimaryKeyRelatedField(
+        queryset=ProductBatch.objects.all(),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    adjustment_type = serializers.ChoiceField(choices=StockAdjustment.AdjustmentType.choices)
+    quantity_change = serializers.DecimalField(max_digits=12, decimal_places=3)
+    reason = serializers.CharField(required=True, allow_blank=False)
+
+    def validate_product(self, value):
+        request = self.context.get('request')
+        shop = getattr(getattr(request, 'user', None), 'shop', None)
+        product = validate_tenant_fk(value, shop, field_name='product')
+        if product.is_deleted:
+            raise serializers.ValidationError('Selected product has been deleted.')
+        return product
+
+    def validate_batch(self, value):
+        if value is None:
+            return None
+        request = self.context.get('request')
+        shop = getattr(getattr(request, 'user', None), 'shop', None)
+        return validate_tenant_fk(value, shop, field_name='batch')
+
+    def validate_reason(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError('Adjustment reason is required.')
+        return cleaned
+
+    def validate(self, attrs):
+        product = attrs['product']
+        batch = attrs.get('batch')
+        adj_type = attrs['adjustment_type']
+        qty_change = attrs['quantity_change']
+
+        if qty_change == Decimal('0.000'):
+            raise serializers.ValidationError(
+                {'quantity_change': 'Quantity change cannot be zero.'}
+            )
+
+        if adj_type in self.NEGATIVE_ONLY_TYPES and qty_change > Decimal('0.000'):
+            raise serializers.ValidationError(
+                {'quantity_change': f'{adj_type} adjustments must have a negative quantity_change.'}
+            )
+
+        if batch is not None and batch.product_id != product.id:
+            raise serializers.ValidationError(
+                {'batch': 'Selected batch does not belong to the specified product.'}
+            )
+
+        return attrs
+
+    def create(self, validated_data):
+        request = self.context['request']
+        user = request.user
+        shop = user.shop
+        product = validated_data['product']
+        batch = validated_data.get('batch')
+        adj_type = validated_data['adjustment_type']
+        qty_change = validated_data['quantity_change']
+        reason = validated_data['reason']
+
+        with transaction.atomic():
+            locked_product = Product.objects.select_for_update().filter(
+                id=product.id,
+                shop=shop,
+                is_deleted=False,
+            ).first()
+            if not locked_product:
+                raise serializers.ValidationError({'product': 'Product not found or unavailable.'})
+
+            old_stock = locked_product.stock_quantity
+            new_stock = old_stock + qty_change
+            if new_stock < Decimal('0.000'):
+                raise serializers.ValidationError({
+                    'quantity_change': (
+                        f'Insufficient stock for adjustment. '
+                        f'Available: {old_stock}, Requested change: {qty_change}.'
+                    )
+                })
+
+            locked_batch = None
+            if batch is not None:
+                locked_batch = ProductBatch.objects.select_for_update().filter(
+                    id=batch.id,
+                    shop=shop,
+                    product=locked_product,
+                ).first()
+                if not locked_batch:
+                    raise serializers.ValidationError({'batch': 'Batch not found for product.'})
+
+                new_batch_remaining = locked_batch.quantity_remaining + qty_change
+                if new_batch_remaining < Decimal('0.000'):
+                    raise serializers.ValidationError({
+                        'quantity_change': (
+                            f'Insufficient batch stock for adjustment. '
+                            f'Batch remaining: {locked_batch.quantity_remaining}, '
+                            f'Requested change: {qty_change}.'
+                        )
+                    })
+                locked_batch.quantity_remaining = new_batch_remaining
+                locked_batch.save(update_fields=['quantity_remaining', 'updated_at'])
+
+            locked_product.stock_quantity = new_stock
+            locked_product.save(update_fields=['stock_quantity', 'updated_at'])
+
+            adjustment = StockAdjustment.objects.create(
+                shop=shop,
+                product=locked_product,
+                batch=locked_batch,
+                adjustment_type=adj_type,
+                quantity_change=qty_change,
+                reason=reason,
+                adjusted_by=user,
+            )
+
+            StockMovement.objects.create(
+                shop=shop,
+                product=locked_product,
+                movement_type=StockMovement.MovementType.ADJUSTMENT,
+                quantity_change=qty_change,
+                balance_after=new_stock,
+                reference_type='StockAdjustment',
+                reference_id=str(adjustment.public_id),
+                notes=f'[{adj_type}] {reason[:200]}',
+                performed_by=user,
+            )
+
+            log_audit_event(
+                action='STOCK_ADJUSTED',
+                target_model='StockAdjustment',
+                target_id=str(adjustment.public_id),
+                shop=shop,
+                actor=user,
+                before_state={'stock_quantity': old_stock},
+                after_state={
+                    'stock_quantity': new_stock,
+                    'quantity_change': qty_change,
+                    'adjustment_type': adj_type,
+                    'reason': reason,
+                    'batch': locked_batch.batch_number if locked_batch else None,
+                },
+            )
+
+            return adjustment
