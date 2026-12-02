@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { AlertCircle, Lock, Store, User } from 'lucide-react';
 import { apiClient } from '../../api/client';
-import { getDefaultHomeRoute, useAuthStore } from '../../stores/authStore';
+import { getDefaultHomeRoute, normalizeShopProfile, useAuthStore } from '../../stores/authStore';
 import type { LoginResponse } from '../../types/erp';
 
 export const LoginPage: React.FC = () => {
@@ -35,7 +35,13 @@ export const LoginPage: React.FC = () => {
       });
 
       const { access, user, shop, permissions, must_change_password } = response.data;
-      setAuth(user, shop, access, permissions ?? [], Boolean(must_change_password));
+      setAuth(
+        user,
+        normalizeShopProfile(shop),
+        access,
+        permissions ?? [],
+        Boolean(must_change_password)
+      );
       if (must_change_password) {
         navigate('/change-password', { replace: true });
       } else {

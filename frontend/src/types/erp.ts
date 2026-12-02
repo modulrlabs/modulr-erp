@@ -42,6 +42,9 @@ export interface ShopProfile {
   address: string;
   phone: string;
   is_active?: boolean;
+  tax_mode?: TaxMode;
+  tax_rate_pct?: string;
+  tax_label?: string;
   features: ShopFeatures;
 }
 

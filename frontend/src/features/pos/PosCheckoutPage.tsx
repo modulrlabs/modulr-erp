@@ -440,7 +440,7 @@ export const PosCheckoutPage: React.FC = () => {
   };
 
   // ---------------------------------------------------------------------------
-  // Calculations (Decimal-safe)
+  // Calculations (Decimal-safe, mirrored strictly with backend InvoiceCheckoutSerializer)
   // ---------------------------------------------------------------------------
   const hasCreditModule = Boolean(shop?.features.enable_credit_module);
   const subtotalDec = sumMoney(cart.map((item) => item.lineTotal));
@@ -448,8 +448,30 @@ export const PosCheckoutPage: React.FC = () => {
   const discountDec = rawDiscountDec.isNegative()
     ? new Decimal(0)
     : rawDiscountDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-  const rawGrandTotalDec = subtractMoney(subtotalDec, discountDec);
-  const grandTotalDec = rawGrandTotalDec.isNegative() ? new Decimal(0) : rawGrandTotalDec;
+  const rawTaxableDec = subtractMoney(subtotalDec, discountDec);
+  const taxableAmountDec = rawTaxableDec.isNegative() ? new Decimal(0) : rawTaxableDec;
+
+  const taxMode = shop?.tax_mode ?? 'NONE';
+  const taxRatePctDec = parseMoney(shop?.tax_rate_pct ?? '0.00');
+  const taxLabel = shop?.tax_label || 'VAT';
+
+  let taxAmountDec = new Decimal(0);
+  let grandTotalDec = taxableAmountDec;
+
+  if (taxMode === 'EXCLUSIVE' && taxRatePctDec.gt(0)) {
+    taxAmountDec = taxableAmountDec
+      .times(taxRatePctDec)
+      .dividedBy(100)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    grandTotalDec = taxableAmountDec.plus(taxAmountDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  } else if (taxMode === 'INCLUSIVE' && taxRatePctDec.gt(0)) {
+    const divisor = new Decimal(1).plus(taxRatePctDec.dividedBy(100));
+    const netAmountDec = taxableAmountDec.dividedBy(divisor);
+    taxAmountDec = taxableAmountDec
+      .minus(netAmountDec)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    grandTotalDec = taxableAmountDec;
+  }
 
   const hasTypedAmountPaid = amountPaid.trim() !== '';
   const parsedAmountPaidDec = parseMoney(amountPaid);
@@ -814,6 +836,24 @@ export const PosCheckoutPage: React.FC = () => {
                   className="w-32 min-h-[44px] rounded-lg border border-slate-300 py-1.5 px-3 text-right text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
                 />
               </div>
+
+              {taxMode === 'EXCLUSIVE' && taxRatePctDec.gt(0) && (
+                <div className="flex justify-between text-slate-600">
+                  <span>
+                    {taxLabel} ({taxRatePctDec.toFixed(2)}%)
+                  </span>
+                  <span className="font-semibold text-slate-900">{formatLKR(taxAmountDec)}</span>
+                </div>
+              )}
+
+              {taxMode === 'INCLUSIVE' && taxRatePctDec.gt(0) && (
+                <div className="flex justify-between text-xs text-slate-500">
+                  <span>
+                    Includes {taxLabel} ({taxRatePctDec.toFixed(2)}%)
+                  </span>
+                  <span className="font-medium text-slate-600">{formatLKR(taxAmountDec)}</span>
+                </div>
+              )}
 
               <div className="border-t border-slate-100 pt-3 flex justify-between items-baseline">
                 <span className="text-base font-bold text-slate-900">Grand Total</span>
