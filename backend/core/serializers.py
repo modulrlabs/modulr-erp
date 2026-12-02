@@ -32,10 +32,32 @@ class AuditLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str]:
+    """
+    Safely resolves shop tax configuration from ShopSettings (with NONE defaults).
+    """
+    settings_obj = getattr(shop, 'settings', None) if shop else None
+    if not settings_obj:
+        return {
+            'tax_mode': ShopSettings.TaxMode.NONE,
+            'tax_rate_pct': '0.00',
+            'tax_label': 'VAT',
+        }
+    return {
+        'tax_mode': settings_obj.tax_mode,
+        'tax_rate_pct': f"{settings_obj.tax_rate_pct:.2f}",
+        'tax_label': settings_obj.tax_label,
+    }
+
+
 class ShopSerializer(serializers.ModelSerializer):
     """
     Serializer for the Shop (Tenant) model.
     """
+    tax_mode = serializers.SerializerMethodField()
+    tax_rate_pct = serializers.SerializerMethodField()
+    tax_label = serializers.SerializerMethodField()
+
     class Meta:
         model = Shop
         fields = (
@@ -47,10 +69,30 @@ class ShopSerializer(serializers.ModelSerializer):
             'is_active',
             'enable_credit_module',
             'enable_whatsapp_alerts',
+            'tax_mode',
+            'tax_rate_pct',
+            'tax_label',
             'created_at',
             'updated_at',
         )
-        read_only_fields = ('id', 'public_id', 'created_at', 'updated_at')
+        read_only_fields = (
+            'id',
+            'public_id',
+            'tax_mode',
+            'tax_rate_pct',
+            'tax_label',
+            'created_at',
+            'updated_at',
+        )
+
+    def get_tax_mode(self, obj) -> str:
+        return _get_shop_tax_payload(obj)['tax_mode']
+
+    def get_tax_rate_pct(self, obj) -> str:
+        return _get_shop_tax_payload(obj)['tax_rate_pct']
+
+    def get_tax_label(self, obj) -> str:
+        return _get_shop_tax_payload(obj)['tax_label']
 
 
 class UserMeSerializer(serializers.ModelSerializer):
@@ -385,12 +427,16 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         data['permissions'] = sorted(get_effective_permissions(user))
 
         if user.shop:
+            tax_payload = _get_shop_tax_payload(user.shop)
             data['shop'] = {
                 'id': user.shop.id,
                 'public_id': str(user.shop.public_id),
                 'name': user.shop.name,
                 'address': user.shop.address,
                 'phone': user.shop.phone,
+                'enable_credit_module': user.shop.enable_credit_module,
+                'enable_whatsapp_alerts': user.shop.enable_whatsapp_alerts,
+                **tax_payload,
                 'features': {
                     'enable_credit_module': user.shop.enable_credit_module,
                     'enable_whatsapp_alerts': user.shop.enable_whatsapp_alerts,

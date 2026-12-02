@@ -13,6 +13,7 @@ import {
   Save,
   ShieldCheck,
 } from 'lucide-react';
+import { syncAuthMe } from '../../api/client';
 import { Can } from '../../components/Can';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import type { ShopSettings, TaxMode } from '../../types/erp';
@@ -121,6 +122,7 @@ export const SettingsPage: React.FC = () => {
       queryClient.setQueryData(['shop-settings'], updated);
       queryClient.invalidateQueries({ queryKey: ['shop-settings'] });
       queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+      void syncAuthMe();
       setDraft(null);
       setSaveError(null);
       setSaveMessage('Shop settings saved successfully.');

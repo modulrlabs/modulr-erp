@@ -74,6 +74,9 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
     address: raw.address,
     phone: raw.phone,
     is_active: raw.is_active,
+    tax_mode: raw.tax_mode || 'NONE',
+    tax_rate_pct: raw.tax_rate_pct ?? '0.00',
+    tax_label: raw.tax_label || 'VAT',
     features: raw.features || {
       enable_credit_module: Boolean(raw.enable_credit_module),
       enable_whatsapp_alerts: Boolean(raw.enable_whatsapp_alerts),

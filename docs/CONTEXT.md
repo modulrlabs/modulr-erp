@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / `v1.1.0` + Stage 4C):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), and Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`) are implemented.
+**Current Branch State (`dev` / `v1.4.2`):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), and Production Server Security Hardening are implemented.
 
 ---
 
@@ -49,7 +49,7 @@ businezz-erp/
         ├── App.tsx                # Session restore, focus auth sync, route guards
         ├── index.css              # Tailwind v4 + @media print 80mm/58mm thermal receipt CSS
         ├── types/erp.ts           # Strict TypeScript contracts matching DRF serializers
-        ├── lib/money.ts           # decimal.js money/quantity helpers & formatLKR()
+        ├── lib/                   # money.ts (decimal.js/formatLKR), receipt.ts, whatsapp.ts
         ├── api/                   # apiClient (Axios interceptors), inventory.ts, sales.ts
         ├── stores/authStore.ts    # Memory-only accessToken, permissions[], home routing
         ├── hooks/                 # usePermission, useOnline, useIdleTimeout (15m), useBarcodeScanner
@@ -93,7 +93,7 @@ See [docs/PERMISSIONS.md](PERMISSIONS.md) for the complete permission table and 
 
 ### D. Financial Precision, Tax & Immutability
 - **Zero Floating-Point Money Math:** Backend uses Python `Decimal` (`ROUND_HALF_UP`); frontend uses `decimal.js` via `frontend/src/lib/money.ts` (`parseMoney`, `parseQuantity`, `formatLKR`, `sumMoney`, `multiplyMoney`, `subtractMoney`). Never use JS `Number` or `parseFloat` for currency/quantities.
-- **Tax & Discount Rules:** `ShopSettings` configures `tax_mode` (`NONE`, `INCLUSIVE`, `EXCLUSIVE`), `tax_rate_pct`, `tax_label`, and `cashier_max_discount_pct`. Checkout snapshots tax configuration onto each `Invoice` so subsequent settings edits never alter historical bills.
+- **Tax & Discount Rules:** `ShopSettings` configures `tax_mode` (`NONE`, `INCLUSIVE`, `EXCLUSIVE`), `tax_rate_pct`, `tax_label`, and `cashier_max_discount_pct`. `/api/auth/login/` and `/api/auth/me/` expose shop tax config (`tax_mode`, `tax_rate_pct`, `tax_label`) and `enable_credit_module` so the POS Order Summary mirrors backend `EXCLUSIVE`/`INCLUSIVE` tax math (`ROUND_HALF_UP`), defaults empty `CASH`/`CARD` `amount_paid` to the tax-adjusted `grandTotal`, and surfaces exact DRF validation errors. Checkout snapshots tax configuration onto each `Invoice` so subsequent settings edits never alter historical bills.
 - **Cost Snapshots:** `InvoiceItem.cost_price_at_sale` and `SalesReturnItem.cost_price_at_sale` freeze wholesale cost at checkout time for historical gross profit/COGS reports.
 - **Idempotent POS Checkout:** `POST /api/sales/invoices/` accepts an `Idempotency-Key` header (`unique_shop_idempotency_key` constraint) to prevent duplicate invoices on network retries.
 - **Immutable Audit & Ledgers:**
@@ -210,7 +210,8 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`).
+- **Infrastructure & Server Security Hardening:** SSH and Portainer locked behind Tailscale private network, OCI public admin ports closed, SSH key-only authentication enforced, and `unattended-upgrades` enabled for automatic OS security patching.
 - **Planned / Reserved (Phase 2+):**
   - Store Operating Expenses (`expenses.view`, `expenses.manage`)
   - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)

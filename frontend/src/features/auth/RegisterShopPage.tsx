@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { AlertCircle, Lock, Mail, MapPin, Phone, Store, User } from 'lucide-react';
 import { apiClient, syncAuthMe } from '../../api/client';
-import { getDefaultHomeRoute, useAuthStore } from '../../stores/authStore';
-import type { RegisterShopPayload, ShopProfile, UserProfile } from '../../types/erp';
+import { getDefaultHomeRoute, normalizeShopProfile, useAuthStore } from '../../stores/authStore';
+import type { RegisterShopPayload, UserProfile } from '../../types/erp';
 
 export const RegisterShopPage: React.FC = () => {
   const [formData, setFormData] = useState<RegisterShopPayload>({
@@ -64,17 +64,11 @@ export const RegisterShopPage: React.FC = () => {
 
       const { tokens, user, shop } = response.data;
 
-      const normalizedShop: ShopProfile = {
-        id: shop.id,
-        public_id: shop.public_id,
-        name: shop.name,
-        address: shop.address,
-        phone: shop.phone,
-        features: {
-          enable_credit_module: shop.enable_credit_module ?? true,
-          enable_whatsapp_alerts: shop.enable_whatsapp_alerts ?? true,
-        },
-      };
+      const normalizedShop = normalizeShopProfile({
+        ...shop,
+        enable_credit_module: shop.enable_credit_module ?? true,
+        enable_whatsapp_alerts: shop.enable_whatsapp_alerts ?? true,
+      });
 
       setAuth(user, normalizedShop, tokens.access, [], false);
       await syncAuthMe();
