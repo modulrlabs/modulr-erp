@@ -93,6 +93,68 @@ function playScanBeep(): void {
   }
 }
 
+function extractCheckoutErrorMessage(err: unknown): string {
+  if (!axios.isAxiosError(err)) {
+    return 'An unexpected error occurred during checkout.';
+  }
+
+  const data = err.response?.data as unknown;
+
+  if (typeof data === 'string' && data.trim()) {
+    return data.trim();
+  }
+
+  if (Array.isArray(data) && data.length > 0) {
+    const first = data[0];
+    if (typeof first === 'string' && first.trim()) {
+      return first.trim();
+    }
+  }
+
+  if (data && typeof data === 'object') {
+    const record = data as Record<string, unknown>;
+
+    if (typeof record.detail === 'string' && record.detail.trim()) {
+      return record.detail.trim();
+    }
+
+    if (
+      Array.isArray(record.non_field_errors) &&
+      typeof record.non_field_errors[0] === 'string' &&
+      record.non_field_errors[0].trim()
+    ) {
+      return record.non_field_errors[0].trim();
+    }
+
+    for (const [field, val] of Object.entries(record)) {
+      let msg: string | null = null;
+      if (typeof val === 'string' && val.trim()) {
+        msg = val.trim();
+      } else if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) {
+        msg = val[0].trim();
+      }
+
+      if (msg) {
+        if (
+          field === 'non_field_errors' ||
+          field === 'items' ||
+          field === 'detail' ||
+          msg.toLowerCase().startsWith(field.toLowerCase())
+        ) {
+          return msg;
+        }
+        return `${field}: ${msg}`;
+      }
+    }
+  }
+
+  if (err.message) {
+    return err.message;
+  }
+
+  return 'Checkout failed. Unable to process transaction.';
+}
+
 export const PosCheckoutPage: React.FC = () => {
   const { shop, user } = useAuthStore();
   const isOnline = useOnline();
@@ -380,6 +442,7 @@ export const PosCheckoutPage: React.FC = () => {
   // ---------------------------------------------------------------------------
   // Calculations (Decimal-safe)
   // ---------------------------------------------------------------------------
+  const hasCreditModule = Boolean(shop?.features.enable_credit_module);
   const subtotalDec = sumMoney(cart.map((item) => item.lineTotal));
   const rawDiscountDec = parseMoney(discount);
   const discountDec = rawDiscountDec.isNegative()
@@ -388,12 +451,17 @@ export const PosCheckoutPage: React.FC = () => {
   const rawGrandTotalDec = subtractMoney(subtotalDec, discountDec);
   const grandTotalDec = rawGrandTotalDec.isNegative() ? new Decimal(0) : rawGrandTotalDec;
 
-  const amountPaidDec = parseMoney(amountPaid);
+  const hasTypedAmountPaid = amountPaid.trim() !== '';
+  const parsedAmountPaidDec = parseMoney(amountPaid);
   const isCashOrMixed = paymentMethod === 'CASH' || paymentMethod === 'MIXED';
   const effectivePaidDec =
-    amountPaid.trim() === '' && (paymentMethod === 'CASH' || paymentMethod === 'CARD')
+    paymentMethod === 'CARD'
       ? grandTotalDec
-      : amountPaidDec;
+      : paymentMethod === 'CREDIT'
+        ? new Decimal(0)
+        : paymentMethod === 'CASH' && !hasTypedAmountPaid
+          ? grandTotalDec
+          : parsedAmountPaidDec;
 
   const rawChangeDueDec = subtractMoney(effectivePaidDec, grandTotalDec);
   const changeDueDec = rawChangeDueDec.isNegative() ? new Decimal(0) : rawChangeDueDec;
@@ -413,6 +481,16 @@ export const PosCheckoutPage: React.FC = () => {
 
     if (cart.length === 0) {
       setCheckoutError('Cart is empty. Scan or select products to checkout.');
+      return;
+    }
+
+    if (effectivePaidDec.isNegative()) {
+      setCheckoutError('Payment amount cannot be negative.');
+      return;
+    }
+
+    if (!hasCreditModule && effectivePaidDec.lt(grandTotalDec)) {
+      setCheckoutError('Payment amount cannot be less than Grand Total.');
       return;
     }
 
@@ -443,16 +521,7 @@ export const PosCheckoutPage: React.FC = () => {
       setCreatedInvoice(invoice);
       clearCart();
     } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        const data = err.response?.data as { detail?: string; items?: string | string[] } | undefined;
-        const msg =
-          data?.detail ||
-          (Array.isArray(data?.items) ? data.items[0] : data?.items) ||
-          'Checkout failed. Please check product stock and amounts.';
-        setCheckoutError(msg);
-      } else {
-        setCheckoutError('An unexpected error occurred during checkout.');
-      }
+      setCheckoutError(extractCheckoutErrorMessage(err));
     } finally {
       setIsCheckingOut(false);
     }
@@ -767,7 +836,13 @@ export const PosCheckoutPage: React.FC = () => {
                       key={method}
                       type="button"
                       disabled={isCreditDisabled}
-                      onClick={() => setPaymentMethod(method)}
+                      onClick={() => {
+                        setPaymentMethod(method);
+                        if (method === 'CARD' || method === 'CREDIT') {
+                          setAmountPaid('');
+                        }
+                        setCheckoutError(null);
+                      }}
                       className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg border py-2.5 px-3 text-xs font-bold transition-all ${
                         paymentMethod === method
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-600/20'
