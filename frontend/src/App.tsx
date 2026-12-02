@@ -19,8 +19,8 @@ import { PurchasingPage } from './features/purchasing/PurchasingPage';
 import { ReportsPage } from './features/reports/ReportsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StaffPage } from './features/staff/StaffPage';
-import { getDefaultHomeRoute, useAuthStore } from './stores/authStore';
-import type { MeResponse, ShopProfile, UserProfile } from './types/erp';
+import { getDefaultHomeRoute, normalizeShopProfile, useAuthStore } from './stores/authStore';
+import type { MeResponse, UserProfile } from './types/erp';
 
 const AuthFocusSync: React.FC = () => {
   const isAuthenticated = useAuthStore((s) => Boolean(s.accessToken && s.user));
@@ -86,22 +86,7 @@ export const App: React.FC = () => {
         });
 
         const meData = meResponse.data;
-        const shopData = meData.shop;
-
-        const normalizedShop: ShopProfile | null = shopData
-          ? {
-              id: shopData.id,
-              public_id: shopData.public_id,
-              name: shopData.name,
-              address: shopData.address,
-              phone: shopData.phone,
-              is_active: shopData.is_active,
-              features: shopData.features || {
-                enable_credit_module: !!shopData.enable_credit_module,
-                enable_whatsapp_alerts: !!shopData.enable_whatsapp_alerts,
-              },
-            }
-          : null;
+        const normalizedShop = normalizeShopProfile(meData.shop);
 
         const userProfile: UserProfile = {
           id: meData.id,

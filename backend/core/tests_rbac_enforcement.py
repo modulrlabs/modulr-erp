@@ -5,7 +5,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from core.models import AuditLog, Shop, User
+from core.models import AuditLog, Shop, ShopSettings, User
 from core.rbac import get_effective_permissions
 from inventory.models import Category, Product
 from sales.models import Invoice
@@ -286,3 +286,33 @@ class RBACEnforcementTests(APITestCase):
             me_res.data['permissions'],
             sorted(get_effective_permissions(self.manager)),
         )
+
+    def test_login_and_me_include_shop_tax_settings(self):
+        """POST /api/auth/login/ and GET /api/auth/me/ expose shop tax_mode, tax_rate_pct, and tax_label."""
+        shop_settings, _ = ShopSettings.objects.get_or_create(shop=self.shop)
+        shop_settings.tax_mode = ShopSettings.TaxMode.EXCLUSIVE
+        shop_settings.tax_rate_pct = Decimal('3.00')
+        shop_settings.tax_label = 'VAT'
+        shop_settings.save()
+
+        login_res = self.client.post(
+            '/api/auth/login/',
+            data={'username': 'enf_manager', 'password': 'Password123!'},
+            format='json',
+        )
+        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(login_res.data['shop']['tax_mode'], 'EXCLUSIVE')
+        self.assertEqual(login_res.data['shop']['tax_rate_pct'], '3.00')
+        self.assertEqual(login_res.data['shop']['tax_label'], 'VAT')
+        self.assertIn('enable_credit_module', login_res.data['shop'])
+
+        access_token = login_res.data['access']
+        me_res = self.client.get(
+            '/api/auth/me/',
+            HTTP_AUTHORIZATION=f'Bearer {access_token}',
+        )
+        self.assertEqual(me_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(me_res.data['shop']['tax_mode'], 'EXCLUSIVE')
+        self.assertEqual(me_res.data['shop']['tax_rate_pct'], '3.00')
+        self.assertEqual(me_res.data['shop']['tax_label'], 'VAT')
+        self.assertIn('enable_credit_module', me_res.data['shop'])

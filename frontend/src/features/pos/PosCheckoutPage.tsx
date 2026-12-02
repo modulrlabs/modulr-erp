@@ -93,6 +93,68 @@ function playScanBeep(): void {
   }
 }
 
+function extractCheckoutErrorMessage(err: unknown): string {
+  if (!axios.isAxiosError(err)) {
+    return 'An unexpected error occurred during checkout.';
+  }
+
+  const data = err.response?.data as unknown;
+
+  if (typeof data === 'string' && data.trim()) {
+    return data.trim();
+  }
+
+  if (Array.isArray(data) && data.length > 0) {
+    const first = data[0];
+    if (typeof first === 'string' && first.trim()) {
+      return first.trim();
+    }
+  }
+
+  if (data && typeof data === 'object') {
+    const record = data as Record<string, unknown>;
+
+    if (typeof record.detail === 'string' && record.detail.trim()) {
+      return record.detail.trim();
+    }
+
+    if (
+      Array.isArray(record.non_field_errors) &&
+      typeof record.non_field_errors[0] === 'string' &&
+      record.non_field_errors[0].trim()
+    ) {
+      return record.non_field_errors[0].trim();
+    }
+
+    for (const [field, val] of Object.entries(record)) {
+      let msg: string | null = null;
+      if (typeof val === 'string' && val.trim()) {
+        msg = val.trim();
+      } else if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) {
+        msg = val[0].trim();
+      }
+
+      if (msg) {
+        if (
+          field === 'non_field_errors' ||
+          field === 'items' ||
+          field === 'detail' ||
+          msg.toLowerCase().startsWith(field.toLowerCase())
+        ) {
+          return msg;
+        }
+        return `${field}: ${msg}`;
+      }
+    }
+  }
+
+  if (err.message) {
+    return err.message;
+  }
+
+  return 'Checkout failed. Unable to process transaction.';
+}
+
 export const PosCheckoutPage: React.FC = () => {
   const { shop, user } = useAuthStore();
   const isOnline = useOnline();
@@ -378,22 +440,50 @@ export const PosCheckoutPage: React.FC = () => {
   };
 
   // ---------------------------------------------------------------------------
-  // Calculations (Decimal-safe)
+  // Calculations (Decimal-safe, mirrored strictly with backend InvoiceCheckoutSerializer)
   // ---------------------------------------------------------------------------
+  const hasCreditModule = Boolean(shop?.features.enable_credit_module);
   const subtotalDec = sumMoney(cart.map((item) => item.lineTotal));
   const rawDiscountDec = parseMoney(discount);
   const discountDec = rawDiscountDec.isNegative()
     ? new Decimal(0)
     : rawDiscountDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-  const rawGrandTotalDec = subtractMoney(subtotalDec, discountDec);
-  const grandTotalDec = rawGrandTotalDec.isNegative() ? new Decimal(0) : rawGrandTotalDec;
+  const rawTaxableDec = subtractMoney(subtotalDec, discountDec);
+  const taxableAmountDec = rawTaxableDec.isNegative() ? new Decimal(0) : rawTaxableDec;
 
-  const amountPaidDec = parseMoney(amountPaid);
+  const taxMode = shop?.tax_mode ?? 'NONE';
+  const taxRatePctDec = parseMoney(shop?.tax_rate_pct ?? '0.00');
+  const taxLabel = shop?.tax_label || 'VAT';
+
+  let taxAmountDec = new Decimal(0);
+  let grandTotalDec = taxableAmountDec;
+
+  if (taxMode === 'EXCLUSIVE' && taxRatePctDec.gt(0)) {
+    taxAmountDec = taxableAmountDec
+      .times(taxRatePctDec)
+      .dividedBy(100)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    grandTotalDec = taxableAmountDec.plus(taxAmountDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  } else if (taxMode === 'INCLUSIVE' && taxRatePctDec.gt(0)) {
+    const divisor = new Decimal(1).plus(taxRatePctDec.dividedBy(100));
+    const netAmountDec = taxableAmountDec.dividedBy(divisor);
+    taxAmountDec = taxableAmountDec
+      .minus(netAmountDec)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    grandTotalDec = taxableAmountDec;
+  }
+
+  const hasTypedAmountPaid = amountPaid.trim() !== '';
+  const parsedAmountPaidDec = parseMoney(amountPaid);
   const isCashOrMixed = paymentMethod === 'CASH' || paymentMethod === 'MIXED';
   const effectivePaidDec =
-    amountPaid.trim() === '' && (paymentMethod === 'CASH' || paymentMethod === 'CARD')
+    paymentMethod === 'CARD'
       ? grandTotalDec
-      : amountPaidDec;
+      : paymentMethod === 'CREDIT'
+        ? new Decimal(0)
+        : paymentMethod === 'CASH' && !hasTypedAmountPaid
+          ? grandTotalDec
+          : parsedAmountPaidDec;
 
   const rawChangeDueDec = subtractMoney(effectivePaidDec, grandTotalDec);
   const changeDueDec = rawChangeDueDec.isNegative() ? new Decimal(0) : rawChangeDueDec;
@@ -413,6 +503,16 @@ export const PosCheckoutPage: React.FC = () => {
 
     if (cart.length === 0) {
       setCheckoutError('Cart is empty. Scan or select products to checkout.');
+      return;
+    }
+
+    if (effectivePaidDec.isNegative()) {
+      setCheckoutError('Payment amount cannot be negative.');
+      return;
+    }
+
+    if (!hasCreditModule && effectivePaidDec.lt(grandTotalDec)) {
+      setCheckoutError('Payment amount cannot be less than Grand Total.');
       return;
     }
 
@@ -443,16 +543,7 @@ export const PosCheckoutPage: React.FC = () => {
       setCreatedInvoice(invoice);
       clearCart();
     } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        const data = err.response?.data as { detail?: string; items?: string | string[] } | undefined;
-        const msg =
-          data?.detail ||
-          (Array.isArray(data?.items) ? data.items[0] : data?.items) ||
-          'Checkout failed. Please check product stock and amounts.';
-        setCheckoutError(msg);
-      } else {
-        setCheckoutError('An unexpected error occurred during checkout.');
-      }
+      setCheckoutError(extractCheckoutErrorMessage(err));
     } finally {
       setIsCheckingOut(false);
     }
@@ -746,6 +837,24 @@ export const PosCheckoutPage: React.FC = () => {
                 />
               </div>
 
+              {taxMode === 'EXCLUSIVE' && taxRatePctDec.gt(0) && (
+                <div className="flex justify-between text-slate-600">
+                  <span>
+                    {taxLabel} ({taxRatePctDec.toFixed(2)}%)
+                  </span>
+                  <span className="font-semibold text-slate-900">{formatLKR(taxAmountDec)}</span>
+                </div>
+              )}
+
+              {taxMode === 'INCLUSIVE' && taxRatePctDec.gt(0) && (
+                <div className="flex justify-between text-xs text-slate-500">
+                  <span>
+                    Includes {taxLabel} ({taxRatePctDec.toFixed(2)}%)
+                  </span>
+                  <span className="font-medium text-slate-600">{formatLKR(taxAmountDec)}</span>
+                </div>
+              )}
+
               <div className="border-t border-slate-100 pt-3 flex justify-between items-baseline">
                 <span className="text-base font-bold text-slate-900">Grand Total</span>
                 <span className="text-2xl font-black text-indigo-700">{formatLKR(grandTotalDec)}</span>
@@ -767,7 +876,13 @@ export const PosCheckoutPage: React.FC = () => {
                       key={method}
                       type="button"
                       disabled={isCreditDisabled}
-                      onClick={() => setPaymentMethod(method)}
+                      onClick={() => {
+                        setPaymentMethod(method);
+                        if (method === 'CARD' || method === 'CREDIT') {
+                          setAmountPaid('');
+                        }
+                        setCheckoutError(null);
+                      }}
                       className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-lg border py-2.5 px-3 text-xs font-bold transition-all ${
                         paymentMethod === method
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-700 ring-2 ring-indigo-600/20'
