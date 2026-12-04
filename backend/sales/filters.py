@@ -1,6 +1,6 @@
 import django_filters
 
-from .models import Customer, Invoice, PDCheque
+from .models import Customer, Invoice, PDCheque, RegisterShift
 
 
 class InvoiceFilter(django_filters.FilterSet):
@@ -38,3 +38,14 @@ class PDChequeFilter(django_filters.FilterSet):
     class Meta:
         model = PDCheque
         fields = ['status', 'due_from', 'due_to']
+
+
+class RegisterShiftFilter(django_filters.FilterSet):
+    status = django_filters.CharFilter(field_name='status', lookup_expr='iexact')
+    counter_name = django_filters.CharFilter(field_name='counter_name', lookup_expr='icontains')
+    date_from = django_filters.DateFilter(field_name='opened_at__date', lookup_expr='gte')
+    date_to = django_filters.DateFilter(field_name='opened_at__date', lookup_expr='lte')
+
+    class Meta:
+        model = RegisterShift
+        fields = ['status', 'counter_name', 'date_from', 'date_to']

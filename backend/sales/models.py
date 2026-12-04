@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import models
 
 from core.models import ShopAwareModel, SoftDeleteModelMixin, User
@@ -42,6 +43,108 @@ class Customer(SoftDeleteModelMixin, ShopAwareModel):
 
     def __str__(self):
         return f"{self.name} ({self.phone or 'No Phone'}) - Debt: Rs. {self.total_credit_balance}"
+
+
+class RegisterShift(ShopAwareModel):
+    """
+    Represents a cash register session (e.g., Counter #1 morning or night shift).
+    Supports 24/7 back-to-back shifts on the same counter and multi-counter terminals.
+    """
+    class Status(models.TextChoices):
+        OPEN = 'OPEN', 'Open'
+        CLOSED = 'CLOSED', 'Closed'
+
+    counter_name = models.CharField(
+        max_length=64,
+        default='Counter #1',
+        help_text="Register/counter identifier (e.g., Counter #1, Counter #2)."
+    )
+    opened_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='opened_shifts',
+        help_text="Authenticated staff user who opened the shift."
+    )
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='closed_shifts',
+        help_text="Authenticated staff user who closed the shift."
+    )
+    cashier_name = models.CharField(
+        max_length=120,
+        help_text="Cashier display name on shift (editable for shared terminals)."
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.OPEN,
+        db_index=True,
+        help_text="Current register session status (OPEN or CLOSED)."
+    )
+    opening_float = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Starting cash float placed in drawer at shift open."
+    )
+    closing_cash_actual = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Physical cash counted in drawer at shift close."
+    )
+    expected_cash = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="System-calculated expected drawer cash (opening_float + cash_sales)."
+    )
+    variance = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Drawer variance (closing_cash_actual - expected_cash)."
+    )
+    notes = models.TextField(
+        blank=True,
+        default='',
+        help_text="Optional shift opening or closing handover notes."
+    )
+    opened_at = models.DateTimeField(
+        auto_now_add=True,
+        db_index=True,
+        help_text="Timestamp when the shift was opened."
+    )
+    closed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp when the shift was closed."
+    )
+
+    class Meta:
+        verbose_name = 'Register Shift'
+        verbose_name_plural = 'Register Shifts'
+        ordering = ['-opened_at']
+        indexes = [
+            models.Index(fields=['shop', 'status', '-opened_at']),
+            models.Index(fields=['shop', 'counter_name', 'status']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'counter_name'],
+                condition=models.Q(status='OPEN'),
+                name='unique_open_shift_per_shop_counter',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.counter_name} ({self.cashier_name}) [{self.status}]"
 
 
 class Invoice(ShopAwareModel):
@@ -90,6 +193,14 @@ class Invoice(ShopAwareModel):
         on_delete=models.PROTECT,
         related_name='sales_handled',
         help_text="Staff member who processed the checkout."
+    )
+    shift = models.ForeignKey(
+        RegisterShift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='invoices',
+        help_text="Active cash register shift during which this invoice was issued."
     )
     subtotal = models.DecimalField(
         max_digits=12,
