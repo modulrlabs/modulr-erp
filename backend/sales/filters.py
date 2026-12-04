@@ -1,6 +1,6 @@
 import django_filters
 
-from .models import Customer, Invoice, PDCheque, RegisterShift
+from .models import Customer, Invoice, PDCheque, RegisterShift, StoreExpense
 
 
 class InvoiceFilter(django_filters.FilterSet):
@@ -49,3 +49,16 @@ class RegisterShiftFilter(django_filters.FilterSet):
     class Meta:
         model = RegisterShift
         fields = ['status', 'counter_name', 'date_from', 'date_to']
+
+
+class StoreExpenseFilter(django_filters.FilterSet):
+    category = django_filters.CharFilter(field_name='category', lookup_expr='iexact')
+    payment_method = django_filters.CharFilter(field_name='payment_method', lookup_expr='iexact')
+    start_date = django_filters.DateFilter(field_name='expense_date', lookup_expr='gte')
+    end_date = django_filters.DateFilter(field_name='expense_date', lookup_expr='lte')
+    date_from = django_filters.DateFilter(field_name='expense_date', lookup_expr='gte')
+    date_to = django_filters.DateFilter(field_name='expense_date', lookup_expr='lte')
+
+    class Meta:
+        model = StoreExpense
+        fields = ['category', 'payment_method', 'start_date', 'end_date', 'date_from', 'date_to']

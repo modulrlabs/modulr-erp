@@ -2,7 +2,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, models, transaction
-from django.db.models import Count, F, Sum
+from django.db.models import Count, F, Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import permissions, status, viewsets
@@ -18,7 +19,13 @@ from core.permissions import EnforcePasswordChange, HasPermission
 from core.rbac import get_request_permissions
 from inventory.models import Product, StockMovement
 
-from .filters import CustomerFilter, InvoiceFilter, PDChequeFilter, RegisterShiftFilter
+from .filters import (
+    CustomerFilter,
+    InvoiceFilter,
+    PDChequeFilter,
+    RegisterShiftFilter,
+    StoreExpenseFilter,
+)
 from .models import (
     CreditPayment,
     Customer,
@@ -28,6 +35,7 @@ from .models import (
     RegisterShift,
     SalesReturn,
     SalesReturnItem,
+    StoreExpense,
 )
 from .permissions import IsCreditModuleEnabled
 from .serializers import (
@@ -42,6 +50,7 @@ from .serializers import (
     RegisterShiftSerializer,
     SalesReturnCreateSerializer,
     SalesReturnSerializer,
+    StoreExpenseSerializer,
     annotate_register_shift_totals,
     compute_shift_totals,
 )
@@ -724,8 +733,45 @@ class DashboardAnalyticsView(APIView):
             "low_stock_count": low_stock_count,
             "upcoming_cheques_count": upcoming_cheques_count,
         }
-        if 'dashboard.view_profit' in get_request_permissions(request):
+        perms = get_request_permissions(request)
+        if 'dashboard.view_profit' in perms or 'dashboard.view_owner' in perms:
+            month_start = today.replace(day=1)
+            period_expenses = (
+                StoreExpense.objects.filter(
+                    shop=shop,
+                    is_deleted=False,
+                    expense_date__gte=start_date,
+                    expense_date__lte=today,
+                ).aggregate(
+                    total=Coalesce(
+                        Sum('amount'),
+                        Decimal('0.00'),
+                        output_field=models.DecimalField(max_digits=14, decimal_places=2),
+                    )
+                )['total']
+                or Decimal('0.00')
+            )
+            month_expenses = (
+                StoreExpense.objects.filter(
+                    shop=shop,
+                    is_deleted=False,
+                    expense_date__gte=month_start,
+                    expense_date__lte=today,
+                ).aggregate(
+                    total=Coalesce(
+                        Sum('amount'),
+                        Decimal('0.00'),
+                        output_field=models.DecimalField(max_digits=14, decimal_places=2),
+                    )
+                )['total']
+                or Decimal('0.00')
+            )
+            month_gross = DashboardSummaryView._net_profit_for_range(shop, month_start, today)
             kpis["gross_profit"] = gross_profit
+            kpis["total_expenses"] = period_expenses
+            kpis["net_profit"] = (gross_profit - period_expenses).quantize(Decimal('0.01'))
+            kpis["month_expenses"] = month_expenses
+            kpis["month_net_profit"] = (month_gross - month_expenses).quantize(Decimal('0.01'))
 
         return Response({
             "period": {
@@ -844,9 +890,37 @@ class DashboardSummaryView(APIView):
 
         # 2. Profit Section
         if 'dashboard.view_profit' in perms or 'dashboard.view_owner' in perms:
+            month_start = today.replace(day=1)
+            today_gross = self._net_profit_for_range(shop, today, today)
+            thirty_day_gross = self._net_profit_for_range(shop, thirty_days_ago, today)
+            month_gross = self._net_profit_for_range(shop, month_start, today)
+
+            money_out = models.DecimalField(max_digits=14, decimal_places=2)
+            month_expenses = StoreExpense.objects.filter(
+                shop=shop,
+                is_deleted=False,
+                expense_date__gte=month_start,
+                expense_date__lte=today,
+            ).aggregate(
+                total=Coalesce(Sum('amount'), Decimal('0.00'), output_field=money_out)
+            )['total']
+            thirty_day_expenses = StoreExpense.objects.filter(
+                shop=shop,
+                is_deleted=False,
+                expense_date__gte=thirty_days_ago,
+                expense_date__lte=today,
+            ).aggregate(
+                total=Coalesce(Sum('amount'), Decimal('0.00'), output_field=money_out)
+            )['total']
+
             payload['profit'] = {
-                'today_gross_profit': self._net_profit_for_range(shop, today, today),
-                'thirty_day_gross_profit': self._net_profit_for_range(shop, thirty_days_ago, today),
+                'today_gross_profit': today_gross,
+                'thirty_day_gross_profit': thirty_day_gross,
+                'thirty_day_expenses': thirty_day_expenses,
+                'thirty_day_net_profit': (thirty_day_gross - thirty_day_expenses).quantize(Decimal('0.01')),
+                'month_expenses': month_expenses,
+                'month_gross_profit': month_gross,
+                'month_net_profit': (month_gross - month_expenses).quantize(Decimal('0.01')),
             }
 
         # 3. Cashier Personal Section (zero profit or cost data)
@@ -1098,7 +1172,10 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
 
             totals = compute_shift_totals(locked_shift)
             cash_sales = Decimal(totals['cash_sales_total'])
-            expected_cash = (locked_shift.opening_float + cash_sales).quantize(Decimal('0.01'))
+            cash_expenses = Decimal(totals['cash_expenses_total'])
+            expected_cash = (
+                locked_shift.opening_float + cash_sales - cash_expenses
+            ).quantize(Decimal('0.01'))
             variance = (closing_cash_actual - expected_cash).quantize(Decimal('0.01'))
 
             locked_shift.status = RegisterShift.Status.CLOSED
@@ -1140,6 +1217,7 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
                     'status': RegisterShift.Status.CLOSED,
                     'counter_name': locked_shift.counter_name,
                     'cashier_name': locked_shift.cashier_name,
+                    'cash_expenses_total': cash_expenses,
                     'expected_cash': expected_cash,
                     'closing_cash_actual': closing_cash_actual,
                     'variance': variance,
@@ -1148,3 +1226,92 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
 
         hydrated = annotate_register_shift_totals(RegisterShift.objects.filter(shop=shop)).get(pk=locked_shift.pk)
         return Response(RegisterShiftSerializer(hydrated).data, status=status.HTTP_200_OK)
+
+
+class StoreExpenseViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    Store Operating Expenses ViewSet (`/api/sales/expenses/`).
+    - Scoped to `request.user.shop` (`lookup_field = 'public_id'`) with soft delete.
+    - Supports `GET /api/sales/expenses/summary/` over the same filtered queryset.
+    """
+    queryset = StoreExpense.objects.select_related('recorded_by', 'shift')
+    serializer_class = StoreExpenseSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    filterset_class = StoreExpenseFilter
+    search_fields = ['title', 'reference_no', 'notes', 'recorded_by__username']
+    ordering_fields = ['expense_date', 'amount', 'created_at']
+    ordering = ['-expense_date', '-created_at']
+    action_permissions = {
+        'list': ('expenses.view', 'expenses.manage'),
+        'retrieve': ('expenses.view', 'expenses.manage'),
+        'summary': ('expenses.view', 'expenses.manage'),
+        'create': 'expenses.manage',
+        'update': 'expenses.manage',
+        'partial_update': 'expenses.manage',
+        'destroy': 'expenses.manage',
+        'restore': 'expenses.manage',
+    }
+
+    def perform_create(self, serializer):
+        serializer.save(shop=self.request.user.shop, recorded_by=self.request.user)
+
+    def perform_destroy(self, instance):
+        if instance.shift and instance.shift.status == RegisterShift.Status.CLOSED:
+            raise ValidationError({
+                'detail': 'Cannot delete an expense linked to a closed cash register shift.'
+            })
+        super().perform_destroy(instance)
+
+    @extend_schema(
+        summary="Get aggregated store operating expense summary for filtered range",
+        responses={200: dict},
+    )
+    @action(detail=False, methods=['get'], url_path='summary')
+    def summary(self, request):
+        qs = self.filter_queryset(self.get_queryset())
+        zero = Decimal('0.00')
+        money_field = models.DecimalField(max_digits=14, decimal_places=2)
+
+        totals = qs.aggregate(
+            total_expenses=Coalesce(Sum('amount'), zero, output_field=money_field),
+            expense_count=Count('id'),
+            cash_drawer_payouts=Coalesce(
+                Sum(
+                    'amount',
+                    filter=Q(payment_method=StoreExpense.PaymentMethod.CASH, shift__isnull=False),
+                ),
+                zero,
+                output_field=money_field,
+            ),
+        )
+
+        category_labels = dict(StoreExpense.Category.choices)
+        category_rows = list(
+            qs.values('category')
+            .annotate(
+                total=Coalesce(Sum('amount'), zero, output_field=money_field),
+                count=Count('id'),
+            )
+            .order_by('-total')
+        )
+        by_category = [
+            {
+                'category': row['category'],
+                'category_display': category_labels.get(row['category'], row['category']),
+                'total': f"{Decimal(row['total']).quantize(Decimal('0.01')):.2f}",
+                'count': row['count'],
+            }
+            for row in category_rows
+        ]
+        top_category = by_category[0] if by_category else None
+
+        return Response(
+            {
+                'total_expenses': f"{Decimal(totals['total_expenses']).quantize(Decimal('0.01')):.2f}",
+                'expense_count': totals['expense_count'],
+                'cash_drawer_payouts': f"{Decimal(totals['cash_drawer_payouts']).quantize(Decimal('0.01')):.2f}",
+                'top_category': top_category,
+                'by_category': by_category,
+            },
+            status=status.HTTP_200_OK,
+        )

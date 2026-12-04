@@ -364,6 +364,12 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                   <span>Cash Sales</span>
                   <span>{formatLKR(displayShift.cash_sales_total)}</span>
                 </div>
+                {parseMoney(displayShift.cash_expenses_total).gt(0) && (
+                  <div className="flex justify-between">
+                    <span>Cash Payouts (-)</span>
+                    <span>- {formatLKR(displayShift.cash_expenses_total)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Card Sales</span>
                   <span>{formatLKR(displayShift.card_sales_total)}</span>
@@ -459,6 +465,12 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
             <span>Cash Sales</span>
             <span className="font-semibold text-slate-900">{formatLKR(shift.cash_sales_total)}</span>
           </div>
+          {parseMoney(shift.cash_expenses_total).gt(0) && (
+            <div className="flex justify-between text-rose-700">
+              <span>Cash Drawer Payouts (-)</span>
+              <span className="font-semibold">- {formatLKR(shift.cash_expenses_total)}</span>
+            </div>
+          )}
           <div className="flex justify-between text-slate-600">
             <span>Card Sales (Non-Cash)</span>
             <span className="font-semibold text-slate-700">{formatLKR(shift.card_sales_total)}</span>

@@ -260,6 +260,11 @@ export interface DashboardOperationalSection {
 export interface DashboardProfitSection {
   today_gross_profit: string | number;
   thirty_day_gross_profit: string | number;
+  thirty_day_expenses?: string | number;
+  thirty_day_net_profit?: string | number;
+  month_expenses?: string | number;
+  month_gross_profit?: string | number;
+  month_net_profit?: string | number;
 }
 
 export interface DashboardCashierSection {
@@ -452,6 +457,8 @@ export interface DailyProfitPoint {
   net_revenue: string;
   cogs: string;
   gross_profit: string;
+  expenses?: string;
+  net_profit?: string;
   margin_pct: string;
 }
 
@@ -473,6 +480,9 @@ export interface ProfitReport {
   net_cogs: string;
   gross_profit: string;
   margin_pct: string;
+  total_expenses: string;
+  net_profit: string;
+  net_margin_pct: string;
   daily_profit: DailyProfitPoint[];
   top_products: TopProductProfitItem[];
 }
@@ -653,6 +663,7 @@ export interface RegisterShift {
   cash_sales_total: string;
   card_sales_total: string;
   credit_sales_total: string;
+  cash_expenses_total?: string;
 }
 
 export interface OpenRegisterShiftPayload {
@@ -665,4 +676,63 @@ export interface OpenRegisterShiftPayload {
 export interface CloseRegisterShiftPayload {
   closing_cash_actual: string;
   notes?: string;
+}
+
+export type ExpenseCategory =
+  | 'RENT'
+  | 'UTILITIES'
+  | 'SALARIES'
+  | 'TRANSPORT'
+  | 'MAINTENANCE'
+  | 'PACKAGING'
+  | 'MARKETING'
+  | 'OTHER';
+
+export type ExpensePaymentMethod = 'CASH' | 'BANK' | 'CHEQUE';
+
+export interface StoreExpense {
+  id: number;
+  public_id: string;
+  category: ExpenseCategory;
+  category_display: string;
+  title: string;
+  amount: string;
+  payment_method: ExpensePaymentMethod;
+  payment_method_display: string;
+  expense_date: string;
+  paid_from_drawer: boolean;
+  shift_public_id: string | null;
+  shift_counter_name: string | null;
+  reference_no: string;
+  notes: string;
+  recorded_by: number;
+  recorded_by_name: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface StoreExpensePayload {
+  category: ExpenseCategory;
+  title: string;
+  amount: string;
+  payment_method: ExpensePaymentMethod;
+  expense_date: string;
+  paid_from_drawer?: boolean;
+  reference_no?: string;
+  notes?: string;
+}
+
+export interface StoreExpenseCategoryBreakdown {
+  category: ExpenseCategory;
+  category_display: string;
+  total: string;
+  count: number;
+}
+
+export interface StoreExpenseSummary {
+  total_expenses: string;
+  expense_count: number;
+  cash_drawer_payouts: string;
+  top_category: StoreExpenseCategoryBreakdown | null;
+  by_category: StoreExpenseCategoryBreakdown[];
 }

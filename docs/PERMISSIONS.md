@@ -58,13 +58,13 @@ This document is the authoritative specification for **RBAC v2** defined in [`ba
 | `purchasing.manage` | `ACTIVE` | Create/edit suppliers, record GRNs, and pay suppliers |
 | `shifts.manage_own` | `ACTIVE` | Open and close own POS cash register shift |
 | `shifts.manage_all` | `ACTIVE` | Review and manage all staff POS cash register shifts |
+| `expenses.view` | `ACTIVE` | View store operating expenses |
+| `expenses.manage` | `ACTIVE` | Record, edit, and soft-delete store operating expenses |
 
 ### Reserved Phase-2 Permissions
 
 | Permission Code | Status | Description |
 | :--- | :--- | :--- |
-| `expenses.view` | `RESERVED` | View store operating expenses (Phase 2) |
-| `expenses.manage` | `RESERVED` | Record and categorize store operating expenses (Phase 2) |
 | `reports.view_sales` | `RESERVED` | Export detailed sales breakdown reports (Phase 2) |
 | `reports.view_stock` | `RESERVED` | Export stock valuation and movement reports (Phase 2) |
 
@@ -111,6 +111,8 @@ Legend:
 | `audit.view_staff` | Yes | Yes | — | — | — |
 | `shifts.manage_own` | Yes | Yes | Yes | — | — |
 | `shifts.manage_all` | Yes | Yes | — | — | — |
+| `expenses.view` | Yes | Yes | — | — | Yes |
+| `expenses.manage` | Yes | Yes | — | — | — |
 | `purchasing.manage` *(Reserved)* | — | Toggle (`managers_can_manage_purchasing`) | — | — | — |
 
 > **Note on `ACCOUNTANT`:** `ACCOUNTANT` is **strictly view-only** across all modules. It has zero write permissions (`credit.manage_customers`, `credit.record_payment`, `cheques.manage`, `inventory.manage_products`, `sales.pos_checkout`, etc. are all denied).
