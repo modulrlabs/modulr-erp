@@ -45,6 +45,7 @@ export interface ShopProfile {
   tax_mode?: TaxMode;
   tax_rate_pct?: string;
   tax_label?: string;
+  require_pos_shift?: boolean;
   features: ShopFeatures;
 }
 
@@ -60,6 +61,7 @@ export interface ShopSettings {
   tax_mode: TaxMode;
   tax_rate_pct: string;
   tax_label: string;
+  require_pos_shift: boolean;
 }
 
 export interface Category {
@@ -209,6 +211,8 @@ export interface InvoiceResponse {
   customer_phone?: string;
   cashier?: number;
   cashier_name?: string;
+  shift_public_id?: string | null;
+  shift_counter_name?: string | null;
   subtotal: string;
   discount: string;
   tax_mode: TaxMode;
@@ -315,6 +319,7 @@ export interface CheckoutPayload {
   discount: string;
   amount_paid: string;
   notes?: string;
+  shift_id?: string | null;
   items: {
     product_id: number;
     quantity: string;
@@ -619,4 +624,42 @@ export interface CreateStockAdjustmentPayload {
   adjustment_type: StockAdjustmentType;
   quantity_change: string;
   reason: string;
+}
+
+export type RegisterShiftStatus = 'OPEN' | 'CLOSED';
+
+export interface RegisterShift {
+  id: number;
+  public_id: string;
+  counter_name: string;
+  opened_by: number;
+  opened_by_username: string;
+  closed_by: number | null;
+  closed_by_username: string | null;
+  cashier_name: string;
+  status: RegisterShiftStatus;
+  status_display: string;
+  opening_float: string;
+  closing_cash_actual: string | null;
+  expected_cash: string;
+  variance: string | null;
+  notes: string;
+  opened_at: string;
+  closed_at: string | null;
+  invoice_count: number;
+  cash_sales_total: string;
+  card_sales_total: string;
+  credit_sales_total: string;
+}
+
+export interface OpenRegisterShiftPayload {
+  counter_name: string;
+  cashier_name: string;
+  opening_float: string;
+  notes?: string;
+}
+
+export interface CloseRegisterShiftPayload {
+  closing_cash_actual: string;
+  notes?: string;
 }

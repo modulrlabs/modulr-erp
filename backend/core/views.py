@@ -605,6 +605,7 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
+            'require_pos_shift',
         )
         before_state = {field: getattr(instance, field) for field in tracked_fields}
         updated = serializer.save()

@@ -13,17 +13,19 @@ from rest_framework.views import APIView
 
 from core.audit import log_audit_event
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
+from core.models import Shop
 from core.permissions import EnforcePasswordChange, HasPermission
 from core.rbac import get_request_permissions
 from inventory.models import Product, StockMovement
 
-from .filters import CustomerFilter, InvoiceFilter, PDChequeFilter
+from .filters import CustomerFilter, InvoiceFilter, PDChequeFilter, RegisterShiftFilter
 from .models import (
     CreditPayment,
     Customer,
     Invoice,
     InvoiceItem,
     PDCheque,
+    RegisterShift,
     SalesReturn,
     SalesReturnItem,
 )
@@ -35,8 +37,13 @@ from .serializers import (
     InvoiceSerializer,
     InvoiceVoidSerializer,
     PDChequeSerializer,
+    RegisterShiftCloseSerializer,
+    RegisterShiftOpenSerializer,
+    RegisterShiftSerializer,
     SalesReturnCreateSerializer,
     SalesReturnSerializer,
+    annotate_register_shift_totals,
+    compute_shift_totals,
 )
 
 
@@ -90,7 +97,7 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
     queryset = (
         Invoice.objects.all()
-        .select_related('customer', 'cashier')
+        .select_related('customer', 'cashier', 'shift')
         .prefetch_related('items__product', 'returns__items__product')
     )
     permission_classes = [permissions.IsAuthenticated, HasPermission]
@@ -950,3 +957,194 @@ class DashboardSummaryView(APIView):
             payload['finance'] = finance_data
 
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    POS Cash Register Shift management and Z-Report reconciliation ViewSet (`/api/sales/shifts/`).
+    - Scoped strictly to `request.user.shop` via `ShopScopedViewSetMixin` (`lookup_field = 'public_id'`).
+    - Supports back-to-back 24/7 shifts per counter (`Counter #1`, `Counter #2`, etc.).
+    """
+    queryset = annotate_register_shift_totals(RegisterShift.objects.all())
+    serializer_class = RegisterShiftSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    filterset_class = RegisterShiftFilter
+    search_fields = ['counter_name', 'cashier_name', 'opened_by__username', 'notes']
+    ordering_fields = ['opened_at', 'closed_at', 'opening_float', 'variance']
+    ordering = ['-opened_at']
+    action_permissions = {
+        'list': ('shifts.manage_all', 'shifts.manage_own', 'sales.view_all_invoices'),
+        'retrieve': ('shifts.manage_all', 'shifts.manage_own', 'sales.view_all_invoices'),
+        'active': ('shifts.manage_own', 'shifts.manage_all'),
+        'open_shift': ('shifts.manage_own', 'shifts.manage_all'),
+        'close_shift': ('shifts.manage_own', 'shifts.manage_all'),
+    }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        perms = get_request_permissions(self.request)
+        if 'shifts.manage_all' not in perms and 'sales.view_all_invoices' not in perms:
+            queryset = queryset.filter(opened_by=self.request.user)
+        return queryset
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name='counter_name',
+                required=False,
+                type=str,
+                description='Optional counter name filter (e.g. Counter #1).',
+            )
+        ],
+        responses={200: RegisterShiftSerializer},
+        summary="Get active OPEN cash register shift for the current user (or null if none open)",
+    )
+    @action(detail=False, methods=['get'], url_path='active')
+    def active(self, request):
+        shop = request.user.shop
+        qs = annotate_register_shift_totals(
+            RegisterShift.objects.filter(
+                shop=shop,
+                opened_by=request.user,
+                status=RegisterShift.Status.OPEN,
+            )
+        )
+        counter_name = (request.query_params.get('counter_name') or '').strip()
+        if counter_name:
+            qs = qs.filter(counter_name__iexact=counter_name)
+        shift = qs.order_by('-opened_at').first()
+        if not shift:
+            return Response(None, status=status.HTTP_200_OK)
+        return Response(RegisterShiftSerializer(shift).data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        request=RegisterShiftOpenSerializer,
+        responses={201: RegisterShiftSerializer},
+        summary="Open a new POS cash register shift",
+    )
+    @action(detail=False, methods=['post'], url_path='open')
+    def open_shift(self, request):
+        serializer = RegisterShiftOpenSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        shop = request.user.shop
+
+        counter_name = (serializer.validated_data.get('counter_name') or 'Counter #1').strip() or 'Counter #1'
+        default_name = (request.user.get_full_name() or '').strip() or request.user.username
+        cashier_name = (serializer.validated_data.get('cashier_name') or '').strip() or default_name
+        opening_float = serializer.validated_data.get('opening_float', Decimal('0.00'))
+        notes = (serializer.validated_data.get('notes') or '').strip()
+
+        with transaction.atomic():
+            # Serialize concurrent shift opens on the same shop & counter
+            Shop.objects.select_for_update().get(pk=shop.pk)
+            if RegisterShift.objects.filter(
+                shop=shop,
+                counter_name__iexact=counter_name,
+                status=RegisterShift.Status.OPEN,
+            ).exists():
+                raise ValidationError(
+                    f"An open shift already exists for {counter_name}. Please close it first."
+                )
+
+            shift = RegisterShift.objects.create(
+                shop=shop,
+                counter_name=counter_name,
+                opened_by=request.user,
+                cashier_name=cashier_name,
+                status=RegisterShift.Status.OPEN,
+                opening_float=opening_float,
+                notes=notes,
+            )
+
+            log_audit_event(
+                action='SHIFT_OPENED',
+                target_model='RegisterShift',
+                target_id=str(shift.public_id),
+                shop=shop,
+                actor=request.user,
+                after_state={
+                    'counter_name': shift.counter_name,
+                    'cashier_name': shift.cashier_name,
+                    'opening_float': shift.opening_float,
+                },
+            )
+
+        hydrated = annotate_register_shift_totals(RegisterShift.objects.filter(shop=shop)).get(pk=shift.pk)
+        return Response(RegisterShiftSerializer(hydrated).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        request=RegisterShiftCloseSerializer,
+        responses={200: RegisterShiftSerializer},
+        summary="Close an open POS cash register shift with variance reconciliation",
+    )
+    @action(detail=True, methods=['post'], url_path='close')
+    def close_shift(self, request, public_id=None):
+        shift = self.get_object()
+        shop = request.user.shop
+        perms = get_request_permissions(request)
+
+        if 'shifts.manage_all' not in perms and shift.opened_by_id != request.user.id:
+            raise PermissionDenied("You can only close your own cash register shift.")
+
+        serializer = RegisterShiftCloseSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        closing_cash_actual = serializer.validated_data['closing_cash_actual']
+        closing_notes = (serializer.validated_data.get('notes') or '').strip()
+
+        with transaction.atomic():
+            locked_shift = RegisterShift.objects.select_for_update().get(pk=shift.pk, shop=shop)
+            if locked_shift.status != RegisterShift.Status.OPEN:
+                raise ValidationError("This cash register shift is already closed.")
+
+            totals = compute_shift_totals(locked_shift)
+            cash_sales = Decimal(totals['cash_sales_total'])
+            expected_cash = (locked_shift.opening_float + cash_sales).quantize(Decimal('0.01'))
+            variance = (closing_cash_actual - expected_cash).quantize(Decimal('0.01'))
+
+            locked_shift.status = RegisterShift.Status.CLOSED
+            locked_shift.closing_cash_actual = closing_cash_actual
+            locked_shift.expected_cash = expected_cash
+            locked_shift.variance = variance
+            locked_shift.closed_by = request.user
+            locked_shift.closed_at = timezone.now()
+            if closing_notes:
+                locked_shift.notes = (
+                    f"{locked_shift.notes}\nClose note: {closing_notes}".strip()
+                    if locked_shift.notes
+                    else closing_notes
+                )
+            locked_shift.save(
+                update_fields=[
+                    'status',
+                    'closing_cash_actual',
+                    'expected_cash',
+                    'variance',
+                    'closed_by',
+                    'closed_at',
+                    'notes',
+                    'updated_at',
+                ]
+            )
+
+            log_audit_event(
+                action='SHIFT_CLOSED',
+                target_model='RegisterShift',
+                target_id=str(locked_shift.public_id),
+                shop=shop,
+                actor=request.user,
+                before_state={
+                    'status': RegisterShift.Status.OPEN,
+                    'opening_float': locked_shift.opening_float,
+                },
+                after_state={
+                    'status': RegisterShift.Status.CLOSED,
+                    'counter_name': locked_shift.counter_name,
+                    'cashier_name': locked_shift.cashier_name,
+                    'expected_cash': expected_cash,
+                    'closing_cash_actual': closing_cash_actual,
+                    'variance': variance,
+                },
+            )
+
+        hydrated = annotate_register_shift_totals(RegisterShift.objects.filter(shop=shop)).get(pk=locked_shift.pk)
+        return Response(RegisterShiftSerializer(hydrated).data, status=status.HTTP_200_OK)
