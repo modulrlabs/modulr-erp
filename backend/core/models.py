@@ -141,6 +141,10 @@ class ShopSettings(models.Model):
         default=False,
         help_text="If enabled, cashiers must open a RegisterShift before processing POS checkouts."
     )
+    enable_pos_customer_phone = models.BooleanField(
+        default=True,
+        help_text="If enabled, POS shows an optional Customer Phone input for WhatsApp receipt handoff."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -16,7 +16,11 @@ import {
   ThermalReceipt,
 } from '../../components/ThermalReceipt';
 import { getStoredReceiptWidth, type ReceiptWidth } from '../../lib/receipt';
-import { buildReceiptWhatsAppText, openWhatsAppShare } from '../../lib/whatsapp';
+import {
+  buildReceiptWhatsAppText,
+  formatWhatsAppDisplayPhone,
+  openWhatsAppShare,
+} from '../../lib/whatsapp';
 import {
   formatLKR,
   formatQuantityFixed,
@@ -307,7 +311,14 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  <span>Share via WhatsApp</span>
+                  <span>
+                    {(() => {
+                      const displayPhone = formatWhatsAppDisplayPhone(invoice.customer_phone);
+                      return displayPhone
+                        ? `Share via WhatsApp (${displayPhone})`
+                        : 'Share via WhatsApp';
+                    })()}
+                  </span>
                 </button>
               </div>
 

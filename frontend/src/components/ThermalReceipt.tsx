@@ -12,7 +12,11 @@ import {
   setStoredReceiptWidth,
   type ReceiptWidth,
 } from '../lib/receipt';
-import { buildReceiptWhatsAppText, openWhatsAppShare } from '../lib/whatsapp';
+import {
+  buildReceiptWhatsAppText,
+  formatWhatsAppDisplayPhone,
+  openWhatsAppShare,
+} from '../lib/whatsapp';
 import type { InvoiceResponse, ShopProfile } from '../types/erp';
 
 function formatReceiptQty(qty: string): string {
@@ -391,7 +395,16 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               className="min-h-[44px] flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-emerald-700 transition-colors cursor-pointer"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>Share via WhatsApp</span>
+              <span>
+                {(() => {
+                  const displayPhone = formatWhatsAppDisplayPhone(
+                    invoice.customer_phone || customerPhoneFallback
+                  );
+                  return displayPhone
+                    ? `Share via WhatsApp (${displayPhone})`
+                    : 'Share via WhatsApp';
+                })()}
+              </span>
             </button>
           </div>
 

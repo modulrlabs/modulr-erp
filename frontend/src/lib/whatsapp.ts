@@ -33,6 +33,16 @@ export function formatSriLankanWhatsAppPhone(phone?: string | null): string | nu
   return null;
 }
 
+/**
+ * Formats a Sri Lankan phone number cleanly for display inside UI buttons
+ * (e.g., 94771234567 -> 0771234567), or returns null if invalid/empty.
+ */
+export function formatWhatsAppDisplayPhone(phone?: string | null): string | null {
+  const intl = formatSriLankanWhatsAppPhone(phone);
+  if (!intl) return null;
+  return `0${intl.slice(2)}`;
+}
+
 function isWalkInName(name?: string | null): boolean {
   if (!name) return true;
   const normalized = name.trim().toLowerCase();

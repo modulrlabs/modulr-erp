@@ -46,6 +46,7 @@ export interface ShopProfile {
   tax_rate_pct?: string;
   tax_label?: string;
   require_pos_shift?: boolean;
+  enable_pos_customer_phone?: boolean;
   features: ShopFeatures;
 }
 
@@ -62,6 +63,7 @@ export interface ShopSettings {
   tax_rate_pct: string;
   tax_label: string;
   require_pos_shift: boolean;
+  enable_pos_customer_phone: boolean;
 }
 
 export interface Category {
@@ -315,6 +317,7 @@ export interface CartItem {
 
 export interface CheckoutPayload {
   customer?: number | null;
+  customer_phone?: string;
   payment_method: PaymentMethod;
   discount: string;
   amount_paid: string;
