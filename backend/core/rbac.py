@@ -60,6 +60,9 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
     # POS Cash Register Shifts
     'shifts.manage_own': 'Open and close own POS cash register shift',
     'shifts.manage_all': 'Review and manage all staff POS cash register shifts',
+    # Store Operating Expenses
+    'expenses.view': 'View store operating expenses and summaries',
+    'expenses.manage': 'Create, edit, and delete store operating expenses',
     # Audit Logs
     'audit.view_all': 'View all shop-wide immutable audit log entries',
     'audit.view_staff': 'View audit log entries for staff operational actions',
@@ -69,8 +72,6 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
 # Reserved Phase-2 Permissions (unbuilt modules; documented for roadmap parity)
 # ------------------------------------------------------------------------------
 RESERVED_PERMISSION_DESCRIPTIONS: dict[str, str] = {
-    'expenses.view': 'View store operating expenses (Phase 2)',
-    'expenses.manage': 'Record and categorize store operating expenses (Phase 2)',
     'reports.view_sales': 'Export detailed sales breakdown reports (Phase 2)',
     'reports.view_stock': 'Export stock valuation and movement reports (Phase 2)',
 }
@@ -130,6 +131,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'dashboard.view_operational',
         'shifts.manage_own',
         'shifts.manage_all',
+        'expenses.view',
+        'expenses.manage',
         'audit.view_staff',
     }),
     'CASHIER': frozenset({
@@ -151,7 +154,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'purchasing.manage',
         'dashboard.view_inventory',
     }),
-    # ACCOUNTANT is STRICTLY VIEW-ONLY across financial, ledger, cheque, purchasing, and audit views.
+    # ACCOUNTANT is STRICTLY VIEW-ONLY across financial, ledger, cheque, purchasing, expenses, and audit views.
     'ACCOUNTANT': frozenset({
         'sales.view_all_invoices',
         'inventory.view_products',
@@ -160,6 +163,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'credit.view_ledger',
         'cheques.view',
         'purchasing.view',
+        'expenses.view',
         'dashboard.view_profit',
         'dashboard.view_finance',
         'audit.view_all',

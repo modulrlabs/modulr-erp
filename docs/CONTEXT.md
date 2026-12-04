@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / Stage 5B):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts & Z-Report Reconciliation — Backend & Frontend), Stage 5B (POS Optional Customer Phone Number & Direct `wa.me/<number>` WhatsApp Receipt Handoff), and Production Server Security Hardening are implemented.
+**Current Branch State (`dev` / Stage 5C):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts & Z-Report Reconciliation — Backend & Frontend), Stage 5B (POS Optional Customer Phone Number & Direct `wa.me/<number>` WhatsApp Receipt Handoff), Stage 5C (Store Operating Expenses, Cash Drawer Expense Deductions & True Net Profit Analytics), and Production Server Security Hardening are implemented.
 
 ---
 
@@ -142,14 +142,15 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 - `GET /api/dashboard/summary/` — Role-tailored summary returning only permitted sections (`operational`, `profit`, `cashier`, `inventory`, `finance`)
 - `GET /api/sales/dashboard/` — Legacy/analytics endpoint (`dashboard.view_owner`)
 - `GET, POST /api/sales/invoices/` | `GET /api/sales/invoices/{public_id}/` (`?status=`, `?payment_method=`, `?date_from=`, `?date_to=`, `?search=`, `?ordering=`; `DELETE` returns `405`; auto-links active `RegisterShift` & enforces `ShopSettings.require_pos_shift`)
-- `GET /api/sales/shifts/` | `GET /api/sales/shifts/active/` | `POST /api/sales/shifts/open/` | `POST /api/sales/shifts/{public_id}/close/` (24/7 per-counter register sessions, live cash/card/credit drawer totals, atomic close variance reconciliation + Z-Report, and `SHIFT_OPENED`/`SHIFT_CLOSED` audit logs)
+- `GET /api/sales/shifts/` | `GET /api/sales/shifts/active/` | `POST /api/sales/shifts/open/` | `POST /api/sales/shifts/{public_id}/close/` (24/7 per-counter register sessions, live cash/card/credit drawer totals, cash drawer expense payout deduction `cash_expenses_total`, atomic close variance reconciliation + Z-Report, and `SHIFT_OPENED`/`SHIFT_CLOSED` audit logs)
+- `GET, POST /api/sales/expenses/` | `GET, PATCH, DELETE /api/sales/expenses/{public_id}/` | `GET /api/sales/expenses/summary/` (`?category=`, `?payment_method=`, `?date_from=`, `?date_to=`, `?start_date=`, `?end_date=`; soft-delete only; optional `paid_from_drawer` link to open `RegisterShift`; `EXPENSE_CREATED`/`EXPENSE_UPDATED` audit logs)
 - `POST /api/sales/invoices/{public_id}/void/` (`sales.void_invoice`)
 - `POST /api/sales/invoices/{public_id}/return/` (`sales.return_invoice`)
 - `GET, POST /api/sales/customers/` | `GET, PATCH, DELETE /api/sales/customers/{public_id}/` | `POST .../restore/` (`?has_credit=true`, `?search=`, `?ordering=`)
 - `GET, POST /api/sales/credit-payments/` (`CASH`, `BANK_TRANSFER`, `CHEQUE`)
 - `GET, POST /api/sales/pd-cheques/` | `GET, PATCH, DELETE /api/sales/pd-cheques/{public_id}/` | `GET /api/sales/pd-cheques/upcoming/` (7-day `PENDING` alerts)
 - `GET /api/sales/reports/summary/` — Aggregated net/gross sales, discounts, tax, returns, voided totals, payment breakdown, daily trend (`?date_from=&date_to=`)
-- `GET /api/sales/reports/profit/` — Net revenue, net COGS (from `cost_price_at_sale`), gross profit, margin %, daily profit trend, top products (`?limit=20`, max `100`)
+- `GET /api/sales/reports/profit/` — Net revenue, net COGS (from `cost_price_at_sale`), gross profit, operating expenses (`total_expenses`), true net profit (`net_profit`, `net_margin_pct`), daily profit trend, top products (`?limit=20`, max `100`)
 - `GET /api/sales/reports/export/` — Formula-injection-escaped CSV export (`?report_type=summary|profit&date_from=&date_to=`)
 
 ---
@@ -165,6 +166,7 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 | `/pos` | `PosCheckoutPage` | `PermissionGuard` (`sales.pos_checkout`) | `CASHIER` |
 | `/invoices` | `InvoicesPage` (+ `InvoiceDetailModal`) | `PermissionGuard` (`sales.view_*_invoices`) | — |
 | `/reports` | `ReportsPage` | `PermissionGuard` (`dashboard.view_owner/operational/finance/profit`) | — |
+| `/expenses` | `ExpensesPage` (+ `ExpenseModal`) | `PermissionGuard` (`expenses.view` \| `expenses.manage`) | — |
 | `/inventory` | `InventoryPage` (+ `CsvImportModal`) | `PermissionGuard` (`inventory.view_products`) | `INVENTORY_MANAGER` |
 | `/purchasing` | `PurchasingPage` (+ `NewGRNModal`, `SupplierPaymentModal`) | `PermissionGuard` (`purchasing.view` \| `purchasing.manage`) | — |
 | `/customers` | `CustomersPage` | `FeatureGuard('enable_credit_module')` + `PermissionGuard` | — |
@@ -211,8 +213,7 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts — `RegisterShift` multi-counter 24/7 sessions, `require_pos_shift` enforcement, POS shift banner/modals, printable Z-Report, and `/invoices` Register Shifts tab), Stage 5B (`ShopSettings.enable_pos_customer_phone`, optional `Invoice.customer_phone` capture & customer auto-fill, and direct `wa.me/<number>` WhatsApp receipt handoff).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts — `RegisterShift` multi-counter 24/7 sessions, `require_pos_shift` enforcement, POS shift banner/modals, printable Z-Report, and `/invoices` Register Shifts tab), Stage 5B (`ShopSettings.enable_pos_customer_phone`, optional `Invoice.customer_phone` capture & customer auto-fill, and direct `wa.me/<number>` WhatsApp receipt handoff), Stage 5C (Store Operating Expenses `StoreExpense`, `/api/sales/expenses/` CRUD + summary, `RegisterShift` cash drawer payout deduction `cash_expenses_total`, Net Profit analytics on dashboard & reports, and `/expenses` UI).
 - **Infrastructure & Server Security Hardening:** SSH and Portainer locked behind Tailscale private network, OCI public admin ports closed, SSH key-only authentication enforced, and `unattended-upgrades` enabled for automatic OS security patching.
 - **Planned / Reserved (Phase 2+):**
-  - Store Operating Expenses (`expenses.view`, `expenses.manage`)
   - Dedicated Stock Valuation & Movement Export Reports (`reports.view_sales`, `reports.view_stock`)

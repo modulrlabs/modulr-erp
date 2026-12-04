@@ -121,13 +121,13 @@ export const DashboardPage: React.FC = () => {
             </section>
           )}
 
-          {/* 2. Profit Section (highlighted cleanly) */}
+          {/* 2. Profit & Net Margin Section (highlighted cleanly) */}
           {data.profit && (
             <section className="space-y-3">
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Gross Profit
+                Profit &amp; Operating Expenses
               </h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 to-white p-5 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
@@ -135,7 +135,7 @@ export const DashboardPage: React.FC = () => {
                     </span>
                     <TrendingUp className="h-5 w-5 text-emerald-600" />
                   </div>
-                  <p className="mt-2 text-2xl sm:text-3xl font-black text-slate-900">
+                  <p className="mt-2 text-2xl font-black text-slate-900">
                     {formatLKR(data.profit.today_gross_profit)}
                   </p>
                 </div>
@@ -143,14 +143,57 @@ export const DashboardPage: React.FC = () => {
                 <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/60 to-white p-5 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-                      30-Day Net Gross Profit
+                      30-Day Gross Profit
                     </span>
                     <TrendingUp className="h-5 w-5 text-emerald-600" />
                   </div>
-                  <p className="mt-2 text-2xl sm:text-3xl font-black text-slate-900">
+                  <p className="mt-2 text-2xl font-black text-slate-900">
                     {formatLKR(data.profit.thirty_day_gross_profit)}
                   </p>
                 </div>
+
+                {data.profit.month_expenses !== undefined && (
+                  <div className="rounded-xl border border-rose-200 bg-gradient-to-br from-rose-50/60 to-white p-5 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-rose-700">
+                        This Month Expenses
+                      </span>
+                      <Receipt className="h-5 w-5 text-rose-600" />
+                    </div>
+                    <p className="mt-2 text-2xl font-black text-rose-800">
+                      {formatLKR(data.profit.month_expenses)}
+                    </p>
+                  </div>
+                )}
+
+                {data.profit.month_net_profit !== undefined && (
+                  <div
+                    className={`rounded-xl border p-5 shadow-sm ${
+                      parseMoney(data.profit.month_net_profit).isNegative()
+                        ? 'border-red-200 bg-gradient-to-br from-red-50/70 to-white'
+                        : 'border-emerald-300 bg-gradient-to-br from-emerald-50 to-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                        This Month Net Profit
+                      </span>
+                      <TrendingUp className="h-5 w-5 text-emerald-700" />
+                    </div>
+                    <p
+                      className={`mt-2 text-2xl font-black ${
+                        parseMoney(data.profit.month_net_profit).isNegative()
+                          ? 'text-red-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {formatLKR(data.profit.month_net_profit)}
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Gross Profit minus Expenses
+                    </p>
+                  </div>
+                )}
               </div>
             </section>
           )}

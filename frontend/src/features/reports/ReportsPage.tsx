@@ -610,56 +610,86 @@ export const ReportsPage: React.FC = () => {
 
           {profitQuery.data && (
             <>
-              {/* Profit KPI Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 to-white p-4 shadow-sm">
-                  <div className="flex items-center justify-between text-emerald-700">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">
-                      Gross Profit
-                    </span>
-                    <TrendingUp className="h-4 w-4" />
-                  </div>
-                  <p className="mt-2 text-2xl font-black text-slate-900">
-                    {formatLKR(profitQuery.data.gross_profit)}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">
-                      Profit Margin
-                    </span>
-                    <Percent className="h-4 w-4 text-emerald-600" />
-                  </div>
-                  <p className="mt-2 text-2xl font-black text-emerald-700">
-                    {formatMoneyFixed(profitQuery.data.margin_pct)}%
-                  </p>
-                </div>
-
+              {/* Profit Bridge KPI Cards: Revenue -> COGS -> Gross Profit -> Expenses -> Net Profit */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Net Revenue
+                    Total Revenue
                   </span>
                   <p className="mt-2 text-xl font-black text-slate-900">
                     {formatLKR(profitQuery.data.net_revenue)}
                   </p>
+                  <p className="mt-1 text-[11px] text-amber-700">
+                    Disc: {formatLKR(profitQuery.data.total_discount)}
+                  </p>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Net COGS
+                    Cost of Goods (COGS)
                   </span>
                   <p className="mt-2 text-xl font-black text-slate-900">
                     {formatLKR(profitQuery.data.net_cogs)}
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Total Discounts
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm">
+                  <div className="flex items-center justify-between text-emerald-700">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">
+                      Gross Profit
+                    </span>
+                    <TrendingUp className="h-4 w-4" />
+                  </div>
+                  <p className="mt-2 text-xl font-black text-slate-900">
+                    {formatLKR(profitQuery.data.gross_profit)}
+                  </p>
+                  <p className="mt-1 text-[11px] font-semibold text-emerald-700">
+                    Gross Margin: {formatMoneyFixed(profitQuery.data.margin_pct)}%
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-4 shadow-sm">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-rose-700">
+                    Operating Expenses
                   </span>
-                  <p className="mt-2 text-xl font-black text-amber-700">
-                    {formatLKR(profitQuery.data.total_discount)}
+                  <p className="mt-2 text-xl font-black text-rose-800">
+                    - {formatLKR(profitQuery.data.total_expenses ?? '0.00')}
+                  </p>
+                </div>
+
+                <div
+                  className={`rounded-xl border p-4 shadow-sm ${
+                    parseMoney(profitQuery.data.net_profit).isNegative()
+                      ? 'border-red-200 bg-gradient-to-br from-red-50/80 to-white'
+                      : 'border-emerald-300 bg-gradient-to-br from-emerald-50 to-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-emerald-800">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">
+                      Net Profit
+                    </span>
+                    <TrendingUp className="h-4 w-4" />
+                  </div>
+                  <p
+                    className={`mt-2 text-2xl font-black ${
+                      parseMoney(profitQuery.data.net_profit).isNegative()
+                        ? 'text-red-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatLKR(profitQuery.data.net_profit ?? profitQuery.data.gross_profit)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-[11px] font-bold uppercase tracking-wider">
+                      Net Margin %
+                    </span>
+                    <Percent className="h-4 w-4 text-emerald-600" />
+                  </div>
+                  <p className="mt-2 text-2xl font-black text-emerald-700">
+                    {formatMoneyFixed(profitQuery.data.net_margin_pct ?? profitQuery.data.margin_pct)}%
                   </p>
                 </div>
               </div>

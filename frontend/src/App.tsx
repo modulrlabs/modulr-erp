@@ -12,6 +12,7 @@ import { RegisterShopPage } from './features/auth/RegisterShopPage';
 import { ChequesPage } from './features/cheques/ChequesPage';
 import { CustomersPage } from './features/customers/CustomersPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
+import { ExpensesPage } from './features/expenses/ExpensesPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
 import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
@@ -195,6 +196,13 @@ export const App: React.FC = () => {
                 }
               >
                 <Route path="/purchasing" element={<PurchasingPage />} />
+              </Route>
+              <Route
+                element={
+                  <PermissionGuard anyOf={['expenses.view', 'expenses.manage']} />
+                }
+              >
+                <Route path="/expenses" element={<ExpensesPage />} />
               </Route>
               <Route element={<FeatureGuard feature="enable_credit_module" />}>
                 <Route
