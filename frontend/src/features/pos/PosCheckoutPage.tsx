@@ -11,6 +11,7 @@ import {
   DollarSign,
   Lock,
   Minus,
+  Phone,
   Plus,
   RotateCcw,
   Search,
@@ -26,6 +27,7 @@ import { getProductByBarcode, getProducts } from '../../api/inventory';
 import { createInvoice, getCustomers } from '../../api/sales';
 import { PrintReceiptModal } from '../../components/ThermalReceipt';
 import { getStoredReceiptWidth, type ReceiptWidth } from '../../lib/receipt';
+import { formatSriLankanWhatsAppPhone } from '../../lib/whatsapp';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
 import { useOnline } from '../../hooks/useOnline';
 import {
@@ -191,6 +193,7 @@ export const PosCheckoutPage: React.FC = () => {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [amountPaid, setAmountPaid] = useState<string>('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
+  const [customerPhone, setCustomerPhone] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
   // ---------------------------------------------------------------------------
@@ -343,6 +346,8 @@ export const PosCheckoutPage: React.FC = () => {
     setCart([]);
     setDiscount('0.00');
     setAmountPaid('');
+    setSelectedCustomerId(null);
+    setCustomerPhone('');
     setNotes('');
     setCheckoutError(null);
     barcodeRef.current?.focus();
@@ -551,11 +556,21 @@ export const PosCheckoutPage: React.FC = () => {
       return;
     }
 
+    const showCustomerPhoneInput = shop?.enable_pos_customer_phone ?? true;
+    const trimmedPhone = customerPhone.trim();
+    if (showCustomerPhoneInput && trimmedPhone && !formatSriLankanWhatsAppPhone(trimmedPhone)) {
+      setCheckoutError(
+        'Enter a valid Sri Lankan phone number (e.g. 0771234567) or leave Customer Phone blank.'
+      );
+      return;
+    }
+
     // Generate fresh UUIDv4 idempotency key for this checkout transaction
     const idempotencyKey = crypto.randomUUID();
 
     const payload: CheckoutPayload = {
       customer: selectedCustomerId,
+      customer_phone: showCustomerPhoneInput && trimmedPhone ? trimmedPhone : undefined,
       payment_method: paymentMethod,
       discount: formatMoneyFixed(discountDec),
       amount_paid: formatMoneyFixed(effectivePaidDec),
@@ -1014,7 +1029,16 @@ export const PosCheckoutPage: React.FC = () => {
                 </label>
                 <select
                   value={selectedCustomerId || ''}
-                  onChange={(e) => setSelectedCustomerId(e.target.value ? parseInt(e.target.value, 10) : null)}
+                  onChange={(e) => {
+                    const nextId = e.target.value ? parseInt(e.target.value, 10) : null;
+                    setSelectedCustomerId(nextId);
+                    if (nextId) {
+                      const matched = customers.find((c) => c.id === nextId);
+                      setCustomerPhone(matched?.phone || '');
+                    } else {
+                      setCustomerPhone('');
+                    }
+                  }}
                   className="block w-full min-h-[44px] rounded-lg border border-slate-300 py-2 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600 bg-white"
                 >
                   <option value="">-- Select Customer / Pay Later Client --</option>
@@ -1059,6 +1083,36 @@ export const PosCheckoutPage: React.FC = () => {
                     <span className="text-base font-black">{formatLKR(creditDebtDec)}</span>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Optional Customer Phone for Direct WhatsApp Receipt */}
+            {(shop?.enable_pos_customer_phone ?? true) && (
+              <div>
+                <label
+                  htmlFor="customerPhone"
+                  className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1"
+                >
+                  Customer Phone (Optional)
+                </label>
+                <div className="relative">
+                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-emerald-600">
+                    <Phone className="h-4 w-4" />
+                  </div>
+                  <input
+                    id="customerPhone"
+                    type="tel"
+                    inputMode="tel"
+                    maxLength={20}
+                    value={customerPhone}
+                    onChange={(e) => {
+                      setCustomerPhone(e.target.value);
+                      if (checkoutError) setCheckoutError(null);
+                    }}
+                    placeholder="07X XXX XXXX (WhatsApp receipt)"
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                  />
+                </div>
               </div>
             )}
 

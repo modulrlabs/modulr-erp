@@ -162,6 +162,7 @@ export const SettingsPage: React.FC = () => {
       tax_label: form.tax_label.trim() || 'VAT',
       cashier_max_discount_pct: form.cashier_max_discount_pct,
       require_pos_shift: form.require_pos_shift,
+      enable_pos_customer_phone: form.enable_pos_customer_phone,
     });
   };
 
@@ -350,6 +351,23 @@ export const SettingsPage: React.FC = () => {
                   </span>
                   <span className="block text-[11px] text-slate-500">
                     When enabled, cashiers must open a register shift with an opening float before checking out customers.
+                  </span>
+                </div>
+              </label>
+
+              <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 cursor-pointer hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.enable_pos_customer_phone)}
+                  onChange={(e) => updateField('enable_pos_customer_phone', e.target.checked)}
+                  className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                />
+                <div className="space-y-0.5">
+                  <span className="block text-sm font-bold text-slate-900">
+                    Show Customer Phone Input on POS (for WhatsApp Receipts)
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    Allows cashiers to enter an optional Sri Lankan phone number during checkout to open WhatsApp directly to the customer&apos;s chat.
                   </span>
                 </div>
               </label>

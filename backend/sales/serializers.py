@@ -1,3 +1,4 @@
+import re
 import urllib.parse
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
@@ -135,6 +136,13 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
         allow_blank=True,
         default=""
     )
+    customer_phone = serializers.CharField(
+        max_length=20,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=""
+    )
     shift_id = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -157,6 +165,16 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
         shop = getattr(getattr(request, 'user', None), 'shop', None)
         return validate_tenant_fk(value, shop, field_name="customer")
 
+    def validate_customer_phone(self, value):
+        cleaned = re.sub(r'[\s\-()]', '', (value or '').strip())
+        if not cleaned:
+            return ''
+        if not re.match(r'^(0\d{9}|\+?94\d{9})$', cleaned):
+            raise serializers.ValidationError(
+                "Enter a valid Sri Lankan phone number (e.g. 0771234567 or +94771234567)."
+            )
+        return cleaned.lstrip('+')
+
     def create(self, validated_data):
         request = self.context['request']
         shop = request.user.shop
@@ -169,6 +187,9 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
             raise PermissionDenied("You do not have permission to apply invoice discounts.")
         amount_paid = validated_data.get('amount_paid', Decimal('0.00'))
         notes = validated_data.get('notes', '')
+        customer_phone = (validated_data.get('customer_phone') or '').strip()
+        if not customer_phone and customer and getattr(customer, 'phone', ''):
+            customer_phone = re.sub(r'[\s\-()]', '', customer.phone.strip()).lstrip('+')[:20]
         raw_shift_id = (validated_data.get('shift_id') or '').strip()
         idempotency_key = validated_data.get('idempotency_key')
         items_data = validated_data.get('items', [])
@@ -370,6 +391,7 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
                 shop=shop,
                 invoice_number=invoice_number,
                 customer=customer,
+                customer_phone=customer_phone,
                 cashier=cashier,
                 shift=shift,
                 subtotal=subtotal,
@@ -508,7 +530,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
     items = InvoiceItemSerializer(many=True, read_only=True)
     returns = SalesReturnSerializer(many=True, read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True, default="Walk-in Customer")
-    customer_phone = serializers.CharField(source='customer.phone', read_only=True, default="")
+    customer_phone = serializers.SerializerMethodField()
     cashier_name = serializers.CharField(source='cashier.username', read_only=True)
     shift_public_id = serializers.UUIDField(source='shift.public_id', read_only=True, default=None)
     shift_counter_name = serializers.CharField(source='shift.counter_name', read_only=True, default=None)
@@ -553,6 +575,13 @@ class InvoiceSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
+    def get_customer_phone(self, obj) -> str:
+        if getattr(obj, 'customer_phone', ''):
+            return obj.customer_phone
+        if obj.customer and obj.customer.phone:
+            return obj.customer.phone
+        return ""
+
     def get_whatsapp_share_url(self, obj) -> str:
         """
         Generates a direct WhatsApp click-to-chat URL with an automated receipt text:
@@ -562,7 +591,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         Enables paperless POS receipts! Cashiers can click this link to instantly
         dispatch an itemized bill directly to the customer's WhatsApp.
         """
-        phone = obj.customer.phone if obj.customer else ""
+        phone = obj.customer_phone or (obj.customer.phone if obj.customer else "")
         # Clean phone number (strip whitespace, hyphens, and leading zero for international format)
         cleaned_phone = "".join(filter(str.isdigit, phone))
         if cleaned_phone.startswith('0'):
