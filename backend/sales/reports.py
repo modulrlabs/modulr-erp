@@ -17,7 +17,7 @@ from rest_framework.views import APIView
 from core.permissions import HasPermission
 from core.rbac import get_request_permissions
 
-from .models import Invoice, InvoiceItem, SalesReturn, SalesReturnItem
+from .models import Invoice, InvoiceItem, SalesReturn, SalesReturnItem, StoreExpense
 
 ZERO_MONEY = Decimal('0.00')
 ZERO_QTY = Decimal('0.000')
@@ -274,6 +274,20 @@ def build_profit_report_data(shop, date_from: date, date_to: date, limit: int = 
     gross_profit = _quantize_money(net_revenue - net_cogs)
     margin_pct = _compute_margin_pct(gross_profit, net_revenue)
 
+    expenses_qs = StoreExpense.objects.filter(
+        shop=shop,
+        is_deleted=False,
+        expense_date__gte=date_from,
+        expense_date__lte=date_to,
+    )
+    total_expenses = _quantize_money(
+        expenses_qs.aggregate(
+            total=Coalesce(Sum('amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+        )['total']
+    )
+    net_profit = _quantize_money(gross_profit - total_expenses)
+    net_margin_pct = _compute_margin_pct(net_profit, net_revenue)
+
     # Daily profit trend
     daily_discount_map = {
         row['day']: row['discount']
@@ -303,14 +317,25 @@ def build_profit_report_data(shop, date_from: date, date_to: date, limit: int = 
         .order_by('day')
     }
 
+    daily_expense_map = {
+        row['expense_date']: row['total']
+        for row in expenses_qs.values('expense_date')
+        .annotate(total=Coalesce(Sum('amount'), ZERO_MONEY, output_field=MONEY_OUTPUT))
+        .order_by('expense_date')
+    }
+
     all_days = sorted(
-        set(daily_discount_map.keys()) | set(daily_item_map.keys()) | set(daily_ret_map.keys())
+        set(daily_discount_map.keys())
+        | set(daily_item_map.keys())
+        | set(daily_ret_map.keys())
+        | set(daily_expense_map.keys())
     )
     daily_profit = []
     for day in all_days:
         day_disc = daily_discount_map.get(day, ZERO_MONEY)
         day_sales = daily_item_map.get(day)
         day_ret = daily_ret_map.get(day)
+        day_exp = _quantize_money(daily_expense_map.get(day, ZERO_MONEY))
         day_rev = _quantize_money(
             (day_sales['revenue'] if day_sales else ZERO_MONEY)
             - day_disc
@@ -321,11 +346,14 @@ def build_profit_report_data(shop, date_from: date, date_to: date, limit: int = 
             - (day_ret['cogs'] if day_ret else ZERO_MONEY)
         )
         day_profit = _quantize_money(day_rev - day_cogs)
+        day_net_profit = _quantize_money(day_profit - day_exp)
         daily_profit.append({
             'date': day.isoformat(),
             'net_revenue': day_rev,
             'cogs': day_cogs,
             'gross_profit': day_profit,
+            'expenses': day_exp,
+            'net_profit': day_net_profit,
             'margin_pct': _compute_margin_pct(day_profit, day_rev),
         })
 
@@ -380,6 +408,9 @@ def build_profit_report_data(shop, date_from: date, date_to: date, limit: int = 
         'net_cogs': net_cogs,
         'gross_profit': gross_profit,
         'margin_pct': margin_pct,
+        'total_expenses': total_expenses,
+        'net_profit': net_profit,
+        'net_margin_pct': net_margin_pct,
         'daily_profit': daily_profit,
         'top_products': top_products,
     }
@@ -507,7 +538,10 @@ class ReportExportView(APIView):
             writer.writerow(['Summary', 'Total Discount', profit['total_discount']])
             writer.writerow(['Summary', 'Net COGS', profit['net_cogs']])
             writer.writerow(['Summary', 'Gross Profit', profit['gross_profit']])
-            writer.writerow(['Summary', 'Margin %', profit['margin_pct']])
+            writer.writerow(['Summary', 'Gross Margin %', profit['margin_pct']])
+            writer.writerow(['Summary', 'Total Operating Expenses', profit['total_expenses']])
+            writer.writerow(['Summary', 'Net Profit', profit['net_profit']])
+            writer.writerow(['Summary', 'Net Margin %', profit['net_margin_pct']])
             writer.writerow([])
             writer.writerow([
                 'Product ID',

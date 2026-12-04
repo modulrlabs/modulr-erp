@@ -4,7 +4,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, F, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 from rest_framework import serializers
@@ -25,6 +25,7 @@ from .models import (
     RegisterShift,
     SalesReturn,
     SalesReturnItem,
+    StoreExpense,
 )
 
 
@@ -804,8 +805,8 @@ class PDChequeSerializer(serializers.ModelSerializer):
 
 def annotate_register_shift_totals(queryset):
     """
-    Annotate RegisterShift querysets with DB-level invoice counts and payment totals
-    (excluding VOIDED invoices) to avoid N+1 queries.
+    Annotate RegisterShift querysets with DB-level invoice counts, payment totals
+    (excluding VOIDED invoices), and cash drawer expenses via Subquery (zero JOIN inflation).
     """
     from django.db import models as django_models
 
@@ -813,6 +814,17 @@ def annotate_register_shift_totals(queryset):
     money_field = django_models.DecimalField(max_digits=14, decimal_places=2)
     active_filter = ~Q(invoices__status=Invoice.Status.VOIDED) & Q(invoices__isnull=False)
     net_paid = Least(F('invoices__amount_paid'), F('invoices__total_amount'))
+
+    cash_expenses_subquery = (
+        StoreExpense.objects.filter(
+            shift=OuterRef('pk'),
+            is_deleted=False,
+            payment_method=StoreExpense.PaymentMethod.CASH,
+        )
+        .values('shift')
+        .annotate(total=Sum('amount', output_field=money_field))
+        .values('total')[:1]
+    )
 
     return queryset.select_related('opened_by', 'closed_by').annotate(
         invoice_count_agg=Count('invoices', filter=active_filter, distinct=True),
@@ -844,12 +856,17 @@ def annotate_register_shift_totals(queryset):
             zero,
             output_field=money_field,
         ),
+        cash_expenses_agg=Coalesce(
+            Subquery(cash_expenses_subquery, output_field=money_field),
+            zero,
+            output_field=money_field,
+        ),
     )
 
 
 def compute_shift_totals(shift: RegisterShift) -> dict[str, Decimal | int]:
     """
-    Compute live shift payment aggregations inside atomic lock or fallback serializer paths.
+    Compute live shift payment & cash drawer expense aggregations inside atomic lock or fallback paths.
     """
     from django.db import models as django_models
 
@@ -887,11 +904,20 @@ def compute_shift_totals(shift: RegisterShift) -> dict[str, Decimal | int]:
             ),
         )
     )
+    expense_agg = StoreExpense.objects.filter(
+        shop=shift.shop,
+        shift=shift,
+        is_deleted=False,
+        payment_method=StoreExpense.PaymentMethod.CASH,
+    ).aggregate(
+        cash_expenses_total=Coalesce(Sum('amount', output_field=money_field), zero, output_field=money_field)
+    )
     return {
         'invoice_count': int(agg['invoice_count'] or 0),
         'cash_sales_total': (agg['cash_sales_total'] or zero).quantize(Decimal('0.01')),
         'card_sales_total': (agg['card_sales_total'] or zero).quantize(Decimal('0.01')),
         'credit_sales_total': (agg['credit_sales_total'] or zero).quantize(Decimal('0.01')),
+        'cash_expenses_total': (expense_agg['cash_expenses_total'] or zero).quantize(Decimal('0.01')),
     }
 
 
@@ -906,6 +932,7 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
     cash_sales_total = serializers.SerializerMethodField()
     card_sales_total = serializers.SerializerMethodField()
     credit_sales_total = serializers.SerializerMethodField()
+    cash_expenses_total = serializers.SerializerMethodField()
     expected_cash = serializers.SerializerMethodField()
 
     class Meta:
@@ -932,6 +959,7 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
             'cash_sales_total',
             'card_sales_total',
             'credit_sales_total',
+            'cash_expenses_total',
         )
         read_only_fields = fields
 
@@ -948,6 +976,9 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
                 'card_sales_total': Decimal(getattr(obj, 'card_sales_agg', zero)).quantize(Decimal('0.01')),
                 'credit_sales_total': Decimal(
                     getattr(obj, 'credit_sales_agg', zero)
+                ).quantize(Decimal('0.01')),
+                'cash_expenses_total': Decimal(
+                    getattr(obj, 'cash_expenses_agg', zero)
                 ).quantize(Decimal('0.01')),
             }
         else:
@@ -968,11 +999,16 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
     def get_credit_sales_total(self, obj: RegisterShift) -> str:
         return f"{self._get_totals(obj)['credit_sales_total']:.2f}"
 
+    def get_cash_expenses_total(self, obj: RegisterShift) -> str:
+        return f"{self._get_totals(obj)['cash_expenses_total']:.2f}"
+
     def get_expected_cash(self, obj: RegisterShift) -> str:
         if obj.status == RegisterShift.Status.CLOSED and obj.expected_cash is not None:
             return f"{obj.expected_cash:.2f}"
-        cash_sales = self._get_totals(obj)['cash_sales_total']
-        expected = (obj.opening_float + cash_sales).quantize(Decimal('0.01'))
+        totals = self._get_totals(obj)
+        cash_sales = totals['cash_sales_total']
+        cash_expenses = totals['cash_expenses_total']
+        expected = (obj.opening_float + cash_sales - cash_expenses).quantize(Decimal('0.01'))
         return f"{expected:.2f}"
 
 
@@ -1003,3 +1039,201 @@ class RegisterShiftCloseSerializer(serializers.Serializer):
         min_value=Decimal('0.00'),
     )
     notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class StoreExpenseSerializer(serializers.ModelSerializer):
+    """
+    Serializer for Store Operating Expenses (`/api/sales/expenses/`).
+    Supports optional linkage to an active OPEN RegisterShift when paid from POS cash drawer.
+    """
+    category_display = serializers.CharField(source='get_category_display', read_only=True)
+    payment_method_display = serializers.CharField(source='get_payment_method_display', read_only=True)
+    recorded_by_name = serializers.CharField(source='recorded_by.username', read_only=True)
+    shift_public_id = serializers.UUIDField(source='shift.public_id', read_only=True, default=None)
+    shift_counter_name = serializers.CharField(source='shift.counter_name', read_only=True, default=None)
+    paid_from_drawer = serializers.BooleanField(required=False, default=False)
+    shift_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        write_only=True,
+        default=None,
+    )
+
+    class Meta:
+        model = StoreExpense
+        fields = (
+            'id',
+            'public_id',
+            'category',
+            'category_display',
+            'title',
+            'amount',
+            'payment_method',
+            'payment_method_display',
+            'expense_date',
+            'paid_from_drawer',
+            'shift_id',
+            'shift_public_id',
+            'shift_counter_name',
+            'reference_no',
+            'notes',
+            'recorded_by',
+            'recorded_by_name',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = (
+            'id',
+            'public_id',
+            'category_display',
+            'payment_method_display',
+            'shift_public_id',
+            'shift_counter_name',
+            'recorded_by',
+            'recorded_by_name',
+            'created_at',
+            'updated_at',
+        )
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['paid_from_drawer'] = bool(instance.shift_id)
+        return data
+
+    def validate_amount(self, value):
+        if value <= Decimal('0.00'):
+            raise serializers.ValidationError("Expense amount must be greater than zero.")
+        return value
+
+    def validate(self, attrs):
+        payment_method = attrs.get(
+            'payment_method',
+            getattr(self.instance, 'payment_method', StoreExpense.PaymentMethod.CASH),
+        )
+        paid_from_drawer = attrs.get(
+            'paid_from_drawer',
+            bool(getattr(self.instance, 'shift_id', None)),
+        )
+        raw_shift_id = (attrs.get('shift_id') or '').strip()
+        if (paid_from_drawer or raw_shift_id) and payment_method != StoreExpense.PaymentMethod.CASH:
+            raise serializers.ValidationError({
+                'paid_from_drawer': 'Only CASH expenses can be linked to a POS cash register drawer.'
+            })
+        return attrs
+
+    def _resolve_open_shift(self, shop, user, raw_shift_id: str | None) -> RegisterShift:
+        open_qs = RegisterShift.objects.filter(shop=shop, status=RegisterShift.Status.OPEN)
+        if raw_shift_id:
+            try:
+                parsed_uuid = uuid.UUID(raw_shift_id)
+                matched = open_qs.filter(public_id=parsed_uuid).first()
+            except ValueError:
+                matched = open_qs.filter(id=int(raw_shift_id)).first() if raw_shift_id.isdigit() else None
+            if not matched:
+                raise serializers.ValidationError({
+                    'shift_id': 'Selected register shift is invalid or already closed.'
+                })
+            return matched
+
+        user_shift = open_qs.filter(opened_by=user).order_by('-opened_at').first()
+        if user_shift:
+            return user_shift
+
+        open_shifts = list(open_qs.order_by('-opened_at')[:2])
+        if len(open_shifts) == 1:
+            return open_shifts[0]
+        if len(open_shifts) > 1:
+            raise serializers.ValidationError({
+                'paid_from_drawer': 'Multiple shifts are currently open; please select a shift_id.'
+            })
+        raise serializers.ValidationError({
+            'paid_from_drawer': 'No open cash register shift found to deduct drawer cash.'
+        })
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        shop = validated_data.pop('shop', None) or request.user.shop
+        user = validated_data.pop('recorded_by', None) or request.user
+        paid_from_drawer = validated_data.pop('paid_from_drawer', False)
+        raw_shift_id = (validated_data.pop('shift_id', None) or '').strip()
+
+        shift = None
+        if paid_from_drawer or raw_shift_id:
+            shift = self._resolve_open_shift(shop, user, raw_shift_id)
+
+        expense = StoreExpense.objects.create(
+            shop=shop,
+            recorded_by=user,
+            shift=shift,
+            **validated_data,
+        )
+        log_audit_event(
+            action='EXPENSE_CREATED',
+            target_model='StoreExpense',
+            target_id=str(expense.public_id),
+            shop=shop,
+            actor=user,
+            after_state={
+                'category': expense.category,
+                'title': expense.title,
+                'amount': expense.amount,
+                'payment_method': expense.payment_method,
+                'expense_date': expense.expense_date,
+                'shift_public_id': str(shift.public_id) if shift else None,
+            },
+        )
+        return expense
+
+    def update(self, instance, validated_data):
+        request = self.context.get('request')
+        user = request.user
+        shop = instance.shop
+
+        if instance.shift and instance.shift.status == RegisterShift.Status.CLOSED:
+            raise serializers.ValidationError(
+                'Cannot modify an expense tied to a closed cash register shift.'
+            )
+
+        paid_from_drawer = validated_data.pop('paid_from_drawer', None)
+        raw_shift_id = (validated_data.pop('shift_id', None) or '').strip()
+
+        before_state = {
+            'category': instance.category,
+            'title': instance.title,
+            'amount': instance.amount,
+            'payment_method': instance.payment_method,
+            'expense_date': instance.expense_date,
+            'shift_public_id': str(instance.shift.public_id) if instance.shift else None,
+        }
+
+        next_method = validated_data.get('payment_method', instance.payment_method)
+        if next_method != StoreExpense.PaymentMethod.CASH:
+            instance.shift = None
+        elif paid_from_drawer is True or raw_shift_id:
+            if not instance.shift or raw_shift_id:
+                instance.shift = self._resolve_open_shift(shop, user, raw_shift_id)
+        elif paid_from_drawer is False:
+            instance.shift = None
+
+        for attr, val in validated_data.items():
+            setattr(instance, attr, val)
+        instance.save()
+
+        log_audit_event(
+            action='EXPENSE_UPDATED',
+            target_model='StoreExpense',
+            target_id=str(instance.public_id),
+            shop=shop,
+            actor=user,
+            before_state=before_state,
+            after_state={
+                'category': instance.category,
+                'title': instance.title,
+                'amount': instance.amount,
+                'payment_method': instance.payment_method,
+                'expense_date': instance.expense_date,
+                'shift_public_id': str(instance.shift.public_id) if instance.shift else None,
+            },
+        )
+        return instance

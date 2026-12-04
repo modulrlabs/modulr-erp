@@ -581,3 +581,88 @@ class PDCheque(ShopAwareModel):
 
     def __str__(self):
         return f"Cheque #{self.cheque_number} ({self.bank_name}) - Rs. {self.amount} [{self.get_status_display()}]"
+
+
+class StoreExpense(SoftDeleteModelMixin, ShopAwareModel):
+    """
+    Represents a store operating expense (rent, utilities, salaries, drawer payouts, etc.)
+    scoped to the tenant shop, with optional link to an open RegisterShift for cash drawer reconciliation.
+    """
+    class Category(models.TextChoices):
+        RENT = 'RENT', 'Shop Rent'
+        UTILITIES = 'UTILITIES', 'Electricity, Water & Internet'
+        SALARIES = 'SALARIES', 'Staff Salaries & Wages'
+        TRANSPORT = 'TRANSPORT', 'Delivery & Transport'
+        MAINTENANCE = 'MAINTENANCE', 'Repairs & Maintenance'
+        PACKAGING = 'PACKAGING', 'Packaging & Store Supplies'
+        MARKETING = 'MARKETING', 'Marketing & Promotions'
+        OTHER = 'OTHER', 'Other Operating Expense'
+
+    class PaymentMethod(models.TextChoices):
+        CASH = 'CASH', 'Cash / Drawer'
+        BANK = 'BANK', 'Bank Transfer / Card'
+        CHEQUE = 'CHEQUE', 'Cheque'
+
+    category = models.CharField(
+        max_length=32,
+        choices=Category.choices,
+        db_index=True,
+        help_text="Expense category."
+    )
+    title = models.CharField(
+        max_length=160,
+        help_text="Short expense description (e.g., CEB Electricity Bill - Nov)."
+    )
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        help_text="Operating expense amount in LKR (> 0.00)."
+    )
+    payment_method = models.CharField(
+        max_length=16,
+        choices=PaymentMethod.choices,
+        default=PaymentMethod.CASH,
+        db_index=True,
+        help_text="How the expense was settled."
+    )
+    expense_date = models.DateField(
+        db_index=True,
+        help_text="Accounting date of the expense."
+    )
+    shift = models.ForeignKey(
+        RegisterShift,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='expenses',
+        help_text="Optional RegisterShift linked when paid from an active cash drawer."
+    )
+    reference_no = models.CharField(
+        max_length=80,
+        blank=True,
+        default='',
+        help_text="Optional bill, voucher, or cheque reference number."
+    )
+    notes = models.TextField(
+        blank=True,
+        default='',
+        help_text="Additional remarks."
+    )
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='recorded_expenses',
+        help_text="Staff member who recorded this expense."
+    )
+
+    class Meta:
+        verbose_name = 'Store Expense'
+        verbose_name_plural = 'Store Expenses'
+        ordering = ['-expense_date', '-created_at']
+        indexes = [
+            models.Index(fields=['shop', 'expense_date']),
+            models.Index(fields=['shop', 'category', 'expense_date']),
+        ]
+
+    def __str__(self):
+        return f"[{self.get_category_display()}] {self.title} - Rs. {self.amount}"

@@ -13,6 +13,7 @@ from .views import (
     InvoiceViewSet,
     PDChequeViewSet,
     RegisterShiftViewSet,
+    StoreExpenseViewSet,
 )
 
 router = DefaultRouter()
@@ -21,6 +22,7 @@ router.register('invoices', InvoiceViewSet, basename='invoice')
 router.register('credit-payments', CreditPaymentViewSet, basename='credit-payment')
 router.register('pd-cheques', PDChequeViewSet, basename='pd-cheque')
 router.register('shifts', RegisterShiftViewSet, basename='register-shift')
+router.register('expenses', StoreExpenseViewSet, basename='store-expense')
 
 urlpatterns = [
     path('dashboard/', DashboardAnalyticsView.as_view(), name='dashboard'),

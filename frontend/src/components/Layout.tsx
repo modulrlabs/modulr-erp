@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Package,
+  Receipt,
   Settings,
   ShoppingCart,
   Store,
@@ -85,6 +86,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Purchasing',
     icon: Truck,
     anyOf: ['purchasing.view', 'purchasing.manage'],
+  },
+  {
+    to: '/expenses',
+    label: 'Expenses',
+    icon: Receipt,
+    anyOf: ['expenses.view', 'expenses.manage'],
   },
   {
     to: '/customers',
