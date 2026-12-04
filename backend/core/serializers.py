@@ -32,9 +32,9 @@ class AuditLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str]:
+def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool]:
     """
-    Safely resolves shop tax configuration from ShopSettings (with NONE defaults).
+    Safely resolves shop POS tax & shift configuration from ShopSettings (with safe defaults).
     """
     settings_obj = getattr(shop, 'settings', None) if shop else None
     if not settings_obj:
@@ -42,11 +42,13 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str]:
             'tax_mode': ShopSettings.TaxMode.NONE,
             'tax_rate_pct': '0.00',
             'tax_label': 'VAT',
+            'require_pos_shift': False,
         }
     return {
         'tax_mode': settings_obj.tax_mode,
         'tax_rate_pct': f"{settings_obj.tax_rate_pct:.2f}",
         'tax_label': settings_obj.tax_label,
+        'require_pos_shift': bool(settings_obj.require_pos_shift),
     }
 
 
@@ -57,6 +59,7 @@ class ShopSerializer(serializers.ModelSerializer):
     tax_mode = serializers.SerializerMethodField()
     tax_rate_pct = serializers.SerializerMethodField()
     tax_label = serializers.SerializerMethodField()
+    require_pos_shift = serializers.SerializerMethodField()
 
     class Meta:
         model = Shop
@@ -72,6 +75,7 @@ class ShopSerializer(serializers.ModelSerializer):
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
+            'require_pos_shift',
             'created_at',
             'updated_at',
         )
@@ -81,18 +85,22 @@ class ShopSerializer(serializers.ModelSerializer):
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
+            'require_pos_shift',
             'created_at',
             'updated_at',
         )
 
     def get_tax_mode(self, obj) -> str:
-        return _get_shop_tax_payload(obj)['tax_mode']
+        return str(_get_shop_tax_payload(obj)['tax_mode'])
 
     def get_tax_rate_pct(self, obj) -> str:
-        return _get_shop_tax_payload(obj)['tax_rate_pct']
+        return str(_get_shop_tax_payload(obj)['tax_rate_pct'])
 
     def get_tax_label(self, obj) -> str:
-        return _get_shop_tax_payload(obj)['tax_label']
+        return str(_get_shop_tax_payload(obj)['tax_label'])
+
+    def get_require_pos_shift(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['require_pos_shift'])
 
 
 class UserMeSerializer(serializers.ModelSerializer):
@@ -155,6 +163,7 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
+            'require_pos_shift',
         )
 
     def validate_cashier_max_discount_pct(self, value):

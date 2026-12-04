@@ -1,8 +1,10 @@
 import urllib.parse
+import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Count, F, Q, Sum
+from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -19,6 +21,7 @@ from .models import (
     Invoice,
     InvoiceItem,
     PDCheque,
+    RegisterShift,
     SalesReturn,
     SalesReturnItem,
 )
@@ -132,6 +135,13 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
         allow_blank=True,
         default=""
     )
+    shift_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        help_text="Optional active RegisterShift public_id (UUID) or integer ID."
+    )
     items = InvoiceItemInputSerializer(
         many=True,
         allow_empty=False,
@@ -159,6 +169,7 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
             raise PermissionDenied("You do not have permission to apply invoice discounts.")
         amount_paid = validated_data.get('amount_paid', Decimal('0.00'))
         notes = validated_data.get('notes', '')
+        raw_shift_id = (validated_data.get('shift_id') or '').strip()
         idempotency_key = validated_data.get('idempotency_key')
         items_data = validated_data.get('items', [])
 
@@ -170,6 +181,41 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
         # ATOMIC TRANSACTION BLOCK WITH ROW-LEVEL CONCURRENCY LOCKS
         # ----------------------------------------------------------------------
         with transaction.atomic():
+            shop_settings = ShopSettings.objects.filter(shop_id=shop.id).first()
+
+            shift = None
+            if raw_shift_id:
+                shift_qs = RegisterShift.objects.select_for_update().filter(
+                    shop=shop,
+                    status=RegisterShift.Status.OPEN,
+                )
+                try:
+                    shift_uuid = uuid.UUID(raw_shift_id)
+                    shift = shift_qs.filter(public_id=shift_uuid).first()
+                except ValueError:
+                    if raw_shift_id.isdigit():
+                        shift = shift_qs.filter(id=int(raw_shift_id)).first()
+                if shift is None:
+                    raise serializers.ValidationError(
+                        "Selected cash register shift is invalid or already closed."
+                    )
+            else:
+                shift = (
+                    RegisterShift.objects.select_for_update()
+                    .filter(
+                        shop=shop,
+                        opened_by=cashier,
+                        status=RegisterShift.Status.OPEN,
+                    )
+                    .order_by('-opened_at')
+                    .first()
+                )
+
+            if shift is None and shop_settings and shop_settings.require_pos_shift:
+                raise serializers.ValidationError(
+                    "An open cash register shift is required before billing."
+                )
+
             # WHY select_for_update():
             # In a busy supermarket, two cashiers at register 1 and register 2 might
             # ring up the last carton of milk at the exact same millisecond.
@@ -241,7 +287,6 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
                     'discount': 'Discount must be between 0.00 and the invoice subtotal.'
                 })
 
-            shop_settings = ShopSettings.objects.filter(shop_id=shop.id).first()
             if cashier.role == User.Role.CASHIER:
                 max_cap_pct = (
                     shop_settings.cashier_max_discount_pct
@@ -326,6 +371,7 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
                 invoice_number=invoice_number,
                 customer=customer,
                 cashier=cashier,
+                shift=shift,
                 subtotal=subtotal,
                 discount=discount,
                 tax_mode=tax_mode,
@@ -464,6 +510,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source='customer.name', read_only=True, default="Walk-in Customer")
     customer_phone = serializers.CharField(source='customer.phone', read_only=True, default="")
     cashier_name = serializers.CharField(source='cashier.username', read_only=True)
+    shift_public_id = serializers.UUIDField(source='shift.public_id', read_only=True, default=None)
+    shift_counter_name = serializers.CharField(source='shift.counter_name', read_only=True, default=None)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     whatsapp_share_url = serializers.SerializerMethodField()
 
@@ -480,6 +528,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'customer_phone',
             'cashier',
             'cashier_name',
+            'shift_public_id',
+            'shift_counter_name',
             'subtotal',
             'discount',
             'tax_mode',
@@ -721,3 +771,206 @@ class PDChequeSerializer(serializers.ModelSerializer):
         if value <= Decimal('0.00'):
             raise serializers.ValidationError("Cheque amount must be greater than zero.")
         return value
+
+
+def annotate_register_shift_totals(queryset):
+    """
+    Annotate RegisterShift querysets with DB-level invoice counts and payment totals
+    (excluding VOIDED invoices) to avoid N+1 queries.
+    """
+    from django.db import models as django_models
+
+    zero = Decimal('0.00')
+    money_field = django_models.DecimalField(max_digits=14, decimal_places=2)
+    active_filter = ~Q(invoices__status=Invoice.Status.VOIDED) & Q(invoices__isnull=False)
+    net_paid = Least(F('invoices__amount_paid'), F('invoices__total_amount'))
+
+    return queryset.select_related('opened_by', 'closed_by').annotate(
+        invoice_count_agg=Count('invoices', filter=active_filter, distinct=True),
+        cash_sales_agg=Coalesce(
+            Sum(
+                net_paid,
+                filter=active_filter
+                & Q(invoices__payment_method__in=[Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.MIXED]),
+                output_field=money_field,
+            ),
+            zero,
+            output_field=money_field,
+        ),
+        card_sales_agg=Coalesce(
+            Sum(
+                net_paid,
+                filter=active_filter & Q(invoices__payment_method=Invoice.PaymentMethod.CARD),
+                output_field=money_field,
+            ),
+            zero,
+            output_field=money_field,
+        ),
+        credit_sales_agg=Coalesce(
+            Sum(
+                'invoices__credit_amount',
+                filter=active_filter,
+                output_field=money_field,
+            ),
+            zero,
+            output_field=money_field,
+        ),
+    )
+
+
+def compute_shift_totals(shift: RegisterShift) -> dict[str, Decimal | int]:
+    """
+    Compute live shift payment aggregations inside atomic lock or fallback serializer paths.
+    """
+    from django.db import models as django_models
+
+    zero = Decimal('0.00')
+    money_field = django_models.DecimalField(max_digits=14, decimal_places=2)
+    net_paid = Least(F('amount_paid'), F('total_amount'))
+
+    agg = (
+        Invoice.objects.filter(shop=shift.shop, shift=shift)
+        .exclude(status=Invoice.Status.VOIDED)
+        .aggregate(
+            invoice_count=Count('id'),
+            cash_sales_total=Coalesce(
+                Sum(
+                    net_paid,
+                    filter=Q(payment_method__in=[Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.MIXED]),
+                    output_field=money_field,
+                ),
+                zero,
+                output_field=money_field,
+            ),
+            card_sales_total=Coalesce(
+                Sum(
+                    net_paid,
+                    filter=Q(payment_method=Invoice.PaymentMethod.CARD),
+                    output_field=money_field,
+                ),
+                zero,
+                output_field=money_field,
+            ),
+            credit_sales_total=Coalesce(
+                Sum('credit_amount', output_field=money_field),
+                zero,
+                output_field=money_field,
+            ),
+        )
+    )
+    return {
+        'invoice_count': int(agg['invoice_count'] or 0),
+        'cash_sales_total': (agg['cash_sales_total'] or zero).quantize(Decimal('0.01')),
+        'card_sales_total': (agg['card_sales_total'] or zero).quantize(Decimal('0.01')),
+        'credit_sales_total': (agg['credit_sales_total'] or zero).quantize(Decimal('0.01')),
+    }
+
+
+class RegisterShiftSerializer(serializers.ModelSerializer):
+    """
+    Read serializer for RegisterShift with live/snapshot cash drawer reconciliation totals.
+    """
+    opened_by_username = serializers.CharField(source='opened_by.username', read_only=True)
+    closed_by_username = serializers.CharField(source='closed_by.username', read_only=True, default=None)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    invoice_count = serializers.SerializerMethodField()
+    cash_sales_total = serializers.SerializerMethodField()
+    card_sales_total = serializers.SerializerMethodField()
+    credit_sales_total = serializers.SerializerMethodField()
+    expected_cash = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RegisterShift
+        fields = (
+            'id',
+            'public_id',
+            'counter_name',
+            'opened_by',
+            'opened_by_username',
+            'closed_by',
+            'closed_by_username',
+            'cashier_name',
+            'status',
+            'status_display',
+            'opening_float',
+            'closing_cash_actual',
+            'expected_cash',
+            'variance',
+            'notes',
+            'opened_at',
+            'closed_at',
+            'invoice_count',
+            'cash_sales_total',
+            'card_sales_total',
+            'credit_sales_total',
+        )
+        read_only_fields = fields
+
+    def _get_totals(self, obj: RegisterShift) -> dict[str, Decimal | int]:
+        cached = getattr(obj, '_cached_shift_totals', None)
+        if cached is not None:
+            return cached
+
+        if hasattr(obj, 'cash_sales_agg'):
+            zero = Decimal('0.00')
+            totals = {
+                'invoice_count': int(getattr(obj, 'invoice_count_agg', 0) or 0),
+                'cash_sales_total': Decimal(getattr(obj, 'cash_sales_agg', zero)).quantize(Decimal('0.01')),
+                'card_sales_total': Decimal(getattr(obj, 'card_sales_agg', zero)).quantize(Decimal('0.01')),
+                'credit_sales_total': Decimal(
+                    getattr(obj, 'credit_sales_agg', zero)
+                ).quantize(Decimal('0.01')),
+            }
+        else:
+            totals = compute_shift_totals(obj)
+
+        obj._cached_shift_totals = totals
+        return totals
+
+    def get_invoice_count(self, obj: RegisterShift) -> int:
+        return int(self._get_totals(obj)['invoice_count'])
+
+    def get_cash_sales_total(self, obj: RegisterShift) -> str:
+        return f"{self._get_totals(obj)['cash_sales_total']:.2f}"
+
+    def get_card_sales_total(self, obj: RegisterShift) -> str:
+        return f"{self._get_totals(obj)['card_sales_total']:.2f}"
+
+    def get_credit_sales_total(self, obj: RegisterShift) -> str:
+        return f"{self._get_totals(obj)['credit_sales_total']:.2f}"
+
+    def get_expected_cash(self, obj: RegisterShift) -> str:
+        if obj.status == RegisterShift.Status.CLOSED and obj.expected_cash is not None:
+            return f"{obj.expected_cash:.2f}"
+        cash_sales = self._get_totals(obj)['cash_sales_total']
+        expected = (obj.opening_float + cash_sales).quantize(Decimal('0.01'))
+        return f"{expected:.2f}"
+
+
+class RegisterShiftOpenSerializer(serializers.Serializer):
+    """
+    Input serializer for POST /api/sales/shifts/open/.
+    """
+    counter_name = serializers.CharField(max_length=64, required=False, default='Counter #1')
+    cashier_name = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    opening_float = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        default=Decimal('0.00'),
+        min_value=Decimal('0.00'),
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class RegisterShiftCloseSerializer(serializers.Serializer):
+    """
+    Input serializer for POST /api/sales/shifts/{public_id}/close/.
+    """
+    closing_cash_actual = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=True,
+        min_value=Decimal('0.00'),
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default='')

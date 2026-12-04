@@ -4,14 +4,17 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Eye,
   FileText,
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { useAnyPermission } from '../../hooks/usePermission';
 import { formatLKR } from '../../lib/money';
 import type { InvoiceStatus, PaymentMethod } from '../../types/erp';
 import { InvoiceDetailModal } from './InvoiceDetailModal';
+import { RegisterShiftsTab } from './RegisterShiftsTab';
 import { getInvoices } from './invoices.api';
 
 function getStatusBadgeClass(status: InvoiceStatus): string {
@@ -28,6 +31,12 @@ function getStatusBadgeClass(status: InvoiceStatus): string {
 }
 
 export const InvoicesPage: React.FC = () => {
+  const canViewShifts = useAnyPermission([
+    'shifts.manage_own',
+    'shifts.manage_all',
+    'sales.view_all_invoices',
+  ]);
+  const [activeTab, setActiveTab] = useState<'invoices' | 'shifts'>('invoices');
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -77,28 +86,70 @@ export const InvoicesPage: React.FC = () => {
     <>
       <div className="print:hidden space-y-5">
         {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            Invoices &amp; Sales History
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Search receipts, reprint thermal bills, process voids and returns
-          </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+              Invoices &amp; Sales History
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              Search receipts, reprint thermal bills, review cash register shifts, process voids and returns
+            </p>
+          </div>
+
+          {activeTab === 'invoices' && (
+            <button
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50 cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => refetch()}
-          disabled={isFetching}
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50 cursor-pointer shrink-0"
-        >
-          <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        {/* Section Tabs */}
+        {canViewShifts && (
+          <div className="border-b border-slate-200">
+            <nav aria-label="Sales sections" className="flex gap-1 overflow-x-auto pb-px">
+              <button
+                type="button"
+                onClick={() => setActiveTab('invoices')}
+                className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'invoices'
+                    ? 'border-indigo-600 text-indigo-600'
+                    : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="h-4 w-4" />
+                <span>Invoices</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('shifts')}
+                className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'shifts'
+                    ? 'border-indigo-600 text-indigo-600'
+                    : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                }`}
+              >
+                <Clock className="h-4 w-4" />
+                <span>Register Shifts</span>
+              </button>
+            </nav>
+          </div>
+        )}
       </div>
 
-      {/* Filter Bar */}
+      {activeTab === 'shifts' && canViewShifts ? (
+        <div className="mt-5">
+          <RegisterShiftsTab />
+        </div>
+      ) : (
+        <>
+          <div className="print:hidden mt-5 space-y-5">
+            {/* Filter Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative lg:col-span-2">
           <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
@@ -337,6 +388,8 @@ export const InvoicesPage: React.FC = () => {
         publicId={selectedPublicId}
         onClose={() => setSelectedPublicId(null)}
       />
+        </>
+      )}
     </>
   );
 };

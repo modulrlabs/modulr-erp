@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import Decimal from 'decimal.js';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Barcode,
   CheckCircle,
+  Clock,
   CreditCard,
   DollarSign,
+  Lock,
   Minus,
   Plus,
   RotateCcw,
@@ -43,7 +46,10 @@ import type {
   InvoiceResponse,
   PaymentMethod,
   Product,
+  RegisterShift,
 } from '../../types/erp';
+import { CloseShiftModal, OpenShiftModal } from './ShiftModals';
+import { getActiveShift } from './shifts.api';
 
 const POS_MUTE_STORAGE_KEY = 'modulr_pos_sound_muted';
 const POS_AUTO_PRINT_STORAGE_KEY = 'modulr_pos_auto_print';
@@ -158,6 +164,24 @@ function extractCheckoutErrorMessage(err: unknown): string {
 export const PosCheckoutPage: React.FC = () => {
   const { shop, user } = useAuthStore();
   const isOnline = useOnline();
+  const queryClient = useQueryClient();
+
+  // ---------------------------------------------------------------------------
+  // Register Shift State
+  // ---------------------------------------------------------------------------
+  const [isOpenShiftModalOpen, setIsOpenShiftModalOpen] = useState(false);
+  const [closingShift, setClosingShift] = useState<RegisterShift | null>(null);
+
+  const {
+    data: activeShift,
+    isLoading: isLoadingShift,
+  } = useQuery({
+    queryKey: ['shifts', 'active'],
+    queryFn: () => getActiveShift(),
+  });
+
+  const requirePosShift = Boolean(shop?.require_pos_shift);
+  const isShiftBlocked = requirePosShift && !activeShift;
 
   // ---------------------------------------------------------------------------
   // Cart State
@@ -354,7 +378,7 @@ export const PosCheckoutPage: React.FC = () => {
 
   // Global keyboard-wedge USB/Bluetooth scanner listener
   useBarcodeScanner({
-    enabled: !createdInvoice,
+    enabled: !createdInvoice && !isOpenShiftModalOpen && !closingShift,
     minLength: 4,
     maxIntervalMs: 50,
     onScan: (scannedCode) => {
@@ -521,6 +545,12 @@ export const PosCheckoutPage: React.FC = () => {
       return;
     }
 
+    if (isShiftBlocked) {
+      setCheckoutError('An open cash register shift is required before billing.');
+      setIsOpenShiftModalOpen(true);
+      return;
+    }
+
     // Generate fresh UUIDv4 idempotency key for this checkout transaction
     const idempotencyKey = crypto.randomUUID();
 
@@ -530,6 +560,7 @@ export const PosCheckoutPage: React.FC = () => {
       discount: formatMoneyFixed(discountDec),
       amount_paid: formatMoneyFixed(effectivePaidDec),
       notes: notes.trim(),
+      shift_id: activeShift?.public_id || null,
       items: cart.map((item) => ({
         product_id: item.product.id,
         quantity: formatQuantityFixed(item.quantity),
@@ -542,6 +573,7 @@ export const PosCheckoutPage: React.FC = () => {
 
       setCreatedInvoice(invoice);
       clearCart();
+      queryClient.invalidateQueries({ queryKey: ['shifts'] });
     } catch (err: unknown) {
       setCheckoutError(extractCheckoutErrorMessage(err));
     } finally {
@@ -569,6 +601,75 @@ export const PosCheckoutPage: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* Compact POS Cash Register Shift Status Bar */}
+      <div className="print:hidden mb-4">
+        {isLoadingShift ? (
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500">
+            Checking register shift status...
+          </div>
+        ) : activeShift ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                <Clock className="h-3 w-3" />
+                <span>Shift Open</span>
+              </span>
+              <span className="font-bold text-slate-900">
+                {activeShift.cashier_name} ({activeShift.counter_name})
+              </span>
+              <span className="text-slate-600">
+                • Float: <span className="font-semibold text-slate-900">{formatLKR(activeShift.opening_float)}</span>
+                {' '}• Bills: <span className="font-semibold text-slate-900">{activeShift.invoice_count}</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setClosingShift(activeShift)}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 cursor-pointer shrink-0"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              <span>Close Shift</span>
+            </button>
+          </div>
+        ) : isShiftBlocked ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-amber-300 bg-amber-50 px-4 py-3 shadow-xs">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-900">
+              <Lock className="h-5 w-5 text-amber-700 shrink-0" />
+              <div>
+                <p className="font-bold">Open Cash Register Shift Required</p>
+                <p className="text-xs text-amber-800">
+                  Open a shift with your starting drawer float before billing customers.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOpenShiftModalOpen(true)}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-indigo-700 cursor-pointer shrink-0"
+            >
+              <Clock className="h-4 w-4" />
+              <span>Open Register Shift</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <Clock className="h-4 w-4 text-slate-400" />
+              <span>No active shift open (optional drawer tracking)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOpenShiftModalOpen(true)}
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer shrink-0"
+            >
+              <Clock className="h-3.5 w-3.5" />
+              <span>Open Shift</span>
+            </button>
+          </div>
+        )}
+      </div>
 
       <div className="print:hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* -------------------------------------------------------------------- */}
@@ -994,7 +1095,7 @@ export const PosCheckoutPage: React.FC = () => {
             <button
               type="button"
               onClick={handleCheckout}
-              disabled={!isOnline || isCheckingOut || cart.length === 0}
+              disabled={!isOnline || isCheckingOut || cart.length === 0 || isShiftBlocked}
               className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3.5 px-4 text-sm font-bold text-white shadow-md shadow-indigo-200 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
             >
               {isCheckingOut ? (
@@ -1006,6 +1107,11 @@ export const PosCheckoutPage: React.FC = () => {
                 <>
                   <WifiOff className="h-5 w-5" />
                   <span>Offline — Checkout Paused</span>
+                </>
+              ) : isShiftBlocked ? (
+                <>
+                  <Lock className="h-5 w-5" />
+                  <span>Open Shift Required to Charge</span>
                 </>
               ) : (
                 <>
@@ -1038,6 +1144,24 @@ export const PosCheckoutPage: React.FC = () => {
         primaryActionLabel="New Sale"
         onClose={() => {
           setCreatedInvoice(null);
+          barcodeRef.current?.focus();
+        }}
+      />
+
+      <OpenShiftModal
+        isOpen={isOpenShiftModalOpen}
+        requireBlockingNotice={requirePosShift}
+        onClose={() => {
+          setIsOpenShiftModalOpen(false);
+          barcodeRef.current?.focus();
+        }}
+      />
+
+      <CloseShiftModal
+        key={closingShift?.public_id || 'pos-close-shift'}
+        shift={closingShift}
+        onClose={() => {
+          setClosingShift(null);
           barcodeRef.current?.focus();
         }}
       />

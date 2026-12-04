@@ -57,6 +57,9 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
     # Purchasing & Suppliers
     'purchasing.view': 'View suppliers, goods received notes (GRNs), and supplier payments',
     'purchasing.manage': 'Create/edit suppliers, record GRNs, and pay suppliers',
+    # POS Cash Register Shifts
+    'shifts.manage_own': 'Open and close own POS cash register shift',
+    'shifts.manage_all': 'Review and manage all staff POS cash register shifts',
     # Audit Logs
     'audit.view_all': 'View all shop-wide immutable audit log entries',
     'audit.view_staff': 'View audit log entries for staff operational actions',
@@ -68,8 +71,6 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
 RESERVED_PERMISSION_DESCRIPTIONS: dict[str, str] = {
     'expenses.view': 'View store operating expenses (Phase 2)',
     'expenses.manage': 'Record and categorize store operating expenses (Phase 2)',
-    'shifts.manage_own': 'Open and close own POS cash register shift (Phase 2)',
-    'shifts.manage_all': 'Review and reconcile all staff register shifts (Phase 2)',
     'reports.view_sales': 'Export detailed sales breakdown reports (Phase 2)',
     'reports.view_stock': 'Export stock valuation and movement reports (Phase 2)',
 }
@@ -127,6 +128,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'cheques.view',
         'cheques.manage',
         'dashboard.view_operational',
+        'shifts.manage_own',
+        'shifts.manage_all',
         'audit.view_staff',
     }),
     'CASHIER': frozenset({
@@ -136,6 +139,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'inventory.view_products',
         'credit.lookup_customers',
         'dashboard.view_cashier',
+        'shifts.manage_own',
     }),
     'INVENTORY_MANAGER': frozenset({
         'inventory.view_products',

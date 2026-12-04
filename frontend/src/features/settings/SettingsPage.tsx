@@ -161,6 +161,7 @@ export const SettingsPage: React.FC = () => {
       tax_rate_pct: form.tax_mode === 'NONE' ? '0.00' : form.tax_rate_pct,
       tax_label: form.tax_label.trim() || 'VAT',
       cashier_max_discount_pct: form.cashier_max_discount_pct,
+      require_pos_shift: form.require_pos_shift,
     });
   };
 
@@ -335,6 +336,23 @@ export const SettingsPage: React.FC = () => {
                   Maximum invoice discount percentage a Cashier can apply at POS (0.00 to 100.00).
                 </p>
               </div>
+
+              <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 cursor-pointer hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.require_pos_shift)}
+                  onChange={(e) => updateField('require_pos_shift', e.target.checked)}
+                  className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                />
+                <div className="space-y-0.5">
+                  <span className="block text-sm font-bold text-slate-900">
+                    Require Open Cash Register Shift for POS
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    When enabled, cashiers must open a register shift with an opening float before checking out customers.
+                  </span>
+                </div>
+              </label>
 
               <div className="pt-2">
                 <button

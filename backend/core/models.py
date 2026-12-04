@@ -137,6 +137,10 @@ class ShopSettings(models.Model):
         default='VAT',
         help_text="Display label for tax on receipts (e.g., VAT, GST, SSCL)."
     )
+    require_pos_shift = models.BooleanField(
+        default=False,
+        help_text="If enabled, cashiers must open a RegisterShift before processing POS checkouts."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

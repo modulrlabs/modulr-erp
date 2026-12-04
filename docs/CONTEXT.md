@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / `v1.4.2`):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), and Production Server Security Hardening are implemented.
+**Current Branch State (`dev` / Stage 5A):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts & Z-Report Reconciliation — Backend & Frontend), and Production Server Security Hardening are implemented.
 
 ---
 
@@ -141,7 +141,8 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 ### Sales, Credit, Cheques, Dashboard & Reports (`sales`)
 - `GET /api/dashboard/summary/` — Role-tailored summary returning only permitted sections (`operational`, `profit`, `cashier`, `inventory`, `finance`)
 - `GET /api/sales/dashboard/` — Legacy/analytics endpoint (`dashboard.view_owner`)
-- `GET, POST /api/sales/invoices/` | `GET /api/sales/invoices/{public_id}/` (`?status=`, `?payment_method=`, `?date_from=`, `?date_to=`, `?search=`, `?ordering=`; `DELETE` returns `405`)
+- `GET, POST /api/sales/invoices/` | `GET /api/sales/invoices/{public_id}/` (`?status=`, `?payment_method=`, `?date_from=`, `?date_to=`, `?search=`, `?ordering=`; `DELETE` returns `405`; auto-links active `RegisterShift` & enforces `ShopSettings.require_pos_shift`)
+- `GET /api/sales/shifts/` | `GET /api/sales/shifts/active/` | `POST /api/sales/shifts/open/` | `POST /api/sales/shifts/{public_id}/close/` (24/7 per-counter register sessions, live cash/card/credit drawer totals, atomic close variance reconciliation + Z-Report, and `SHIFT_OPENED`/`SHIFT_CLOSED` audit logs)
 - `POST /api/sales/invoices/{public_id}/void/` (`sales.void_invoice`)
 - `POST /api/sales/invoices/{public_id}/return/` (`sales.return_invoice`)
 - `GET, POST /api/sales/customers/` | `GET, PATCH, DELETE /api/sales/customers/{public_id}/` | `POST .../restore/` (`?has_credit=true`, `?search=`, `?ordering=`)
@@ -210,9 +211,8 @@ npm run build
 
 ## 7. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts — `RegisterShift` multi-counter 24/7 sessions, `require_pos_shift` enforcement, POS shift banner/modals, printable Z-Report, and `/invoices` Register Shifts tab).
 - **Infrastructure & Server Security Hardening:** SSH and Portainer locked behind Tailscale private network, OCI public admin ports closed, SSH key-only authentication enforced, and `unattended-upgrades` enabled for automatic OS security patching.
 - **Planned / Reserved (Phase 2+):**
   - Store Operating Expenses (`expenses.view`, `expenses.manage`)
-  - POS Cash Register Shifts (`shifts.manage_own`, `shifts.manage_all`)
   - Dedicated Stock Valuation & Movement Export Reports (`reports.view_sales`, `reports.view_stock`)
