@@ -188,6 +188,12 @@ class Invoice(ShopAwareModel):
         related_name='invoices',
         help_text="Customer receiving this invoice. Can be null for walk-in retail sales."
     )
+    customer_phone = models.CharField(
+        max_length=20,
+        blank=True,
+        default='',
+        help_text="Optional customer phone for WhatsApp receipts."
+    )
     cashier = models.ForeignKey(
         User,
         on_delete=models.PROTECT,
