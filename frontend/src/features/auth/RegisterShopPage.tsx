@@ -72,7 +72,11 @@ export const RegisterShopPage: React.FC = () => {
 
       setAuth(user, normalizedShop, tokens.access, [], false);
       await syncAuthMe();
-      navigate(getDefaultHomeRoute(user.role), { replace: true });
+      const latestPerms = useAuthStore.getState().permissions;
+      navigate(
+        getDefaultHomeRoute(user.role, Boolean(user.is_superuser), latestPerms.length > 0),
+        { replace: true }
+      );
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
         const errorData = err.response?.data as Record<string, string | string[]> | undefined;

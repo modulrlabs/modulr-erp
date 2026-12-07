@@ -3,7 +3,13 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { apiClient, syncAuthMe } from './api/client';
-import { FeatureGuard, PermissionGuard, ProtectedRoute, PublicOnlyRoute } from './components/Guards';
+import {
+  FeatureGuard,
+  PermissionGuard,
+  ProtectedRoute,
+  PublicOnlyRoute,
+  SuperUserGuard,
+} from './components/Guards';
 import { Layout } from './components/Layout';
 import { ChangePasswordPage } from './features/auth/ChangePasswordPage';
 import { ForbiddenPage } from './features/auth/ForbiddenPage';
@@ -15,6 +21,7 @@ import { DashboardPage } from './features/dashboard/DashboardPage';
 import { ExpensesPage } from './features/expenses/ExpensesPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
+import { PlatformAdminPage } from './features/platform/PlatformAdminPage';
 import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
 import { PurchasingPage } from './features/purchasing/PurchasingPage';
 import { ReportsPage } from './features/reports/ReportsPage';
@@ -40,7 +47,13 @@ const AuthFocusSync: React.FC = () => {
 
 const HomeRedirect: React.FC = () => {
   const user = useAuthStore((s) => s.user);
-  return <Navigate to={getDefaultHomeRoute(user?.role)} replace />;
+  const permissions = useAuthStore((s) => s.permissions);
+  return (
+    <Navigate
+      to={getDefaultHomeRoute(user?.role, Boolean(user?.is_superuser), permissions.length > 0)}
+      replace
+    />
+  );
 };
 
 const queryClient = new QueryClient({
@@ -97,6 +110,7 @@ export const App: React.FC = () => {
           first_name: meData.first_name,
           last_name: meData.last_name,
           role: meData.role,
+          is_superuser: Boolean(meData.is_superuser),
           must_change_password: meData.must_change_password,
         };
 
@@ -233,6 +247,9 @@ export const App: React.FC = () => {
                 }
               >
                 <Route path="/settings" element={<SettingsPage />} />
+              </Route>
+              <Route element={<SuperUserGuard />}>
+                <Route path="/platform-admin" element={<PlatformAdminPage />} />
               </Route>
               <Route path="/" element={<HomeRedirect />} />
             </Route>

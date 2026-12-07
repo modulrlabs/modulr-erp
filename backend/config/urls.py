@@ -25,7 +25,12 @@ from drf_spectacular.views import (
 from rest_framework.routers import DefaultRouter
 
 from core.urls import router as core_router
-from core.views import ShopSettingsView, StaffViewSet
+from core.views import (
+    PlatformShopListView,
+    PlatformShopSubscriptionUpdateView,
+    ShopSettingsView,
+    StaffViewSet,
+)
 from sales.views import DashboardSummaryView
 
 staff_router = DefaultRouter()
@@ -90,6 +95,12 @@ urlpatterns = [
     path('api/', include((staff_router.urls, 'staff'))),
     path('api/core/shop-settings/', ShopSettingsView.as_view(), name='shop-settings'),
     path('api/core/', include((core_router.urls, 'core'))),
+    path('api/platform/shops/', PlatformShopListView.as_view(), name='platform-shops'),
+    path(
+        'api/platform/shops/<str:shop_id>/subscription/',
+        PlatformShopSubscriptionUpdateView.as_view(),
+        name='platform-shop-subscription',
+    ),
     path('api/dashboard/summary/', DashboardSummaryView.as_view(), name='dashboard-summary'),
     path('api/inventory/', include('inventory.urls')),
     path('api/sales/', include('sales.urls')),

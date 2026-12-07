@@ -33,7 +33,13 @@ class ShopJWTAuthentication(JWTAuthentication):
         if not user.is_active:
             raise AuthenticationFailed("User is inactive", code="user_inactive")
 
-        if user.shop is None or not user.shop.is_active:
+        if not user.is_superuser:
+            if user.shop is None or not user.shop.is_active:
+                raise AuthenticationFailed(
+                    "Active shop membership required",
+                    code="shop_inactive",
+                )
+        elif user.shop is not None and not user.shop.is_active:
             raise AuthenticationFailed(
                 "Active shop membership required",
                 code="shop_inactive",

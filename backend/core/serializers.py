@@ -1,7 +1,9 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -54,6 +56,24 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool]:
     }
 
 
+def _get_shop_subscription_payload(shop: Shop | None) -> dict[str, object]:
+    """
+    Serializes SaaS subscription lifecycle metadata and active staff count for a Shop.
+    """
+    if not shop:
+        return {}
+    return {
+        'plan_tier': shop.plan_tier,
+        'subscription_status': shop.subscription_status,
+        'trial_ends_at': shop.trial_ends_at,
+        'subscription_ends_at': shop.subscription_ends_at,
+        'days_remaining': shop.days_remaining,
+        'is_subscription_valid': shop.is_subscription_valid,
+        'max_staff': shop.max_staff,
+        'staff_count': shop.users.filter(is_active=True).count(),
+    }
+
+
 class ShopSerializer(serializers.ModelSerializer):
     """
     Serializer for the Shop (Tenant) model.
@@ -63,6 +83,9 @@ class ShopSerializer(serializers.ModelSerializer):
     tax_label = serializers.SerializerMethodField()
     require_pos_shift = serializers.SerializerMethodField()
     enable_pos_customer_phone = serializers.SerializerMethodField()
+    days_remaining = serializers.SerializerMethodField()
+    is_subscription_valid = serializers.SerializerMethodField()
+    staff_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Shop
@@ -75,6 +98,14 @@ class ShopSerializer(serializers.ModelSerializer):
             'is_active',
             'enable_credit_module',
             'enable_whatsapp_alerts',
+            'plan_tier',
+            'subscription_status',
+            'trial_ends_at',
+            'subscription_ends_at',
+            'days_remaining',
+            'is_subscription_valid',
+            'max_staff',
+            'staff_count',
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
@@ -86,6 +117,14 @@ class ShopSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'id',
             'public_id',
+            'plan_tier',
+            'subscription_status',
+            'trial_ends_at',
+            'subscription_ends_at',
+            'days_remaining',
+            'is_subscription_valid',
+            'max_staff',
+            'staff_count',
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
@@ -94,6 +133,15 @@ class ShopSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         )
+
+    def get_days_remaining(self, obj) -> int | None:
+        return obj.days_remaining
+
+    def get_is_subscription_valid(self, obj) -> bool:
+        return obj.is_subscription_valid
+
+    def get_staff_count(self, obj) -> int:
+        return obj.users.filter(is_active=True).count()
 
     def get_tax_mode(self, obj) -> str:
         return str(_get_shop_tax_payload(obj)['tax_mode'])
@@ -129,6 +177,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             'first_name',
             'last_name',
             'role',
+            'is_superuser',
             'must_change_password',
             'is_owner',
             'is_cashier',
@@ -139,6 +188,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             'id',
             'public_id',
             'role',
+            'is_superuser',
             'must_change_password',
             'is_owner',
             'is_cashier',
@@ -359,15 +409,20 @@ class ShopRegisterSerializer(serializers.Serializer):
         last_name = validated_data.get('last_name', '')
 
         with transaction.atomic():
-            # 1. Create the tenant Shop
+            # 1. Create the tenant Shop with 14-day full-feature trial
             shop = Shop.objects.create(
                 name=shop_name,
                 address=address,
                 phone=phone,
                 is_active=True,
-                enable_credit_module=False,
+                enable_credit_module=True,
                 enable_whatsapp_alerts=False,
+                plan_tier=Shop.PlanTier.TRIAL,
+                subscription_status=Shop.SubscriptionStatus.TRIAL,
+                trial_ends_at=timezone.now() + timedelta(days=14),
+                max_staff=10,
             )
+            ShopSettings.objects.get_or_create(shop=shop)
 
             # 2. Create the founding User with OWNER role attached to this Shop
             # WHY create_user(): It automatically hashes passwords with PBKDF2/Argon2.
@@ -440,20 +495,29 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             'first_name': user.first_name,
             'last_name': user.last_name,
             'role': user.role,
+            'is_superuser': bool(user.is_superuser),
         }
         data['must_change_password'] = user.must_change_password
         data['permissions'] = sorted(get_effective_permissions(user))
 
         if user.shop:
             tax_payload = _get_shop_tax_payload(user.shop)
+            sub_payload = _get_shop_subscription_payload(user.shop)
+            # JSON-serialize datetime values cleanly in TokenObtainPair response
+            if sub_payload.get('trial_ends_at'):
+                sub_payload['trial_ends_at'] = sub_payload['trial_ends_at'].isoformat()
+            if sub_payload.get('subscription_ends_at'):
+                sub_payload['subscription_ends_at'] = sub_payload['subscription_ends_at'].isoformat()
             data['shop'] = {
                 'id': user.shop.id,
                 'public_id': str(user.shop.public_id),
                 'name': user.shop.name,
                 'address': user.shop.address,
                 'phone': user.shop.phone,
+                'is_active': user.shop.is_active,
                 'enable_credit_module': user.shop.enable_credit_module,
                 'enable_whatsapp_alerts': user.shop.enable_whatsapp_alerts,
+                **sub_payload,
                 **tax_payload,
                 'features': {
                     'enable_credit_module': user.shop.enable_credit_module,
@@ -478,3 +542,87 @@ class LoginResponseSerializer(serializers.Serializer):
     permissions = serializers.ListField(
         child=serializers.ChoiceField(choices=sorted(ACTIVE_PERMISSIONS))
     )
+
+
+class PlatformShopSerializer(serializers.ModelSerializer):
+    """
+    Platform SuperAdmin read-only serializer for monitoring all SaaS tenant shops.
+    """
+    owner_name = serializers.SerializerMethodField()
+    owner_email = serializers.SerializerMethodField()
+    days_remaining = serializers.SerializerMethodField()
+    is_subscription_valid = serializers.SerializerMethodField()
+    has_credit_module = serializers.BooleanField(source='enable_credit_module', read_only=True)
+    require_pos_shift = serializers.SerializerMethodField()
+    staff_count = serializers.IntegerField(read_only=True)
+    invoice_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Shop
+        fields = (
+            'id',
+            'public_id',
+            'name',
+            'phone',
+            'is_active',
+            'owner_name',
+            'owner_email',
+            'plan_tier',
+            'subscription_status',
+            'trial_ends_at',
+            'subscription_ends_at',
+            'days_remaining',
+            'is_subscription_valid',
+            'max_staff',
+            'has_credit_module',
+            'require_pos_shift',
+            'staff_count',
+            'invoice_count',
+            'created_at',
+        )
+        read_only_fields = fields
+
+    def _get_owner(self, obj):
+        prefetched = getattr(obj, 'owner_users', None)
+        if prefetched is not None:
+            return prefetched[0] if prefetched else None
+        return obj.users.filter(role=User.Role.OWNER).order_by('id').first()
+
+    def get_owner_name(self, obj) -> str:
+        owner = self._get_owner(obj)
+        if not owner:
+            return ''
+        full_name = f"{owner.first_name} {owner.last_name}".strip()
+        return full_name or owner.username
+
+    def get_owner_email(self, obj) -> str:
+        owner = self._get_owner(obj)
+        return owner.email if owner else ''
+
+    def get_days_remaining(self, obj) -> int | None:
+        return obj.days_remaining
+
+    def get_is_subscription_valid(self, obj) -> bool:
+        return obj.is_subscription_valid
+
+    def get_require_pos_shift(self, obj) -> bool:
+        settings_obj = getattr(obj, 'settings', None)
+        return bool(settings_obj.require_pos_shift) if settings_obj else False
+
+
+class PlatformShopSubscriptionUpdateSerializer(serializers.Serializer):
+    """
+    Platform SuperAdmin payload for updating tenant SaaS subscription & feature flags.
+    """
+    plan_tier = serializers.ChoiceField(choices=Shop.PlanTier.choices, required=False)
+    subscription_status = serializers.ChoiceField(
+        choices=Shop.SubscriptionStatus.choices,
+        required=False,
+    )
+    trial_ends_at = serializers.DateTimeField(required=False, allow_null=True)
+    subscription_ends_at = serializers.DateTimeField(required=False, allow_null=True)
+    extend_trial_days = serializers.IntegerField(min_value=1, max_value=3650, required=False)
+    extend_subscription_days = serializers.IntegerField(min_value=1, max_value=3650, required=False)
+    max_staff = serializers.IntegerField(min_value=1, max_value=1000, required=False)
+    has_credit_module = serializers.BooleanField(required=False)
+    require_pos_shift = serializers.BooleanField(required=False)

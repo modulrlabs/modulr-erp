@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from core.audit import log_audit_event
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
 from core.models import Shop
-from core.permissions import EnforcePasswordChange, HasPermission
+from core.permissions import EnforcePasswordChange, HasActiveSubscription, HasPermission
 from core.rbac import get_request_permissions
 from inventory.models import Product, StockMovement
 
@@ -63,7 +63,7 @@ class CustomerViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.M
     """
     queryset = Customer.objects.all()
     serializer_class = CustomerSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission, HasActiveSubscription]
     filterset_class = CustomerFilter
     search_fields = ['name', 'phone']
     ordering_fields = ['name', 'total_credit_balance', 'created_at']
@@ -109,7 +109,7 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         .select_related('customer', 'cashier', 'shift')
         .prefetch_related('items__product', 'returns__items__product')
     )
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = InvoiceFilter
     search_fields = ['invoice_number', 'customer__name', 'customer__phone']
     ordering_fields = ['created_at', 'total_amount']
@@ -197,7 +197,7 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         detail=True,
         methods=['post'],
         url_path='void',
-        permission_classes=[permissions.IsAuthenticated, HasPermission]
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     )
     def void(self, request, public_id=None):
         """
@@ -300,7 +300,7 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         detail=True,
         methods=['post'],
         url_path='return',
-        permission_classes=[permissions.IsAuthenticated, HasPermission]
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     )
     def return_goods(self, request, public_id=None):
         """
@@ -507,7 +507,7 @@ class CreditPaymentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
     queryset = CreditPayment.objects.all().select_related('customer', 'received_by')
     serializer_class = CreditPaymentSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission, HasActiveSubscription]
     action_permissions = {
         'list': 'credit.view_ledger',
         'retrieve': 'credit.view_ledger',
@@ -534,7 +534,7 @@ class PDChequeViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
     queryset = PDCheque.objects.all().select_related('customer')
     serializer_class = PDChequeSerializer
-    permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission, HasActiveSubscription]
     filterset_class = PDChequeFilter
     search_fields = ['cheque_number', 'bank_name', 'customer__name']
     ordering_fields = ['due_date', 'amount', 'created_at']
@@ -601,7 +601,7 @@ class DashboardAnalyticsView(APIView):
     - Subtracts returned merchandise revenue and profit from total_sales and gross_profit,
       reflecting true net profits.
     """
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     required_permission = 'dashboard.view_owner'
 
     @extend_schema(
@@ -1041,7 +1041,7 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
     """
     queryset = annotate_register_shift_totals(RegisterShift.objects.all())
     serializer_class = RegisterShiftSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = RegisterShiftFilter
     search_fields = ['counter_name', 'cashier_name', 'opened_by__username', 'notes']
     ordering_fields = ['opened_at', 'closed_at', 'opening_float', 'variance']
@@ -1236,7 +1236,7 @@ class StoreExpenseViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewse
     """
     queryset = StoreExpense.objects.select_related('recorded_by', 'shift')
     serializer_class = StoreExpenseSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = StoreExpenseFilter
     search_fields = ['title', 'reference_no', 'notes', 'recorded_by__username']
     ordering_fields = ['expense_date', 'amount', 'created_at']

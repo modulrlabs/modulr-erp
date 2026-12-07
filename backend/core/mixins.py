@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from .audit import log_audit_event
-from .permissions import HasPermission
+from .permissions import HasActiveSubscription, HasPermission
 
 
 class ShopScopedViewSetMixin:
@@ -94,7 +94,7 @@ class SoftDeleteViewSetMixin:
         detail=True,
         methods=["post"],
         url_path="restore",
-        permission_classes=[permissions.IsAuthenticated, HasPermission],
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
     )
     def restore(self, request, public_id=None):
         instance = self.get_object()

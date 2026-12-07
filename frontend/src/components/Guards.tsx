@@ -30,7 +30,7 @@ export const ProtectedRoute: React.FC = () => {
 };
 
 export const PublicOnlyRoute: React.FC = () => {
-  const { user, mustChangePassword, isInitialized } = useAuthStore();
+  const { user, mustChangePassword, permissions, isInitialized } = useAuthStore();
 
   if (!isInitialized) {
     return null;
@@ -39,7 +39,11 @@ export const PublicOnlyRoute: React.FC = () => {
   if (user) {
     return (
       <Navigate
-        to={mustChangePassword ? '/change-password' : getDefaultHomeRoute(user.role)}
+        to={
+          mustChangePassword
+            ? '/change-password'
+            : getDefaultHomeRoute(user.role, Boolean(user.is_superuser), permissions.length > 0)
+        }
         replace
       />
     );
@@ -84,6 +88,16 @@ export const FeatureGuard: React.FC<FeatureGuardProps> = ({ feature, children })
   const shop = useAuthStore((s) => s.shop);
 
   if (!shop?.features?.[feature]) {
+    return <Navigate to="/forbidden" replace />;
+  }
+
+  return children ? <>{children}</> : <Outlet />;
+};
+
+export const SuperUserGuard: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+  const user = useAuthStore((s) => s.user);
+
+  if (!user?.is_superuser) {
     return <Navigate to="/forbidden" replace />;
   }
 
