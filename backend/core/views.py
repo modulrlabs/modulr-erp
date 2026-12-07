@@ -694,6 +694,8 @@ class PlatformShopListView(APIView):
             if s.is_subscription_valid and s.subscription_status == Shop.SubscriptionStatus.TRIAL
         )
         expired_shops = sum(1 for s in all_shops if not s.is_subscription_valid)
+        total_users = User.objects.count()
+        total_invoices_system_wide = sum(s.invoice_count for s in all_shops)
 
         # Optional search and status filtering on the returned list while keeping top-level metrics accurate
         search = (request.query_params.get('search') or '').strip().lower()
@@ -730,6 +732,8 @@ class PlatformShopListView(APIView):
                     'active_shops': active_shops,
                     'trial_shops': trial_shops,
                     'expired_shops': expired_shops,
+                    'total_users': total_users,
+                    'total_invoices_system_wide': total_invoices_system_wide,
                 },
                 'shops': serializer.data,
             },

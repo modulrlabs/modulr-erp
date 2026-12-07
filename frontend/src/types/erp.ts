@@ -754,6 +754,8 @@ export interface PlatformMetrics {
   active_shops: number;
   trial_shops: number;
   expired_shops: number;
+  total_users: number;
+  total_invoices_system_wide: number;
 }
 
 export interface PlatformShop {
