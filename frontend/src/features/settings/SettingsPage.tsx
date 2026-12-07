@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   ClipboardList,
+  CreditCard,
   Percent,
   Save,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
 import { syncAuthMe } from '../../api/client';
 import { Can } from '../../components/Can';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
+import { useAuthStore } from '../../stores/authStore';
 import type { ShopSettings, TaxMode } from '../../types/erp';
 import { getAuditLogs, getShopSettings, updateShopSettings } from './settings.api';
 
@@ -61,9 +63,14 @@ const MANAGER_TOGGLES: {
 ];
 
 export const SettingsPage: React.FC = () => {
+  const shop = useAuthStore((s) => s.shop);
   const canManageShop = usePermission('settings.manage_shop');
   const canViewAudit = useAnyPermission(['audit.view_all', 'audit.view_staff']);
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    void syncAuthMe();
+  }, []);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
     canManageShop ? 'tax' : 'audit'
@@ -195,6 +202,92 @@ export const SettingsPage: React.FC = () => {
           Configure tax rules, cashier discount limits, manager permissions, and review security logs
         </p>
       </div>
+
+      {/* Subscription & Plan Summary Card */}
+      {shop && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                <CreditCard className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Subscription &amp; Plan</h2>
+                <p className="text-xs text-slate-500">
+                  Tenant plan tier, billing cycle status, and active staff quota
+                </p>
+              </div>
+            </div>
+            <span
+              className={`inline-flex w-fit items-center rounded-full border px-3 py-1 text-xs font-bold ${
+                shop.is_subscription_valid === false
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : shop.subscription_status === 'TRIAL'
+                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {shop.is_subscription_valid === false
+                ? shop.subscription_status === 'SUSPENDED'
+                  ? 'Suspended (Read-Only)'
+                  : 'Expired (Read-Only)'
+                : shop.subscription_status === 'TRIAL'
+                ? '14-Day Trial Active'
+                : 'Active Subscription'}
+            </span>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Plan Tier
+              </span>
+              <span className="mt-1 block text-sm font-bold text-slate-900">
+                {shop.plan_tier === 'PRO'
+                  ? 'Pro Plan'
+                  : shop.plan_tier === 'BASIC'
+                  ? 'Basic Plan'
+                  : '14-Day Free Trial'}
+              </span>
+            </div>
+
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {shop.subscription_status === 'TRIAL' ? 'Trial Ends' : 'Renewal / Expiry Date'}
+              </span>
+              <span className="mt-1 block text-sm font-bold text-slate-900">
+                {(() => {
+                  const target =
+                    shop.subscription_status === 'TRIAL'
+                      ? shop.trial_ends_at
+                      : shop.subscription_ends_at;
+                  if (!target) return 'No expiry date set';
+                  return new Date(target).toLocaleDateString(undefined, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  });
+                })()}
+                {shop.days_remaining != null && (
+                  <span className="ml-1.5 text-xs font-medium text-slate-500">
+                    ({shop.days_remaining}d left)
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <div className="rounded-lg bg-slate-50 p-3 border border-slate-100">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Staff Quota
+              </span>
+              <span className="mt-1 block text-sm font-bold text-slate-900">
+                {shop.staff_count ?? 1} / {shop.max_staff ?? 5}{' '}
+                <span className="text-xs font-medium text-slate-500">active staff</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">

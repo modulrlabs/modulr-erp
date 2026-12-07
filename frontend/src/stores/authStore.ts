@@ -74,6 +74,14 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
     address: raw.address,
     phone: raw.phone,
     is_active: raw.is_active,
+    plan_tier: raw.plan_tier,
+    subscription_status: raw.subscription_status,
+    trial_ends_at: raw.trial_ends_at,
+    subscription_ends_at: raw.subscription_ends_at,
+    days_remaining: raw.days_remaining,
+    is_subscription_valid: raw.is_subscription_valid ?? true,
+    max_staff: raw.max_staff,
+    staff_count: raw.staff_count,
     tax_mode: raw.tax_mode || 'NONE',
     tax_rate_pct: raw.tax_rate_pct ?? '0.00',
     tax_label: raw.tax_label || 'VAT',
@@ -89,7 +97,14 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
 /**
  * Role-based default home route helper.
  */
-export function getDefaultHomeRoute(role?: UserRole): string {
+export function getDefaultHomeRoute(
+  role?: UserRole,
+  isSuperuser?: boolean,
+  hasPermissions = true
+): string {
+  if (isSuperuser && !hasPermissions) {
+    return '/platform-admin';
+  }
   switch (role) {
     case 'INVENTORY_MANAGER':
       return '/inventory';
@@ -100,6 +115,6 @@ export function getDefaultHomeRoute(role?: UserRole): string {
     case 'ACCOUNTANT':
       return '/dashboard';
     default:
-      return '/pos';
+      return isSuperuser ? '/platform-admin' : '/pos';
   }
 }

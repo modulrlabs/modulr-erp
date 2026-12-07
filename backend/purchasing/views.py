@@ -5,7 +5,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
-from core.permissions import HasPermission
+from core.permissions import HasActiveSubscription, HasPermission
 
 from .filters import GRNFilter, SupplierFilter, SupplierPaymentFilter
 from .models import GRN, Supplier, SupplierPayment
@@ -34,7 +34,7 @@ class SupplierViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.M
 
     queryset = Supplier.objects.all()
     serializer_class = SupplierSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = SupplierFilter
     search_fields = ['name', 'contact_person', 'phone']
     ordering_fields = ['name', 'total_payable_balance', 'created_at']
@@ -60,7 +60,7 @@ class GRNViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         .select_related('supplier', 'received_by')
         .prefetch_related('items__product')
     )
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = GRNFilter
     search_fields = ['grn_number', 'supplier_invoice_number', 'supplier__name']
     ordering_fields = ['received_date', 'total_amount', 'created_at']
@@ -94,7 +94,7 @@ class SupplierPaymentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
 
     queryset = SupplierPayment.objects.all().select_related('supplier', 'paid_by')
     serializer_class = SupplierPaymentSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = SupplierPaymentFilter
     search_fields = ['reference_number', 'supplier__name']
     ordering_fields = ['amount_paid', 'created_at']

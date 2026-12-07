@@ -63,6 +63,7 @@ export async function syncAuthMe(): Promise<void> {
         first_name: me.first_name,
         last_name: me.last_name,
         role: me.role,
+        is_superuser: Boolean(me.is_superuser),
         must_change_password: me.must_change_password,
       },
       normalizeShopProfile(me.shop),
@@ -135,6 +136,11 @@ apiClient.interceptors.response.use(
       } finally {
         isRefreshing = false;
       }
+    }
+
+    // Handle 402 Payment Required: refresh shop subscription state immediately
+    if (error.response?.status === 402 && !originalRequest.url?.includes('/auth/me/')) {
+      void syncAuthMe();
     }
 
     // Handle 403 Forbidden: password_change_required redirect or live permissions sync

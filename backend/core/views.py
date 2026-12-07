@@ -1,5 +1,10 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Prefetch, Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.decorators import action
@@ -14,14 +19,16 @@ from .audit import log_audit_event
 from .authentication import clear_refresh_cookie, enforce_cookie_csrf, set_refresh_cookie
 from .filters import AuditLogFilter
 from .mixins import ShopScopedViewSetMixin
-from .models import AuditLog, ShopSettings, User
-from .permissions import HasPermission
+from .models import AuditLog, Shop, ShopSettings, User
+from .permissions import HasActiveSubscription, HasPermission, IsPlatformSuperAdmin
 from .rbac import ROLE_HIERARCHY, get_request_permissions
 from .serializers import (
     AuditLogSerializer,
     ChangePasswordSerializer,
     CustomTokenObtainPairSerializer,
     LoginResponseSerializer,
+    PlatformShopSerializer,
+    PlatformShopSubscriptionUpdateSerializer,
     ShopRegisterSerializer,
     ShopSerializer,
     ShopSettingsSerializer,
@@ -77,9 +84,11 @@ class RegisterView(APIView):
             "tokens": tokens_data,
             "user": {
                 "id": user.id,
+                "public_id": str(user.public_id),
                 "username": user.username,
                 "email": user.email,
                 "role": user.role,
+                "is_superuser": bool(user.is_superuser),
             },
             "shop": ShopSerializer(user.shop).data if user.shop else None,
         }
@@ -358,7 +367,7 @@ class StaffViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
       immediate token blacklisting on deactivate/password-reset, and 405 on DELETE.
     """
     queryset = User.objects.all().order_by('id')
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     required_permission = ('staff.manage', 'staff.manage_cashiers_only')
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
@@ -395,22 +404,34 @@ class StaffViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         temp_password = generate_temp_password()
 
         staff_user = None
-        for _ in range(5):
-            username = generate_staff_username(data['first_name'])
-            try:
-                staff_user = User.objects.create_user(
-                    username=username,
-                    email=data.get('email', ''),
-                    password=temp_password,
-                    first_name=data['first_name'],
-                    last_name=data.get('last_name', ''),
-                    shop=shop,
-                    role=target_role,
-                    must_change_password=True,
-                )
-                break
-            except IntegrityError:
-                continue
+        with transaction.atomic():
+            locked_shop = Shop.objects.select_for_update().get(pk=shop.pk)
+            active_staff_count = User.objects.filter(shop=locked_shop, is_active=True).count()
+            if active_staff_count >= locked_shop.max_staff:
+                raise ValidationError({
+                    "detail": (
+                        f"Staff quota limit reached ({active_staff_count}/{locked_shop.max_staff}). "
+                        "Please upgrade your plan to add more staff members."
+                    )
+                })
+
+            for _ in range(5):
+                username = generate_staff_username(data['first_name'])
+                try:
+                    with transaction.atomic():
+                        staff_user = User.objects.create_user(
+                            username=username,
+                            email=data.get('email', ''),
+                            password=temp_password,
+                            first_name=data['first_name'],
+                            last_name=data.get('last_name', ''),
+                            shop=locked_shop,
+                            role=target_role,
+                            must_change_password=True,
+                        )
+                    break
+                except IntegrityError:
+                    continue
 
         if staff_user is None:
             raise ValidationError({"detail": "Unable to allocate a unique username. Please retry."})
@@ -530,14 +551,26 @@ class StaffViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         target_user = self.get_object()
         self._assert_actor_can_touch_role(request, target_user.role)
 
-        target_user.is_active = True
-        target_user.save(update_fields=['is_active'])
+        shop = request.user.shop
+        with transaction.atomic():
+            locked_shop = Shop.objects.select_for_update().get(pk=shop.pk)
+            if not target_user.is_active:
+                active_staff_count = User.objects.filter(shop=locked_shop, is_active=True).count()
+                if active_staff_count >= locked_shop.max_staff:
+                    raise ValidationError({
+                        "detail": (
+                            f"Staff quota limit reached ({active_staff_count}/{locked_shop.max_staff}). "
+                            "Cannot reactivate user without upgrading your plan."
+                        )
+                    })
+            target_user.is_active = True
+            target_user.save(update_fields=['is_active'])
 
         log_audit_event(
             action='STAFF_REACTIVATED',
             target_model='User',
             target_id=str(target_user.public_id),
-            shop=request.user.shop,
+            shop=shop,
             actor=request.user,
             before_state={'is_active': False},
             after_state={'is_active': True},
@@ -621,3 +654,225 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             before_state=before_state,
             after_state=after_state,
         )
+
+
+class PlatformShopListView(APIView):
+    """
+    Platform SuperAdmin dashboard API (`GET /api/platform/shops/`).
+    Strictly requires `user.is_superuser == True` (regular tenant OWNERs receive 403).
+    """
+    permission_classes = [permissions.IsAuthenticated, IsPlatformSuperAdmin]
+
+    @extend_schema(summary="List all tenant shops and SaaS overview metrics (SuperAdmin)")
+    def get(self, request, *args, **kwargs):
+        all_shops_qs = (
+            Shop.objects.select_related('settings')
+            .prefetch_related(
+                Prefetch(
+                    'users',
+                    queryset=User.objects.filter(role=User.Role.OWNER).order_by('id'),
+                    to_attr='owner_users',
+                )
+            )
+            .annotate(
+                staff_count=Count('users', filter=Q(users__is_active=True), distinct=True),
+                invoice_count=Count('sales_invoice_set', distinct=True),
+            )
+            .order_by('-created_at')
+        )
+
+        all_shops = list(all_shops_qs)
+        total_shops = len(all_shops)
+        active_shops = sum(
+            1
+            for s in all_shops
+            if s.is_subscription_valid and s.subscription_status == Shop.SubscriptionStatus.ACTIVE
+        )
+        trial_shops = sum(
+            1
+            for s in all_shops
+            if s.is_subscription_valid and s.subscription_status == Shop.SubscriptionStatus.TRIAL
+        )
+        expired_shops = sum(1 for s in all_shops if not s.is_subscription_valid)
+
+        # Optional search and status filtering on the returned list while keeping top-level metrics accurate
+        search = (request.query_params.get('search') or '').strip().lower()
+        status_filter = (request.query_params.get('status') or '').strip().upper()
+
+        filtered = all_shops
+        if search:
+            filtered = [
+                s for s in filtered
+                if search in s.name.lower()
+                or search in (s.phone or '').lower()
+                or any(
+                    search in (o.email or '').lower()
+                    or search in (o.username or '').lower()
+                    or search in f"{o.first_name} {o.last_name}".lower()
+                    for o in getattr(s, 'owner_users', [])
+                )
+            ]
+        if status_filter:
+            if status_filter == 'EXPIRED':
+                filtered = [s for s in filtered if not s.is_subscription_valid]
+            elif status_filter in (
+                Shop.SubscriptionStatus.TRIAL,
+                Shop.SubscriptionStatus.ACTIVE,
+                Shop.SubscriptionStatus.SUSPENDED,
+            ):
+                filtered = [s for s in filtered if s.subscription_status == status_filter]
+
+        serializer = PlatformShopSerializer(filtered, many=True)
+        return Response(
+            {
+                'metrics': {
+                    'total_shops': total_shops,
+                    'active_shops': active_shops,
+                    'trial_shops': trial_shops,
+                    'expired_shops': expired_shops,
+                },
+                'shops': serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PlatformShopSubscriptionUpdateView(APIView):
+    """
+    Platform SuperAdmin shop plan & feature flag management endpoint:
+    PATCH /api/platform/shops/{id}/subscription/
+    """
+    permission_classes = [permissions.IsAuthenticated, IsPlatformSuperAdmin]
+
+    def _get_shop(self, shop_id: str) -> Shop:
+        queryset = (
+            Shop.objects.select_related('settings')
+            .prefetch_related(
+                Prefetch(
+                    'users',
+                    queryset=User.objects.filter(role=User.Role.OWNER).order_by('id'),
+                    to_attr='owner_users',
+                )
+            )
+            .annotate(
+                staff_count=Count('users', filter=Q(users__is_active=True), distinct=True),
+                invoice_count=Count('sales_invoice_set', distinct=True),
+            )
+        )
+        if str(shop_id).isdigit():
+            return get_object_or_404(queryset, id=int(shop_id))
+        return get_object_or_404(queryset, public_id=shop_id)
+
+    @extend_schema(
+        request=PlatformShopSubscriptionUpdateSerializer,
+        responses={200: PlatformShopSerializer},
+        summary="Update shop SaaS plan, dates, staff quota, and feature flags (SuperAdmin)",
+    )
+    def patch(self, request, shop_id: str, *args, **kwargs):
+        serializer = PlatformShopSubscriptionUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            shop = self._get_shop(shop_id)
+            settings_obj, _ = ShopSettings.objects.get_or_create(shop=shop)
+
+            before_state = {
+                'plan_tier': shop.plan_tier,
+                'subscription_status': shop.subscription_status,
+                'trial_ends_at': shop.trial_ends_at.isoformat() if shop.trial_ends_at else None,
+                'subscription_ends_at': (
+                    shop.subscription_ends_at.isoformat() if shop.subscription_ends_at else None
+                ),
+                'max_staff': shop.max_staff,
+                'has_credit_module': shop.enable_credit_module,
+                'require_pos_shift': settings_obj.require_pos_shift,
+            }
+
+            shop_update_fields: list[str] = []
+            now = timezone.now()
+
+            if 'plan_tier' in data:
+                shop.plan_tier = data['plan_tier']
+                shop_update_fields.append('plan_tier')
+            if 'subscription_status' in data:
+                shop.subscription_status = data['subscription_status']
+                shop_update_fields.append('subscription_status')
+            if 'trial_ends_at' in data:
+                shop.trial_ends_at = data['trial_ends_at']
+                shop_update_fields.append('trial_ends_at')
+            if 'subscription_ends_at' in data:
+                shop.subscription_ends_at = data['subscription_ends_at']
+                shop_update_fields.append('subscription_ends_at')
+
+            if 'extend_trial_days' in data:
+                base = shop.trial_ends_at if shop.trial_ends_at and shop.trial_ends_at > now else now
+                shop.trial_ends_at = base + timedelta(days=data['extend_trial_days'])
+                if 'trial_ends_at' not in shop_update_fields:
+                    shop_update_fields.append('trial_ends_at')
+                if 'subscription_status' not in data:
+                    shop.subscription_status = Shop.SubscriptionStatus.TRIAL
+                    if 'subscription_status' not in shop_update_fields:
+                        shop_update_fields.append('subscription_status')
+                if 'plan_tier' not in data and shop.plan_tier not in (
+                    Shop.PlanTier.TRIAL,
+                    Shop.PlanTier.BASIC,
+                    Shop.PlanTier.PRO,
+                ):
+                    shop.plan_tier = Shop.PlanTier.TRIAL
+                    shop_update_fields.append('plan_tier')
+
+            if 'extend_subscription_days' in data:
+                base = (
+                    shop.subscription_ends_at
+                    if shop.subscription_ends_at and shop.subscription_ends_at > now
+                    else now
+                )
+                shop.subscription_ends_at = base + timedelta(days=data['extend_subscription_days'])
+                if 'subscription_ends_at' not in shop_update_fields:
+                    shop_update_fields.append('subscription_ends_at')
+                if 'subscription_status' not in data:
+                    shop.subscription_status = Shop.SubscriptionStatus.ACTIVE
+                    if 'subscription_status' not in shop_update_fields:
+                        shop_update_fields.append('subscription_status')
+
+            if 'max_staff' in data:
+                shop.max_staff = data['max_staff']
+                shop_update_fields.append('max_staff')
+            if 'has_credit_module' in data:
+                shop.enable_credit_module = data['has_credit_module']
+                shop_update_fields.append('enable_credit_module')
+
+            if shop_update_fields:
+                shop_update_fields.append('updated_at')
+                shop.save(update_fields=shop_update_fields)
+
+            if 'require_pos_shift' in data:
+                settings_obj.require_pos_shift = data['require_pos_shift']
+                settings_obj.save(update_fields=['require_pos_shift', 'updated_at'])
+
+            after_state = {
+                'plan_tier': shop.plan_tier,
+                'subscription_status': shop.subscription_status,
+                'trial_ends_at': shop.trial_ends_at.isoformat() if shop.trial_ends_at else None,
+                'subscription_ends_at': (
+                    shop.subscription_ends_at.isoformat() if shop.subscription_ends_at else None
+                ),
+                'max_staff': shop.max_staff,
+                'has_credit_module': shop.enable_credit_module,
+                'require_pos_shift': settings_obj.require_pos_shift,
+            }
+
+            log_audit_event(
+                action='PLATFORM_SUBSCRIPTION_UPDATED',
+                target_model='Shop',
+                target_id=str(shop.public_id),
+                shop=shop,
+                actor=request.user,
+                actor_username=request.user.username,
+                before_state=before_state,
+                after_state=after_state,
+            )
+
+        refreshed = self._get_shop(shop_id)
+        return Response(PlatformShopSerializer(refreshed).data, status=status.HTTP_200_OK)

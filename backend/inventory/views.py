@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from core.audit import log_audit_event
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
-from core.permissions import HasPermission
+from core.permissions import HasActiveSubscription, HasPermission
 
 from .filters import ProductBatchFilter, ProductFilter, StockAdjustmentFilter
 from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement
@@ -34,7 +34,7 @@ class CategoryViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.M
     """
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     search_fields = ['name']
     ordering_fields = ['name', 'created_at']
     ordering = ['name']
@@ -59,7 +59,7 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
     """
     queryset = Product.objects.all().select_related('category')
     serializer_class = ProductSerializer
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = ProductFilter
     search_fields = ['name', 'barcode']
     ordering_fields = ['name', 'selling_price', 'stock_quantity', 'created_at']
@@ -200,7 +200,7 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
         detail=True,
         methods=['post'],
         url_path='adjust-stock',
-        permission_classes=[permissions.IsAuthenticated, HasPermission],
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
     )
     def adjust_stock(self, request, public_id=None):
         """
@@ -263,7 +263,7 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
         detail=False,
         methods=['post'],
         url_path='upload-csv',
-        permission_classes=[permissions.IsAuthenticated, HasPermission],
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
         parser_classes=[MultiPartParser, FormParser]
     )
     def upload_csv(self, request):
@@ -448,7 +448,7 @@ class StockAdjustmentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
 
     queryset = StockAdjustment.objects.all().select_related('product', 'batch', 'adjusted_by')
-    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = StockAdjustmentFilter
     search_fields = ['product__name', 'reason', 'batch__batch_number']
     ordering_fields = ['created_at', 'quantity_change']

@@ -16,6 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { syncAuthMe } from '../../api/client';
 import { usePermission } from '../../hooks/usePermission';
 import { useAuthStore } from '../../stores/authStore';
 import type { StaffMember, UserRole } from '../../types/erp';
@@ -101,6 +102,7 @@ export const StaffPage: React.FC = () => {
     mutationFn: createStaff,
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['staff'] });
+      void syncAuthMe();
       setIsAddModalOpen(false);
       setNewStaff({ first_name: '', last_name: '', email: '', role: 'CASHIER' });
       setAddError(null);
@@ -150,6 +152,7 @@ export const StaffPage: React.FC = () => {
       activate ? reactivateStaff(publicId) : deactivateStaff(publicId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['staff'] });
+      void syncAuthMe();
       setToggleTarget(null);
       setToggleError(null);
     },
