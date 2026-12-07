@@ -9,6 +9,7 @@ import {
   ProtectedRoute,
   PublicOnlyRoute,
   SuperUserGuard,
+  TenantShopGuard,
 } from './components/Guards';
 import { Layout } from './components/Layout';
 import { ChangePasswordPage } from './features/auth/ChangePasswordPage';
@@ -47,7 +48,11 @@ const AuthFocusSync: React.FC = () => {
 
 const HomeRedirect: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  const shop = useAuthStore((s) => s.shop);
   const permissions = useAuthStore((s) => s.permissions);
+  if (user?.is_superuser && !shop) {
+    return <Navigate to="/platform-admin" replace />;
+  }
   return (
     <Navigate
       to={getDefaultHomeRoute(user?.role, Boolean(user?.is_superuser), permissions.length > 0)}
@@ -159,94 +164,96 @@ export const App: React.FC = () => {
             <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/forbidden" element={<ForbiddenPage />} />
             <Route element={<Layout />}>
-              <Route
-                element={
-                  <PermissionGuard
-                    anyOf={[
-                      'dashboard.view_owner',
-                      'dashboard.view_operational',
-                      'dashboard.view_profit',
-                      'dashboard.view_cashier',
-                      'dashboard.view_inventory',
-                      'dashboard.view_finance',
-                    ]}
-                  />
-                }
-              >
-                <Route path="/dashboard" element={<DashboardPage />} />
-              </Route>
-              <Route element={<PermissionGuard permission="sales.pos_checkout" />}>
-                <Route path="/pos" element={<PosCheckoutPage />} />
-              </Route>
-              <Route
-                element={
-                  <PermissionGuard
-                    anyOf={['sales.view_all_invoices', 'sales.view_own_invoices']}
-                  />
-                }
-              >
-                <Route path="/invoices" element={<InvoicesPage />} />
-              </Route>
-              <Route
-                element={
-                  <PermissionGuard
-                    anyOf={[
-                      'dashboard.view_owner',
-                      'dashboard.view_operational',
-                      'dashboard.view_finance',
-                      'dashboard.view_profit',
-                    ]}
-                  />
-                }
-              >
-                <Route path="/reports" element={<ReportsPage />} />
-              </Route>
-              <Route element={<PermissionGuard permission="inventory.view_products" />}>
-                <Route path="/inventory" element={<InventoryPage />} />
-              </Route>
-              <Route
-                element={
-                  <PermissionGuard anyOf={['purchasing.view', 'purchasing.manage']} />
-                }
-              >
-                <Route path="/purchasing" element={<PurchasingPage />} />
-              </Route>
-              <Route
-                element={
-                  <PermissionGuard anyOf={['expenses.view', 'expenses.manage']} />
-                }
-              >
-                <Route path="/expenses" element={<ExpensesPage />} />
-              </Route>
-              <Route element={<FeatureGuard feature="enable_credit_module" />}>
+              <Route element={<TenantShopGuard />}>
                 <Route
                   element={
                     <PermissionGuard
-                      anyOf={['credit.view_customers', 'credit.lookup_customers']}
+                      anyOf={[
+                        'dashboard.view_owner',
+                        'dashboard.view_operational',
+                        'dashboard.view_profit',
+                        'dashboard.view_cashier',
+                        'dashboard.view_inventory',
+                        'dashboard.view_finance',
+                      ]}
                     />
                   }
                 >
-                  <Route path="/customers" element={<CustomersPage />} />
+                  <Route path="/dashboard" element={<DashboardPage />} />
                 </Route>
-                <Route element={<PermissionGuard permission="cheques.view" />}>
-                  <Route path="/cheques" element={<ChequesPage />} />
+                <Route element={<PermissionGuard permission="sales.pos_checkout" />}>
+                  <Route path="/pos" element={<PosCheckoutPage />} />
                 </Route>
-              </Route>
-              <Route
-                element={
-                  <PermissionGuard anyOf={['staff.manage', 'staff.manage_cashiers_only']} />
-                }
-              >
-                <Route path="/staff" element={<StaffPage />} />
-              </Route>
-              <Route
-                element={
-                  <PermissionGuard
-                    anyOf={['settings.manage_shop', 'audit.view_all', 'audit.view_staff']}
-                  />
-                }
-              >
-                <Route path="/settings" element={<SettingsPage />} />
+                <Route
+                  element={
+                    <PermissionGuard
+                      anyOf={['sales.view_all_invoices', 'sales.view_own_invoices']}
+                    />
+                  }
+                >
+                  <Route path="/invoices" element={<InvoicesPage />} />
+                </Route>
+                <Route
+                  element={
+                    <PermissionGuard
+                      anyOf={[
+                        'dashboard.view_owner',
+                        'dashboard.view_operational',
+                        'dashboard.view_finance',
+                        'dashboard.view_profit',
+                      ]}
+                    />
+                  }
+                >
+                  <Route path="/reports" element={<ReportsPage />} />
+                </Route>
+                <Route element={<PermissionGuard permission="inventory.view_products" />}>
+                  <Route path="/inventory" element={<InventoryPage />} />
+                </Route>
+                <Route
+                  element={
+                    <PermissionGuard anyOf={['purchasing.view', 'purchasing.manage']} />
+                  }
+                >
+                  <Route path="/purchasing" element={<PurchasingPage />} />
+                </Route>
+                <Route
+                  element={
+                    <PermissionGuard anyOf={['expenses.view', 'expenses.manage']} />
+                  }
+                >
+                  <Route path="/expenses" element={<ExpensesPage />} />
+                </Route>
+                <Route element={<FeatureGuard feature="enable_credit_module" />}>
+                  <Route
+                    element={
+                      <PermissionGuard
+                        anyOf={['credit.view_customers', 'credit.lookup_customers']}
+                      />
+                    }
+                  >
+                    <Route path="/customers" element={<CustomersPage />} />
+                  </Route>
+                  <Route element={<PermissionGuard permission="cheques.view" />}>
+                    <Route path="/cheques" element={<ChequesPage />} />
+                  </Route>
+                </Route>
+                <Route
+                  element={
+                    <PermissionGuard anyOf={['staff.manage', 'staff.manage_cashiers_only']} />
+                  }
+                >
+                  <Route path="/staff" element={<StaffPage />} />
+                </Route>
+                <Route
+                  element={
+                    <PermissionGuard
+                      anyOf={['settings.manage_shop', 'audit.view_all', 'audit.view_staff']}
+                    />
+                  }
+                >
+                  <Route path="/settings" element={<SettingsPage />} />
+                </Route>
               </Route>
               <Route element={<SuperUserGuard />}>
                 <Route path="/platform-admin" element={<PlatformAdminPage />} />

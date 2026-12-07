@@ -125,13 +125,14 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/platform-admin',
-    label: 'Platform Admin',
+    label: 'Tenant Management',
     icon: Shield,
     superUserOnly: true,
   },
 ];
 
-function getRoleBadgeColor(role?: string): string {
+function getRoleBadgeColor(role?: string, isPurePlatformAdmin = false): string {
+  if (isPurePlatformAdmin) return 'bg-purple-100 text-purple-800 border border-purple-200';
   if (role === 'OWNER') return 'bg-purple-100 text-purple-700';
   if (role === 'MANAGER') return 'bg-indigo-100 text-indigo-700';
   if (role === 'INVENTORY_MANAGER') return 'bg-teal-100 text-teal-700';
@@ -141,6 +142,7 @@ function getRoleBadgeColor(role?: string): string {
 
 export const Layout: React.FC = () => {
   const { user, shop, clearAuth } = useAuthStore();
+  const isPurePlatformAdmin = Boolean(user?.is_superuser && !shop);
   const navigate = useNavigate();
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
   const [isCollapsed, setIsCollapsed] = React.useState(false);
@@ -171,44 +173,50 @@ export const Layout: React.FC = () => {
     }
   };
 
-  const renderNavLinks = (collapsed: boolean, onItemClick?: () => void) => (
-    <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
-      {NAV_ITEMS.map((item) => {
-        if (item.feature && !shop?.features?.[item.feature]) {
-          return null;
-        }
-        const Icon = item.icon;
-        const linkEl = (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            onClick={onItemClick}
-            title={collapsed ? item.label : undefined}
-            className={({ isActive }) =>
-              `flex min-h-[44px] items-center rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
-                collapsed ? 'justify-center px-2' : 'gap-3 px-3'
-              } ${
-                isActive
-                  ? 'bg-indigo-50 text-indigo-700 shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`
-            }
-          >
-            <Icon className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>{item.label}</span>}
-          </NavLink>
-        );
-        if (item.superUserOnly) {
-          return user?.is_superuser === true ? linkEl : null;
-        }
-        return (
-          <Can key={item.to} permission={item.permission} anyOf={item.anyOf}>
-            {linkEl}
-          </Can>
-        );
-      })}
-    </nav>
-  );
+  const renderNavLinks = (collapsed: boolean, onItemClick?: () => void) => {
+    const visibleItems = isPurePlatformAdmin
+      ? NAV_ITEMS.filter((item) => item.superUserOnly)
+      : NAV_ITEMS;
+
+    return (
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
+        {visibleItems.map((item) => {
+          if (item.feature && !shop?.features?.[item.feature]) {
+            return null;
+          }
+          const Icon = item.icon;
+          const linkEl = (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              onClick={onItemClick}
+              title={collapsed ? item.label : undefined}
+              className={({ isActive }) =>
+                `flex min-h-[44px] items-center rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
+                  collapsed ? 'justify-center px-2' : 'gap-3 px-3'
+                } ${
+                  isActive
+                    ? 'bg-indigo-50 text-indigo-700 shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`
+              }
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              {!collapsed && <span>{item.label}</span>}
+            </NavLink>
+          );
+          if (item.superUserOnly) {
+            return user?.is_superuser === true ? linkEl : null;
+          }
+          return (
+            <Can key={item.to} permission={item.permission} anyOf={item.anyOf}>
+              {linkEl}
+            </Can>
+          );
+        })}
+      </nav>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex font-sans">
@@ -236,10 +244,16 @@ export const Layout: React.FC = () => {
                 <span className="block text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
                   Modulr ERP
                 </span>
-                {shop && (
-                  <span className="block text-xs font-medium text-slate-500 truncate">
-                    {shop.name}
+                {isPurePlatformAdmin ? (
+                  <span className="block text-xs font-semibold text-indigo-600 truncate">
+                    Platform Control
                   </span>
+                ) : (
+                  shop && (
+                    <span className="block text-xs font-medium text-slate-500 truncate">
+                      {shop.name}
+                    </span>
+                  )
                 )}
               </div>
             </div>
@@ -276,10 +290,11 @@ export const Layout: React.FC = () => {
                 </span>
                 <span
                   className={`mt-0.5 inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded ${getRoleBadgeColor(
-                    user.role
+                    user.role,
+                    isPurePlatformAdmin
                   )}`}
                 >
-                  {user.role}
+                  {isPurePlatformAdmin ? 'SUPERADMIN' : user.role}
                 </span>
               </div>
             </div>
@@ -323,10 +338,16 @@ export const Layout: React.FC = () => {
                   <span className="block text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
                     Modulr ERP
                   </span>
-                  {shop && (
-                    <span className="block text-xs font-medium text-slate-500 truncate">
-                      {shop.name}
+                  {isPurePlatformAdmin ? (
+                    <span className="block text-xs font-semibold text-indigo-600 truncate">
+                      Platform Control
                     </span>
+                  ) : (
+                    shop && (
+                      <span className="block text-xs font-medium text-slate-500 truncate">
+                        {shop.name}
+                      </span>
+                    )
                   )}
                 </div>
               </div>
@@ -355,10 +376,11 @@ export const Layout: React.FC = () => {
                     </span>
                     <span
                       className={`mt-0.5 inline-block text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded ${getRoleBadgeColor(
-                        user.role
+                        user.role,
+                        isPurePlatformAdmin
                       )}`}
                     >
-                      {user.role}
+                      {isPurePlatformAdmin ? 'SUPERADMIN' : user.role}
                     </span>
                   </div>
                 </div>
@@ -447,10 +469,16 @@ export const Layout: React.FC = () => {
                 <span className="block text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
                   Modulr ERP
                 </span>
-                {shop && (
-                  <span className="block text-[11px] font-medium text-slate-500 truncate">
-                    {shop.name}
+                {isPurePlatformAdmin ? (
+                  <span className="block text-[11px] font-semibold text-indigo-600 truncate">
+                    Platform Control
                   </span>
+                ) : (
+                  shop && (
+                    <span className="block text-[11px] font-medium text-slate-500 truncate">
+                      {shop.name}
+                    </span>
+                  )
                 )}
               </div>
             </div>
@@ -460,10 +488,11 @@ export const Layout: React.FC = () => {
             {user && (
               <span
                 className={`hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-md ${getRoleBadgeColor(
-                  user.role
+                  user.role,
+                  isPurePlatformAdmin
                 )}`}
               >
-                {user.role}
+                {isPurePlatformAdmin ? 'SUPERADMIN' : user.role}
               </span>
             )}
             <button

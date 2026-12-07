@@ -44,6 +44,8 @@ export const LoginPage: React.FC = () => {
       );
       if (must_change_password) {
         navigate('/change-password', { replace: true });
+      } else if (user.is_superuser && !shop) {
+        navigate('/platform-admin', { replace: true });
       } else {
         navigate(
           from ||
