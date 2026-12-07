@@ -2,6 +2,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.management import call_command
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -23,6 +25,7 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
     """
 
     def setUp(self):
+        cache.clear()
         self.owner_password = 'OwnerPassword123!'
         self.super_password = 'SuperPassword123!'
 
@@ -247,14 +250,26 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
         )
         self.assertEqual(owner_patch_res.status_code, status.HTTP_403_FORBIDDEN)
 
-        # 2. Platform SuperAdmin (shop=None) logs in and manages shops
+        # 2. Platform SuperAdmin (shop=None) logs in, refreshes cookie token, and manages shops
         login_res = self._login('platform_admin', self.super_password)
         self.assertTrue(login_res.data['user']['is_superuser'])
         self.assertIsNone(login_res.data['shop'])
+        self.assertEqual(login_res.data['permissions'], [])
+
+        refresh_res = self.client.post(
+            '/api/auth/token/refresh/',
+            {},
+            format='json',
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(refresh_res.status_code, status.HTTP_200_OK)
+        self.assertIn('access', refresh_res.data)
 
         me_res = self.client.get('/api/auth/me/')
         self.assertEqual(me_res.status_code, status.HTTP_200_OK)
         self.assertTrue(me_res.data['is_superuser'])
+        self.assertIsNone(me_res.data['shop'])
+        self.assertEqual(me_res.data['permissions'], [])
 
         list_res = self.client.get('/api/platform/shops/')
         self.assertEqual(list_res.status_code, status.HTTP_200_OK)
@@ -262,6 +277,8 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
         self.assertEqual(list_res.data['metrics']['trial_shops'], 1)
         self.assertEqual(list_res.data['metrics']['active_shops'], 0)
         self.assertEqual(list_res.data['metrics']['expired_shops'], 1)
+        self.assertEqual(list_res.data['metrics']['total_users'], 2)
+        self.assertEqual(list_res.data['metrics']['total_invoices_system_wide'], 1)
 
         shops_by_id = {row['id']: row for row in list_res.data['shops']}
         alpha_row = shops_by_id[self.shop.id]
@@ -300,3 +317,21 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
         self.assertIsNotNone(audit)
         self.assertEqual(audit.before_state['subscription_status'], Shop.SubscriptionStatus.EXPIRED)
         self.assertEqual(audit.after_state['subscription_status'], Shop.SubscriptionStatus.ACTIVE)
+
+    def test_createsuperuser_works_without_shop_for_pure_platform_admin(self):
+        call_command(
+            'createsuperuser',
+            interactive=False,
+            username='cli_superadmin',
+            email='cli@modulrlabs.com',
+        )
+        cli_admin = User.objects.get(username='cli_superadmin')
+        self.assertIsNone(cli_admin.shop)
+        self.assertTrue(cli_admin.is_superuser)
+        cli_admin.set_password('CliSuperPass123!')
+        cli_admin.save(update_fields=['password'])
+
+        login_res = self._login('cli_superadmin', 'CliSuperPass123!')
+        self.assertIsNone(login_res.data['shop'])
+        self.assertEqual(login_res.data['permissions'], [])
+        self.assertTrue(login_res.data['user']['is_superuser'])

@@ -30,26 +30,33 @@ export const ProtectedRoute: React.FC = () => {
 };
 
 export const PublicOnlyRoute: React.FC = () => {
-  const { user, mustChangePassword, permissions, isInitialized } = useAuthStore();
+  const { user, shop, mustChangePassword, permissions, isInitialized } = useAuthStore();
 
   if (!isInitialized) {
     return null;
   }
 
   if (user) {
-    return (
-      <Navigate
-        to={
-          mustChangePassword
-            ? '/change-password'
-            : getDefaultHomeRoute(user.role, Boolean(user.is_superuser), permissions.length > 0)
-        }
-        replace
-      />
-    );
+    const target = mustChangePassword
+      ? '/change-password'
+      : user.is_superuser && !shop
+      ? '/platform-admin'
+      : getDefaultHomeRoute(user.role, Boolean(user.is_superuser), permissions.length > 0);
+    return <Navigate to={target} replace />;
   }
 
   return <Outlet />;
+};
+
+export const TenantShopGuard: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+  const user = useAuthStore((s) => s.user);
+  const shop = useAuthStore((s) => s.shop);
+
+  if (user?.is_superuser && !shop) {
+    return <Navigate to="/platform-admin" replace />;
+  }
+
+  return children ? <>{children}</> : <Outlet />;
 };
 
 interface PermissionGuardProps {
@@ -63,7 +70,13 @@ export const PermissionGuard: React.FC<PermissionGuardProps> = ({
   anyOf,
   children,
 }) => {
+  const user = useAuthStore((s) => s.user);
+  const shop = useAuthStore((s) => s.shop);
   const permissions = useAuthStore((s) => s.permissions);
+
+  if (user?.is_superuser && !shop) {
+    return <Navigate to="/platform-admin" replace />;
+  }
 
   let allowed = false;
   if (permission) {
@@ -85,7 +98,12 @@ interface FeatureGuardProps {
 }
 
 export const FeatureGuard: React.FC<FeatureGuardProps> = ({ feature, children }) => {
+  const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
+
+  if (user?.is_superuser && !shop) {
+    return <Navigate to="/platform-admin" replace />;
+  }
 
   if (!shop?.features?.[feature]) {
     return <Navigate to="/forbidden" replace />;
