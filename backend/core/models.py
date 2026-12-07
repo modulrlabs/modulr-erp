@@ -1,9 +1,11 @@
+import math
 import uuid
 from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils import timezone
 
 
 class Shop(models.Model):
@@ -55,6 +57,47 @@ class Shop(models.Model):
         help_text="Feature flag: Enables automated WhatsApp PDF receipts and notification alerts."
     )
 
+    # --------------------------------------------------------------------------
+    # SaaS Plan & Subscription Lifecycle
+    # --------------------------------------------------------------------------
+    class PlanTier(models.TextChoices):
+        TRIAL = 'TRIAL', '14-Day Free Trial'
+        BASIC = 'BASIC', 'Basic Plan'
+        PRO = 'PRO', 'Pro Plan'
+
+    class SubscriptionStatus(models.TextChoices):
+        TRIAL = 'TRIAL', 'Trial'
+        ACTIVE = 'ACTIVE', 'Active'
+        EXPIRED = 'EXPIRED', 'Expired'
+        SUSPENDED = 'SUSPENDED', 'Suspended'
+
+    plan_tier = models.CharField(
+        max_length=16,
+        choices=PlanTier.choices,
+        default=PlanTier.TRIAL,
+        help_text="Current SaaS subscription tier for this shop.",
+    )
+    subscription_status = models.CharField(
+        max_length=16,
+        choices=SubscriptionStatus.choices,
+        default=SubscriptionStatus.TRIAL,
+        help_text="Lifecycle status controlling read-only vs full write access.",
+    )
+    trial_ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="UTC timestamp when the 14-day free trial expires.",
+    )
+    subscription_ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="UTC timestamp when the paid subscription period expires.",
+    )
+    max_staff = models.PositiveIntegerField(
+        default=5,
+        help_text="Maximum number of active staff accounts permitted for this shop.",
+    )
+
     # Audit timestamps
     created_at = models.DateTimeField(
         auto_now_add=True,
@@ -72,6 +115,54 @@ class Shop(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def is_subscription_valid(self) -> bool:
+        """
+        Determines whether the shop may perform write operations.
+        Expired/suspended subscriptions enter non-destructive read-only mode.
+        """
+        if not self.is_active:
+            return False
+        if self.subscription_status in (
+            self.SubscriptionStatus.EXPIRED,
+            self.SubscriptionStatus.SUSPENDED,
+        ):
+            return False
+        now = timezone.now()
+        if (
+            self.subscription_status == self.SubscriptionStatus.TRIAL
+            and self.trial_ends_at is not None
+            and self.trial_ends_at <= now
+        ):
+            return False
+        if (
+            self.subscription_status == self.SubscriptionStatus.ACTIVE
+            and self.subscription_ends_at is not None
+            and self.subscription_ends_at <= now
+        ):
+            return False
+        return True
+
+    @property
+    def days_remaining(self) -> int | None:
+        """
+        Whole days remaining (rounded up) in the active trial or subscription period.
+        Returns 0 when expired/suspended, or None when no end timestamp is set.
+        """
+        if not self.is_subscription_valid:
+            return 0
+        target = (
+            self.trial_ends_at
+            if self.subscription_status == self.SubscriptionStatus.TRIAL
+            else self.subscription_ends_at
+        )
+        if target is None:
+            return None
+        delta_seconds = (target - timezone.now()).total_seconds()
+        if delta_seconds <= 0:
+            return 0
+        return math.ceil(delta_seconds / 86400)
 
 
 class ShopSettings(models.Model):

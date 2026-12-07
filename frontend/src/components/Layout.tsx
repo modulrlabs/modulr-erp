@@ -1,9 +1,11 @@
 import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CreditCard,
   FileText,
   LayoutDashboard,
@@ -12,6 +14,7 @@ import {
   Package,
   Receipt,
   Settings,
+  Shield,
   ShoppingCart,
   Store,
   Truck,
@@ -36,6 +39,7 @@ interface NavItem {
   permission?: string;
   anyOf?: string[];
   feature?: keyof ShopFeatures;
+  superUserOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -119,6 +123,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: Settings,
     anyOf: ['settings.manage_shop', 'audit.view_all', 'audit.view_staff'],
   },
+  {
+    to: '/platform-admin',
+    label: 'Platform Admin',
+    icon: Shield,
+    superUserOnly: true,
+  },
 ];
 
 function getRoleBadgeColor(role?: string): string {
@@ -168,25 +178,32 @@ export const Layout: React.FC = () => {
           return null;
         }
         const Icon = item.icon;
+        const linkEl = (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            onClick={onItemClick}
+            title={collapsed ? item.label : undefined}
+            className={({ isActive }) =>
+              `flex min-h-[44px] items-center rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
+                collapsed ? 'justify-center px-2' : 'gap-3 px-3'
+              } ${
+                isActive
+                  ? 'bg-indigo-50 text-indigo-700 shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`
+            }
+          >
+            <Icon className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>{item.label}</span>}
+          </NavLink>
+        );
+        if (item.superUserOnly) {
+          return user?.is_superuser === true ? linkEl : null;
+        }
         return (
           <Can key={item.to} permission={item.permission} anyOf={item.anyOf}>
-            <NavLink
-              to={item.to}
-              onClick={onItemClick}
-              title={collapsed ? item.label : undefined}
-              className={({ isActive }) =>
-                `flex min-h-[44px] items-center rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
-                  collapsed ? 'justify-center px-2' : 'gap-3 px-3'
-                } ${
-                  isActive
-                    ? 'bg-indigo-50 text-indigo-700 shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`
-              }
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
-            </NavLink>
+            {linkEl}
           </Can>
         );
       })}
@@ -380,6 +397,35 @@ export const Layout: React.FC = () => {
             </span>
           </div>
         )}
+
+        {shop && shop.is_subscription_valid === false && (
+          <div
+            role="alert"
+            className="print:hidden bg-red-600 text-white px-4 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm text-center"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Subscription Expired — Read-only mode active. Contact Modulrlabs to renew.
+            </span>
+          </div>
+        )}
+
+        {shop &&
+          shop.is_subscription_valid !== false &&
+          shop.subscription_status === 'TRIAL' &&
+          shop.days_remaining != null &&
+          shop.days_remaining <= 5 && (
+            <div
+              role="status"
+              className="print:hidden bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center"
+            >
+              <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                Free Trial: {shop.days_remaining} day{shop.days_remaining === 1 ? '' : 's'}{' '}
+                remaining — Contact Modulrlabs to activate your subscription
+              </span>
+            </div>
+          )}
 
         {/* Mobile Compact Top Header (< lg) */}
         <header className="print:hidden lg:hidden sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 gap-2">

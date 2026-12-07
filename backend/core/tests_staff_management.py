@@ -18,7 +18,7 @@ class StaffManagementTests(APITestCase):
     """
 
     def setUp(self):
-        self.shop_a = Shop.objects.create(name="Staff Mart A", is_active=True)
+        self.shop_a = Shop.objects.create(name="Staff Mart A", is_active=True, max_staff=10)
         self.owner_a = User.objects.create_user(
             username="staff_owner_a",
             password="Password123!",

@@ -1,9 +1,63 @@
 from django.core.cache import cache
-from rest_framework import permissions
-from rest_framework.exceptions import PermissionDenied
+from rest_framework import permissions, status
+from rest_framework.exceptions import APIException, PermissionDenied
 
 from .audit import log_audit_event
 from .rbac import get_request_permissions
+
+
+class SubscriptionExpiredException(APIException):
+    status_code = status.HTTP_402_PAYMENT_REQUIRED
+    default_detail = {
+        'detail': (
+            'Your trial or subscription has expired. '
+            'Please renew your plan to continue creating records.'
+        ),
+        'code': 'SUBSCRIPTION_EXPIRED',
+    }
+    default_code = 'SUBSCRIPTION_EXPIRED'
+
+
+class HasActiveSubscription(permissions.BasePermission):
+    """
+    Non-destructive SaaS subscription guard for write actions.
+    Keeps SAFE_METHODS (GET/HEAD/OPTIONS) and platform superusers unrestricted,
+    returning 402 Payment Required on write requests when subscription is invalid.
+    """
+
+    def has_permission(self, request, view):
+        if request.method in permissions.SAFE_METHODS:
+            return True
+
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+
+        if getattr(user, 'is_superuser', False):
+            return True
+
+        shop = getattr(user, 'shop', None)
+        if not shop or not shop.is_subscription_valid:
+            raise SubscriptionExpiredException()
+
+        return True
+
+
+class IsPlatformSuperAdmin(permissions.BasePermission):
+    """
+    Strict platform operator permission requiring Django superuser privileges.
+    Regular tenant OWNERs do not pass this check.
+    """
+    message = 'Only Platform SuperAdmins are authorized to perform this operation.'
+
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        return bool(
+            user
+            and user.is_authenticated
+            and user.is_active
+            and getattr(user, 'is_superuser', False)
+        )
 
 PASSWORD_CHANGE_EXEMPT_PATHS = frozenset({
     '/api/auth/change-password/',

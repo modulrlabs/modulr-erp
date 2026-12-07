@@ -17,6 +17,9 @@ export interface PaginatedResponse<T> {
   results: T[];
 }
 
+export type PlanTier = 'TRIAL' | 'BASIC' | 'PRO';
+export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
+
 export interface UserProfile {
   id: number;
   public_id?: string;
@@ -25,6 +28,7 @@ export interface UserProfile {
   first_name: string;
   last_name: string;
   role: UserRole;
+  is_superuser?: boolean;
   must_change_password?: boolean;
   is_owner?: boolean;
   is_cashier?: boolean;
@@ -42,6 +46,14 @@ export interface ShopProfile {
   address: string;
   phone: string;
   is_active?: boolean;
+  plan_tier?: PlanTier;
+  subscription_status?: SubscriptionStatus;
+  trial_ends_at?: string | null;
+  subscription_ends_at?: string | null;
+  days_remaining?: number | null;
+  is_subscription_valid?: boolean;
+  max_staff?: number;
+  staff_count?: number;
   tax_mode?: TaxMode;
   tax_rate_pct?: string;
   tax_label?: string;
@@ -735,4 +747,50 @@ export interface StoreExpenseSummary {
   cash_drawer_payouts: string;
   top_category: StoreExpenseCategoryBreakdown | null;
   by_category: StoreExpenseCategoryBreakdown[];
+}
+
+export interface PlatformMetrics {
+  total_shops: number;
+  active_shops: number;
+  trial_shops: number;
+  expired_shops: number;
+}
+
+export interface PlatformShop {
+  id: number;
+  public_id: string;
+  name: string;
+  phone: string;
+  is_active: boolean;
+  owner_name: string;
+  owner_email: string;
+  plan_tier: PlanTier;
+  subscription_status: SubscriptionStatus;
+  trial_ends_at: string | null;
+  subscription_ends_at: string | null;
+  days_remaining: number | null;
+  is_subscription_valid: boolean;
+  max_staff: number;
+  has_credit_module: boolean;
+  require_pos_shift: boolean;
+  staff_count: number;
+  invoice_count: number;
+  created_at: string;
+}
+
+export interface PlatformShopsResponse {
+  metrics: PlatformMetrics;
+  shops: PlatformShop[];
+}
+
+export interface PlatformSubscriptionUpdatePayload {
+  plan_tier?: PlanTier;
+  subscription_status?: SubscriptionStatus;
+  trial_ends_at?: string | null;
+  subscription_ends_at?: string | null;
+  extend_trial_days?: number;
+  extend_subscription_days?: number;
+  max_staff?: number;
+  has_credit_module?: boolean;
+  require_pos_shift?: boolean;
 }

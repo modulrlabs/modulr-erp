@@ -45,7 +45,15 @@ export const LoginPage: React.FC = () => {
       if (must_change_password) {
         navigate('/change-password', { replace: true });
       } else {
-        navigate(from || getDefaultHomeRoute(user.role), { replace: true });
+        navigate(
+          from ||
+            getDefaultHomeRoute(
+              user.role,
+              Boolean(user.is_superuser),
+              (permissions ?? []).length > 0
+            ),
+          { replace: true }
+        );
       }
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
