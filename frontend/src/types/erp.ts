@@ -105,6 +105,7 @@ export interface Product {
   stock_quantity: string;
   reorder_level: string;
   is_low_stock: boolean;
+  needs_label_reprint?: boolean;
   created_at?: string;
   updated_at?: string;
 }
