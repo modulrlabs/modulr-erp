@@ -88,10 +88,18 @@ class ProductSerializer(serializers.ModelSerializer):
             'stock_quantity',
             'reorder_level',
             'is_low_stock',
+            'needs_label_reprint',
             'created_at',
             'updated_at',
         )
-        read_only_fields = ('id', 'public_id', 'is_low_stock', 'created_at', 'updated_at')
+        read_only_fields = (
+            'id',
+            'public_id',
+            'is_low_stock',
+            'needs_label_reprint',
+            'created_at',
+            'updated_at',
+        )
 
     def __init__(self, *args, **kwargs):
         """
@@ -122,11 +130,15 @@ class ProductSerializer(serializers.ModelSerializer):
     def validate_barcode(self, value):
         """
         WHY: Barcode must be unique within the current shop.
+        Blank values normalize to None so Product.save() auto-generates an internal EAN-13.
         """
         if not value:
-            return value
+            return None
 
         barcode = value.strip()
+        if not barcode:
+            return None
+
         request = self.context.get('request')
         if not request or not request.user or not request.user.shop:
             return barcode

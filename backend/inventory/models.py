@@ -4,6 +4,8 @@ from django.db import models
 
 from core.models import ShopAwareModel, SoftDeleteModelMixin, User
 
+from .utils import format_internal_ean13
+
 
 class Category(SoftDeleteModelMixin, ShopAwareModel):
     """
@@ -90,6 +92,10 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         default=Decimal('5.000'),
         help_text="Minimum stock threshold. When stock_quantity <= reorder_level, low-stock alert triggers."
     )
+    needs_label_reprint = models.BooleanField(
+        default=False,
+        help_text="Flagged True automatically whenever selling_price changes until labels are reprinted.",
+    )
 
     class Meta:
         verbose_name = 'Product'
@@ -103,6 +109,9 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
             )
         ]
 
+    def __str__(self):
+        return f"{self.name} ({self.barcode or 'No Barcode'}) - Stock: {self.stock_quantity}"
+
     @property
     def is_low_stock(self) -> bool:
         """
@@ -110,8 +119,54 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         """
         return self.stock_quantity <= self.reorder_level
 
-    def __str__(self):
-        return f"{self.name} ({self.barcode or 'No Barcode'}) - Stock: {self.stock_quantity}"
+    @classmethod
+    def generate_unique_barcode(
+        cls,
+        shop_id: int,
+        seed_seq: int,
+        exclude_product_id: int | None = None,
+    ) -> str:
+        """
+        Generates a shop-unique 13-digit internal EAN-13 barcode ('20' prefix).
+        """
+        seq = max(1, int(seed_seq))
+        for offset in range(1000):
+            candidate = format_internal_ean13(shop_id=shop_id, sequence=seq + offset)
+            qs = cls.objects.filter(shop_id=shop_id, is_deleted=False, barcode=candidate)
+            if exclude_product_id is not None:
+                qs = qs.exclude(pk=exclude_product_id)
+            if not qs.exists():
+                return candidate
+        raise RuntimeError("Unable to allocate a unique internal EAN-13 barcode.")
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        should_check_barcode = update_fields is None or 'barcode' in update_fields
+
+        if should_check_barcode:
+            cleaned = (self.barcode or '').strip()
+            self.barcode = cleaned or None
+
+            if self.barcode is None:
+                if self.pk is None:
+                    # Insert with barcode=None first to obtain an atomic primary key sequence
+                    super().save(*args, **kwargs)
+                    generated = self.generate_unique_barcode(
+                        shop_id=self.shop_id,
+                        seed_seq=self.pk,
+                        exclude_product_id=self.pk,
+                    )
+                    self.barcode = generated
+                    Product.objects.filter(pk=self.pk).update(barcode=generated)
+                    return
+
+                self.barcode = self.generate_unique_barcode(
+                    shop_id=self.shop_id,
+                    seed_seq=self.pk,
+                    exclude_product_id=self.pk,
+                )
+
+        super().save(*args, **kwargs)
 
 
 class StockMovementQuerySet(models.QuerySet):

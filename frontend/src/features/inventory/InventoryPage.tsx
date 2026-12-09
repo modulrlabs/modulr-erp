@@ -3,38 +3,49 @@ import axios from 'axios';
 import {
   AlertCircle,
   AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Edit2,
   FolderPlus,
   Layers,
   Package,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Shield,
   Tag,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
   createCategory,
   createProduct,
+  generateMissingBarcodes,
+  generateProductBarcode,
   getCategories,
   getProducts,
+  updateProduct,
   type CreateProductPayload,
+  type UpdateProductPayload,
 } from '../../api/inventory';
 import { Can } from '../../components/Can';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { formatLKR, formatMoneyFixed, formatQuantityFixed } from '../../lib/money';
+import { useAuthStore } from '../../stores/authStore';
 import type { Category, Product } from '../../types/erp';
 import { AdjustmentsTab } from './AdjustmentsTab';
 import { BatchesTab } from './BatchesTab';
 import { CsvImportModal } from './CsvImportModal';
+import { LabelPrintModal } from './LabelPrintModal';
 
 type InventoryTab = 'products' | 'batches' | 'adjustments';
 
 export const InventoryPage: React.FC = () => {
+  const shop = useAuthStore((s) => s.shop);
   const canManageProducts = usePermission('inventory.manage_products');
   const canViewCostPrice = usePermission('inventory.view_cost_price');
   const canViewBatchesAndAdjustments = useAnyPermission([
@@ -43,6 +54,26 @@ export const InventoryPage: React.FC = () => {
   ]);
   const [activeTab, setActiveTab] = useState<InventoryTab>('products');
   const [isCsvModalOpen, setIsCsvModalOpen] = useState<boolean>(false);
+
+  // Barcode & Label Printing State
+  const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
+  const [labelPrintProducts, setLabelPrintProducts] = useState<Product[] | null>(null);
+  const [generatingProductId, setGeneratingProductId] = useState<number | null>(null);
+  const [isBulkGenerating, setIsBulkGenerating] = useState<boolean>(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  // Edit Product Modal State
+  const [editTarget, setEditTarget] = useState<Product | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    barcode: '',
+    category: '',
+    cost_price: '0.00',
+    selling_price: '',
+    reorder_level: '5.000',
+  });
+  const [isEditSubmitting, setIsEditSubmitting] = useState<boolean>(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // ---------------------------------------------------------------------------
   // Data & Pagination State
@@ -219,6 +250,133 @@ export const InventoryPage: React.FC = () => {
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // Stage 8: Barcode Generation, Selection & Price-Change Edit Handlers
+  // ---------------------------------------------------------------------------
+  const showBanner = (msg: string) => {
+    setActionMessage(msg);
+    window.setTimeout(() => setActionMessage(null), 4000);
+  };
+
+  const handleGenerateSingleBarcode = async (product: Product) => {
+    setError(null);
+    try {
+      setGeneratingProductId(product.id);
+      const updated = await generateProductBarcode(product.public_id);
+      setProducts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      showBanner(`Generated internal EAN-13 barcode (${updated.barcode}) for ${updated.name}.`);
+    } catch {
+      setError(`Failed to generate barcode for ${product.name}.`);
+    } finally {
+      setGeneratingProductId(null);
+    }
+  };
+
+  const handleGenerateMissingBarcodes = async () => {
+    setError(null);
+    try {
+      setIsBulkGenerating(true);
+      const res = await generateMissingBarcodes();
+      if (res.updated_count > 0) {
+        showBanner(
+          `Generated internal EAN-13 barcodes for ${res.updated_count} product${
+            res.updated_count === 1 ? '' : 's'
+          }.`
+        );
+        await fetchProducts();
+      } else {
+        showBanner('All active products already have barcodes.');
+      }
+    } catch {
+      setError('Failed to bulk generate missing barcodes.');
+    } finally {
+      setIsBulkGenerating(false);
+    }
+  };
+
+  const toggleProductSelection = (productId: number) => {
+    setSelectedProductIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  };
+
+  const allPageSelected =
+    products.length > 0 && products.every((p) => selectedProductIds.includes(p.id));
+
+  const toggleSelectAllOnPage = () => {
+    if (allPageSelected) {
+      const pageIds = new Set(products.map((p) => p.id));
+      setSelectedProductIds((prev) => prev.filter((id) => !pageIds.has(id)));
+    } else {
+      const merged = new Set(selectedProductIds);
+      for (const p of products) merged.add(p.id);
+      setSelectedProductIds(Array.from(merged));
+    }
+  };
+
+  const selectedProductsList = products.filter((p) => selectedProductIds.includes(p.id));
+  const changedTagProducts = products.filter((p) => p.needs_label_reprint);
+
+  const openEditProductModal = (p: Product) => {
+    setEditTarget(p);
+    setEditError(null);
+    setEditForm({
+      name: p.name,
+      barcode: p.barcode || '',
+      category: p.category ? String(p.category) : '',
+      cost_price: p.cost_price ?? '0.00',
+      selling_price: p.selling_price,
+      reorder_level: p.reorder_level,
+    });
+  };
+
+  const handleEditProductSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setEditError(null);
+
+    if (!editForm.name.trim() || !editForm.selling_price) {
+      setEditError('Product name and selling price are required.');
+      return;
+    }
+
+    const payload: UpdateProductPayload = {
+      name: editForm.name.trim(),
+      barcode: editForm.barcode.trim() || null,
+      category: editForm.category ? parseInt(editForm.category, 10) : null,
+      selling_price: formatMoneyFixed(editForm.selling_price),
+      reorder_level: formatQuantityFixed(editForm.reorder_level || '5'),
+    };
+    if (canViewCostPrice) {
+      payload.cost_price = formatMoneyFixed(editForm.cost_price || '0');
+    }
+
+    try {
+      setIsEditSubmitting(true);
+      const updated = await updateProduct(editTarget.public_id, payload);
+      setProducts((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setEditTarget(null);
+      if (updated.needs_label_reprint) {
+        showBanner(`Price updated for ${updated.name} — marked for label reprint.`);
+      } else {
+        showBanner(`Updated ${updated.name}.`);
+      }
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err)) {
+        const data = err.response?.data as Record<string, string | string[]> | undefined;
+        if (data) {
+          const firstKey = Object.keys(data)[0];
+          const val = data[firstKey];
+          setEditError(`${firstKey}: ${Array.isArray(val) ? val[0] : val}`);
+          return;
+        }
+      }
+      setEditError('Failed to update product.');
+    } finally {
+      setIsEditSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* -------------------------------------------------------------------- */}
@@ -235,6 +393,20 @@ export const InventoryPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canManageProducts && (
+            <button
+              type="button"
+              disabled={isBulkGenerating}
+              onClick={() => void handleGenerateMissingBarcodes()}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 shadow-xs hover:bg-indigo-100 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Wand2 className="h-4 w-4" />
+              <span>
+                {isBulkGenerating ? 'Generating...' : 'Generate Missing Barcodes'}
+              </span>
+            </button>
+          )}
+
           <Can permission="inventory.csv_import">
             <button
               type="button"
@@ -389,22 +561,197 @@ export const InventoryPage: React.FC = () => {
         </button>
       </div>
 
+      {actionMessage && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs sm:text-sm font-semibold text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{actionMessage}</span>
+        </div>
+      )}
+
+      {/* Bulk Label Print Toolbar */}
+      {(selectedProductIds.length > 0 || changedTagProducts.length > 0) && (
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {selectedProductIds.length > 0 ? (
+              <span className="font-bold text-indigo-900">
+                {selectedProductIds.length} product{selectedProductIds.length === 1 ? '' : 's'} selected
+              </span>
+            ) : (
+              <span className="font-bold text-amber-900">
+                {changedTagProducts.length} product{changedTagProducts.length === 1 ? '' : 's'} need price tag reprinting
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {changedTagProducts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setLabelPrintProducts(changedTagProducts)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              >
+                <Printer className="h-4 w-4 text-amber-700" />
+                <span>Reprint Changed Tags ({changedTagProducts.length})</span>
+              </button>
+            )}
+
+            {selectedProductIds.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setLabelPrintProducts(selectedProductsList)}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 cursor-pointer"
+                >
+                  <Printer className="h-4 w-4" />
+                  <span>Bulk Print Labels ({selectedProductIds.length} selected)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProductIds([])}
+                  className="min-h-[44px] inline-flex items-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* -------------------------------------------------------------------- */}
-      {/* Products Table                                                       */}
+      {/* Products Mobile Cards (< md)                                         */}
       {/* -------------------------------------------------------------------- */}
-      <div className="rounded-xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
+      <div className="md:hidden space-y-3">
         {error && (
-          <div className="p-4 bg-red-50 text-red-700 text-xs font-medium flex items-center gap-2">
+          <div className="rounded-xl p-4 bg-red-50 text-red-700 text-xs font-medium flex items-center gap-2">
             <AlertCircle className="h-4 w-4" />
             <span>{error}</span>
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        {isLoading && products.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
+            Loading products...
+          </div>
+        ) : products.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
+            No products found.
+          </div>
+        ) : (
+          products.map((p) => {
+            const isSelected = selectedProductIds.includes(p.id);
+            return (
+              <div
+                key={p.id}
+                className={`rounded-xl border bg-white p-4 shadow-sm space-y-3 ${
+                  isSelected ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-slate-200'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <label className="flex items-start gap-2.5 min-w-0 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleProductSelection(p.id)}
+                      aria-label={`Select ${p.name}`}
+                      className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-slate-900">{p.name}</div>
+                      <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                        {p.barcode || 'No barcode'}
+                      </div>
+                    </div>
+                  </label>
+                  <span className="font-extrabold text-sm text-slate-900 shrink-0">
+                    {formatLKR(p.selling_price)}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {p.category_name && (
+                    <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 font-semibold">
+                      <Tag className="h-2.5 w-2.5" />
+                      {p.category_name}
+                    </span>
+                  )}
+                  <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                    Stock: {p.stock_quantity}
+                  </span>
+                  {p.needs_label_reprint && (
+                    <button
+                      type="button"
+                      onClick={() => setLabelPrintProducts([p])}
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 cursor-pointer"
+                    >
+                      <Printer className="h-3 w-3" />
+                      <span>Price Changed — Reprint Tag</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setLabelPrintProducts([p])}
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <Printer className="h-4 w-4" />
+                    <span>Print Label</span>
+                  </button>
+                  {!p.barcode && canManageProducts && (
+                    <button
+                      type="button"
+                      disabled={generatingProductId === p.id}
+                      onClick={() => void handleGenerateSingleBarcode(p)}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <Wand2 className="h-4 w-4" />
+                      <span>{generatingProductId === p.id ? '...' : 'Generate Barcode'}</span>
+                    </button>
+                  )}
+                  {canManageProducts && (
+                    <button
+                      type="button"
+                      onClick={() => openEditProductModal(p)}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Edit2 className="h-4 w-4" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* -------------------------------------------------------------------- */}
+      {/* Products Table (>= md)                                               */}
+      {/* -------------------------------------------------------------------- */}
+      <div className="rounded-xl border border-slate-200/90 bg-white shadow-sm overflow-hidden">
+        {error && (
+          <div className="hidden md:flex p-4 bg-red-50 text-red-700 text-xs font-medium items-center gap-2">
+            <AlertCircle className="h-4 w-4" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs divide-y divide-slate-100">
             <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
               <tr>
-                <th className="py-3 pl-4 pr-3">Product Name</th>
+                <th className="py-3 pl-4 pr-2 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={toggleSelectAllOnPage}
+                    aria-label="Select all products on page"
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 cursor-pointer"
+                  />
+                </th>
+                <th className="py-3 px-3">Product Name</th>
                 <th className="py-3 px-3">Category</th>
                 <th className="py-3 px-3">Barcode</th>
                 {canViewCostPrice && (
@@ -416,14 +763,15 @@ export const InventoryPage: React.FC = () => {
                 )}
                 <th className="py-3 px-3 text-right">Selling Price</th>
                 <th className="py-3 px-3 text-center">Available Stock</th>
-                <th className="py-3 pr-4 pl-3 text-center">Status</th>
+                <th className="py-3 px-3 text-center">Status</th>
+                <th className="py-3 pr-4 pl-3 text-right">Actions</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-100 font-medium">
               {isLoading && products.length === 0 ? (
                 <tr>
-                  <td colSpan={canViewCostPrice ? 7 : 6} className="py-12 text-center text-slate-400">
+                  <td colSpan={canViewCostPrice ? 9 : 8} className="py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <div className="h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
                       <span>Loading products...</span>
@@ -432,7 +780,7 @@ export const InventoryPage: React.FC = () => {
                 </tr>
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan={canViewCostPrice ? 7 : 6} className="py-12 text-center text-slate-400">
+                  <td colSpan={canViewCostPrice ? 9 : 8} className="py-12 text-center text-slate-400">
                     <Package className="h-8 w-8 mx-auto text-slate-300 stroke-[1.5]" />
                     <p className="mt-2 text-sm font-semibold text-slate-700">No products found</p>
                     <p className="text-xs text-slate-400">
@@ -441,49 +789,115 @@ export const InventoryPage: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                products.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="py-3.5 pl-4 pr-3">
-                      <div className="font-bold text-slate-900">{p.name}</div>
-                    </td>
-                    <td className="py-3.5 px-3 text-slate-600">
-                      {p.category_name ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 font-semibold">
-                          <Tag className="h-2.5 w-2.5" />
-                          {p.category_name}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 italic text-[11px]">Uncategorized</span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 font-mono text-[11px] text-slate-600">
-                      {p.barcode || <span className="text-slate-300">—</span>}
-                    </td>
-                    {canViewCostPrice && (
-                      <td className="py-3.5 px-3 text-right text-purple-700 font-semibold">
-                        {formatLKR(p.cost_price ?? '0')}
+                products.map((p) => {
+                  const isSelected = selectedProductIds.includes(p.id);
+                  return (
+                    <tr
+                      key={p.id}
+                      className={`transition-colors ${
+                        isSelected ? 'bg-indigo-50/40' : 'hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <td className="py-3.5 pl-4 pr-2">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleProductSelection(p.id)}
+                          aria-label={`Select ${p.name}`}
+                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 cursor-pointer"
+                        />
                       </td>
-                    )}
-                    <td className="py-3.5 px-3 text-right font-bold text-slate-900">
-                      {formatLKR(p.selling_price)}
-                    </td>
-                    <td className="py-3.5 px-3 text-center">
-                      <span className="font-bold text-slate-800">{p.stock_quantity}</span>
-                      <span className="text-[10px] text-slate-400 ml-1">/ min {p.reorder_level}</span>
-                    </td>
-                    <td className="py-3.5 pr-4 pl-3 text-center">
-                      {p.is_low_stock ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-200">
-                          <AlertTriangle className="h-3 w-3 text-amber-500" /> Low Stock
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
-                          In Stock
-                        </span>
+                      <td className="py-3.5 px-3">
+                        <div className="font-bold text-slate-900">{p.name}</div>
+                        {p.needs_label_reprint && (
+                          <button
+                            type="button"
+                            onClick={() => setLabelPrintProducts([p])}
+                            className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                          >
+                            <Printer className="h-2.5 w-2.5" />
+                            <span>Price Changed — Reprint Tag</span>
+                          </button>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-3 text-slate-600">
+                        {p.category_name ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700 font-semibold">
+                            <Tag className="h-2.5 w-2.5" />
+                            {p.category_name}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic text-[11px]">Uncategorized</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-3 font-mono text-[11px] text-slate-600">
+                        {p.barcode ? (
+                          p.barcode
+                        ) : canManageProducts ? (
+                          <button
+                            type="button"
+                            disabled={generatingProductId === p.id}
+                            onClick={() => void handleGenerateSingleBarcode(p)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                          >
+                            <Wand2 className="h-3 w-3" />
+                            <span>
+                              {generatingProductId === p.id ? 'Generating...' : 'Generate Barcode'}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
+                      </td>
+                      {canViewCostPrice && (
+                        <td className="py-3.5 px-3 text-right text-purple-700 font-semibold">
+                          {formatLKR(p.cost_price ?? '0')}
+                        </td>
                       )}
-                    </td>
-                  </tr>
-                ))
+                      <td className="py-3.5 px-3 text-right font-bold text-slate-900">
+                        {formatLKR(p.selling_price)}
+                      </td>
+                      <td className="py-3.5 px-3 text-center">
+                        <span className="font-bold text-slate-800">{p.stock_quantity}</span>
+                        <span className="text-[10px] text-slate-400 ml-1">/ min {p.reorder_level}</span>
+                      </td>
+                      <td className="py-3.5 px-3 text-center">
+                        {p.is_low_stock ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-200">
+                            <AlertTriangle className="h-3 w-3 text-amber-500" /> Low Stock
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                            In Stock
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 pr-4 pl-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setLabelPrintProducts([p])}
+                            className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>Print Label</span>
+                          </button>
+                          {canManageProducts && (
+                            <button
+                              type="button"
+                              onClick={() => openEditProductModal(p)}
+                              aria-label={`Edit ${p.name}`}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -560,13 +974,13 @@ export const InventoryPage: React.FC = () => {
 
               <div>
                 <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
-                  Barcode / EAN (Optional)
+                  Barcode / EAN (Optional — leave blank to auto-generate EAN-13)
                 </label>
                 <input
                   type="text"
                   value={newProduct.barcode}
                   onChange={(e) => setNewProduct({ ...newProduct, barcode: e.target.value })}
-                  placeholder="e.g. 4791234567890"
+                  placeholder="Leave blank for auto in-store 20... EAN-13"
                   className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600 font-mono"
                 />
               </div>
@@ -710,6 +1124,161 @@ export const InventoryPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {/* -------------------------------------------------------------------- */}
+      {/* EDIT PRODUCT MODAL                                                   */}
+      {/* -------------------------------------------------------------------- */}
+      {editTarget && canManageProducts && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="relative w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 max-h-[90vh] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              aria-label="Close edit product modal"
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h3 className="text-lg font-bold text-slate-900 mb-1">Edit Product</h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Changing selling price automatically flags this item for barcode/shelf tag reprinting.
+            </p>
+
+            {editError && (
+              <div className="mb-4 rounded-lg bg-red-50 p-3 text-xs font-semibold text-red-700 border border-red-200 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleEditProductSubmit} className="space-y-4 text-xs font-medium">
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Product Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Barcode / EAN (Leave blank to auto-generate EAN-13)
+                </label>
+                <input
+                  type="text"
+                  value={editForm.barcode}
+                  onChange={(e) => setEditForm({ ...editForm, barcode: e.target.value })}
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 font-mono focus:border-indigo-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Category
+                </label>
+                <select
+                  value={editForm.category}
+                  onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 py-2 px-3 text-xs text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
+                >
+                  <option value="">-- No Category --</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {canViewCostPrice && (
+                  <div>
+                    <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                      Cost Price (LKR)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editForm.cost_price}
+                      onChange={(e) => setEditForm({ ...editForm, cost_price: e.target.value })}
+                      className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className={canViewCostPrice ? '' : 'col-span-2'}>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    Selling Price (LKR) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={editForm.selling_price}
+                    onChange={(e) => setEditForm({ ...editForm, selling_price: e.target.value })}
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 font-semibold focus:border-indigo-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Reorder Alert Level
+                </label>
+                <input
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  value={editForm.reorder_level}
+                  onChange={(e) => setEditForm({ ...editForm, reorder_level: e.target.value })}
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="min-h-[44px] rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isEditSubmitting}
+                  className="min-h-[44px] rounded-lg bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {isEditSubmitting ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* -------------------------------------------------------------------- */}
+      {/* BARCODE & SHELF LABEL PRINT STUDIO MODAL                             */}
+      {/* -------------------------------------------------------------------- */}
+      {labelPrintProducts && (
+        <LabelPrintModal
+          isOpen
+          products={labelPrintProducts}
+          canManageProducts={canManageProducts}
+          shopName={shop?.name}
+          onClose={() => setLabelPrintProducts(null)}
+          onProductsUpdated={() => {
+            void fetchProducts();
+          }}
+        />
       )}
         </>
       )}
