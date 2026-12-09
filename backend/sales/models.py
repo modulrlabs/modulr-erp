@@ -35,6 +35,13 @@ class Customer(SoftDeleteModelMixin, ShopAwareModel):
         default=0.00,
         help_text="Current outstanding debt owed by the customer to this shop."
     )
+    credit_limit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Optional maximum credit limit allowed for this customer."
+    )
 
     class Meta:
         verbose_name = 'Customer'
@@ -168,6 +175,13 @@ class Invoice(ShopAwareModel):
         PARTIALLY_RETURNED = 'PARTIALLY_RETURNED', 'Partially Returned'
         RETURNED = 'RETURNED', 'Fully Returned'
 
+    class SyncReviewStatus(models.TextChoices):
+        NONE = 'NONE', 'None'
+        PENDING_REVIEW = 'PENDING_REVIEW', 'Pending Review'
+        FLAGGED = 'FLAGGED', 'Flagged'
+        STOCK_CONFLICT = 'STOCK_CONFLICT', 'Stock Conflict'
+        RESOLVED = 'RESOLVED', 'Resolved'
+
     invoice_number = models.CharField(
         max_length=50,
         db_index=True,
@@ -300,6 +314,74 @@ class Invoice(ShopAwareModel):
         db_index=True,
         help_text="Client-supplied key to prevent duplicate checkout transactions on network retry."
     )
+    client_uuid = models.UUIDField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Client-generated UUID for attack-resistant offline bill deduplication."
+    )
+    is_offline_synced = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="True if this invoice originated in an offline POS queue."
+    )
+    offline_device = models.ForeignKey(
+        'core.PosDevice',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='offline_invoices',
+        help_text="Registered POS device that issued this offline bill."
+    )
+    offline_sequence_no = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Monotonic sequence number issued by the offline device."
+    )
+    offline_bill_number = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        help_text="Provisional device-scoped offline bill number (e.g., DEV01-000123)."
+    )
+    offline_payload_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default='',
+        help_text="Client-computed chained SHA-256 hex digest at checkout time."
+    )
+    client_created_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Device timestamp reported when offline bill was issued."
+    )
+    sync_review_status = models.CharField(
+        max_length=20,
+        choices=SyncReviewStatus.choices,
+        default=SyncReviewStatus.NONE,
+        db_index=True,
+        help_text="Owner reconciliation queue status for flagged/conflicted offline syncs."
+    )
+    sync_flags = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Anomaly flags raised during server verification of an offline bill."
+    )
+    sync_flag_details = models.TextField(
+        blank=True,
+        default='',
+        help_text="Detailed diagnostic context for detected offline sync flags."
+    )
+    sync_resolved_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='resolved_offline_invoices',
+        help_text="Owner/Manager who marked this offline anomaly as resolved."
+    )
+    sync_resolved_at = models.DateTimeField(null=True, blank=True)
+    sync_resolution_notes = models.TextField(blank=True, default='')
 
     class Meta:
         verbose_name = 'Invoice'
@@ -311,7 +393,12 @@ class Invoice(ShopAwareModel):
                 fields=['shop', 'idempotency_key'],
                 condition=models.Q(idempotency_key__isnull=False),
                 name='unique_shop_idempotency_key'
-            )
+            ),
+            models.UniqueConstraint(
+                fields=['shop', 'client_uuid'],
+                condition=models.Q(client_uuid__isnull=False),
+                name='uniq_shop_invoice_client_uuid'
+            ),
         ]
 
     def __str__(self):

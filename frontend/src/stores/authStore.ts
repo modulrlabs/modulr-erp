@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { purgeOfflineCachesOnLogout } from '../lib/offlineDb';
 import type { MeResponse, ShopProfile, UserProfile, UserRole } from '../types/erp';
 
 interface AuthState {
@@ -9,6 +10,7 @@ interface AuthState {
   shop: ShopProfile | null;
   permissions: string[];
   mustChangePassword: boolean;
+  isOfflineSession: boolean;
   isInitialized: boolean;
 
   setAuth: (
@@ -17,6 +19,11 @@ interface AuthState {
     accessToken: string,
     permissions?: string[],
     mustChangePassword?: boolean
+  ) => void;
+  setOfflineSessionAuth: (
+    user: UserProfile,
+    shop: ShopProfile,
+    permissions: string[]
   ) => void;
   setAccessToken: (accessToken: string | null) => void;
   setUser: (user: UserProfile | null) => void;
@@ -33,6 +40,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   shop: null,
   permissions: [],
   mustChangePassword: false,
+  isOfflineSession: false,
   isInitialized: false,
 
   setAuth: (user, shop, accessToken, permissions = [], mustChangePassword = false) =>
@@ -42,6 +50,18 @@ export const useAuthStore = create<AuthState>((set) => ({
       accessToken,
       permissions,
       mustChangePassword,
+      isOfflineSession: false,
+      isInitialized: true,
+    }),
+
+  setOfflineSessionAuth: (user, shop, permissions) =>
+    set({
+      user,
+      shop,
+      accessToken: null,
+      permissions,
+      mustChangePassword: false,
+      isOfflineSession: true,
       isInitialized: true,
     }),
 
@@ -52,15 +72,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   setMustChangePassword: (mustChangePassword) => set({ mustChangePassword }),
   setInitialized: (isInitialized) => set({ isInitialized }),
 
-  clearAuth: () =>
+  clearAuth: () => {
+    void purgeOfflineCachesOnLogout();
     set({
       accessToken: null,
       user: null,
       shop: null,
       permissions: [],
       mustChangePassword: false,
+      isOfflineSession: false,
       isInitialized: true,
-    }),
+    });
+  },
 }));
 
 export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile | null): ShopProfile | null {
@@ -96,6 +119,8 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
     return_window_days: raw.return_window_days ?? 14,
     require_manager_approval_for_returns: raw.require_manager_approval_for_returns ?? true,
     whatsapp_supplier_alerts_enabled: Boolean(raw.whatsapp_supplier_alerts_enabled),
+    offline_mode_enabled: Boolean(raw.offline_mode_enabled),
+    allow_offline_credit_sales: Boolean(raw.allow_offline_credit_sales),
     features: raw.features || {
       enable_credit_module: Boolean(raw.enable_credit_module),
       enable_whatsapp_alerts: Boolean(raw.enable_whatsapp_alerts),

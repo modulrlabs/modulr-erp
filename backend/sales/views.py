@@ -114,12 +114,12 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
     queryset = (
         Invoice.objects.all()
-        .select_related('customer', 'cashier', 'shift')
+        .select_related('customer', 'cashier', 'shift', 'offline_device', 'sync_resolved_by')
         .prefetch_related('items__product', 'returns__items__product')
     )
     permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = InvoiceFilter
-    search_fields = ['invoice_number', 'customer__name', 'customer__phone']
+    search_fields = ['invoice_number', 'offline_bill_number', 'customer__name', 'customer__phone']
     ordering_fields = ['created_at', 'total_amount']
     ordering = ['-created_at']
     action_permissions = {

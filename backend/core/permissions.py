@@ -183,3 +183,21 @@ class IsShopOwner(permissions.BasePermission):
             and request.user.is_authenticated
             and getattr(request.user, 'is_owner', False)
         )
+
+
+class IsShopOwnerOrManager(permissions.BasePermission):
+    """
+    Strict permission ensuring only active OWNER or MANAGER users in the active shop
+    can manage POS device revocation and offline reconciliation queues.
+    """
+    message = "Only shop Owners or Managers are authorized to perform this operation."
+
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        if not user or not user.is_authenticated or not user.is_active:
+            return False
+        EnforcePasswordChange().has_permission(request, view)
+        shop = getattr(user, 'shop', None)
+        if not shop or not shop.is_active:
+            return False
+        return user.role in (user.Role.OWNER, user.Role.MANAGER)

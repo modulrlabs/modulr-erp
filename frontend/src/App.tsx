@@ -30,15 +30,18 @@ import { ReportsPage } from './features/reports/ReportsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StaffPage } from './features/staff/StaffPage';
 import { normalizeShopProfile, useAuthStore } from './stores/authStore';
+import { getStoredOfflineSessionGrant } from './lib/offlineDb';
+import { useOnline } from './hooks/useOnline';
 import type { MeResponse, UserProfile } from './types/erp';
 
 const AuthFocusSync: React.FC = () => {
   const isAuthenticated = useAuthStore((s) => Boolean(s.accessToken && s.user));
+  const isOnline = useOnline();
 
   useQuery({
     queryKey: ['auth', 'me'],
     queryFn: syncAuthMe,
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && isOnline,
     refetchOnWindowFocus: true,
     staleTime: 60_000,
     retry: false,
@@ -59,15 +62,20 @@ const queryClient = new QueryClient({
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
 
 export const App: React.FC = () => {
-  const { isInitialized, setAuth, clearAuth, setInitialized } = useAuthStore();
+  const {
+    isInitialized,
+    isOfflineSession,
+    setAuth,
+    setOfflineSessionAuth,
+    clearAuth,
+    setInitialized,
+  } = useAuthStore();
+  const isOnline = useOnline();
 
   useEffect(() => {
     // -------------------------------------------------------------------------
-    // Silent Session Restore on Application Mount
+    // Silent Session Restore on Application Mount (with Offline Grant Fallback)
     // -------------------------------------------------------------------------
-    // Attempt to rotate tokens via the secure httpOnly cookie (modulr_refresh_token).
-    // If a valid cookie exists, we obtain a fresh access token and load user/tenant profile
-    // without ever storing credentials or JWTs in insecure localStorage.
     const restoreSession = async () => {
       try {
         const refreshResponse = await axios.post<{ access: string }>(
@@ -83,7 +91,6 @@ export const App: React.FC = () => {
 
         const newAccessToken = refreshResponse.data.access;
 
-        // Fetch active user details and tenant profile
         const meResponse = await apiClient.get<MeResponse>('/auth/me/', {
           headers: {
             Authorization: `Bearer ${newAccessToken}`,
@@ -112,16 +119,75 @@ export const App: React.FC = () => {
           meData.permissions ?? [],
           Boolean(meData.must_change_password)
         );
-      } catch {
-        // No active or valid cookie; user starts in unauthenticated state
+      } catch (err: unknown) {
+        const isNetworkOffline =
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          (axios.isAxiosError(err) && !err.response);
+
+        if (isNetworkOffline) {
+          const grant = await getStoredOfflineSessionGrant();
+          const grantValid =
+            grant &&
+            grant.offline_mode_enabled &&
+            Date.parse(grant.offline_grant_expires_at) > Date.now();
+          if (grantValid && grant) {
+            const offlinePermissions = [
+              'sales.pos_checkout',
+              'inventory.view_products',
+              ...(grant.can_apply_discount ? ['sales.apply_discount'] : []),
+              ...(grant.allow_offline_credit_sales ? ['credit.lookup_customers'] : []),
+            ];
+            setOfflineSessionAuth(
+              {
+                id: grant.operator_id,
+                public_id: grant.operator_public_id,
+                username: grant.operator_username,
+                email: '',
+                first_name: grant.operator_username,
+                last_name: '',
+                role: grant.operator_role,
+              },
+              {
+                id: grant.shop_id,
+                public_id: grant.shop_public_id,
+                name: grant.shop_name,
+                address: grant.shop_address,
+                phone: grant.shop_phone,
+                tax_mode: grant.tax_mode,
+                tax_rate_pct: grant.tax_rate_pct,
+                tax_label: grant.tax_label,
+                offline_mode_enabled: grant.offline_mode_enabled,
+                allow_offline_credit_sales: grant.allow_offline_credit_sales,
+                enable_pos_customer_phone: grant.enable_pos_customer_phone,
+                features: {
+                  enable_credit_module: grant.enable_credit_module,
+                  enable_whatsapp_alerts: false,
+                },
+              },
+              offlinePermissions
+            );
+            setInitialized(true);
+            return;
+          }
+        }
         clearAuth();
       } finally {
         setInitialized(true);
       }
     };
 
-    restoreSession();
-  }, [setAuth, clearAuth, setInitialized]);
+    if (!isInitialized || (isOfflineSession && isOnline)) {
+      void restoreSession();
+    }
+  }, [
+    isInitialized,
+    isOfflineSession,
+    isOnline,
+    setAuth,
+    setOfflineSessionAuth,
+    clearAuth,
+    setInitialized,
+  ]);
 
   if (!isInitialized) {
     return (

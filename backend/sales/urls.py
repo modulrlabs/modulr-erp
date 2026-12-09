@@ -1,6 +1,11 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .offline_sync import (
+    OfflineSyncResolveView,
+    OfflineSyncReviewQueueView,
+    OfflineSyncView,
+)
 from .reports import (
     ProfitReportView,
     ReportExportView,
@@ -37,5 +42,16 @@ urlpatterns = [
         name='sales-report-returns-by-cashier',
     ),
     path('reports/export/', ReportExportView.as_view(), name='sales-report-export'),
+    path('offline-sync/', OfflineSyncView.as_view(), name='sales-offline-sync'),
+    path(
+        'offline-sync/review-queue/',
+        OfflineSyncReviewQueueView.as_view(),
+        name='sales-offline-review-queue',
+    ),
+    path(
+        'offline-sync/<uuid:public_id>/resolve/',
+        OfflineSyncResolveView.as_view(),
+        name='sales-offline-resolve',
+    ),
     path('', include(router.urls)),
 ]

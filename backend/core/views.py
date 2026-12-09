@@ -19,13 +19,14 @@ from .audit import log_audit_event
 from .authentication import clear_refresh_cookie, enforce_cookie_csrf, set_refresh_cookie
 from .filters import AuditLogFilter
 from .mixins import ShopScopedViewSetMixin
-from .models import AuditLog, PromoCoupon, Shop, ShopSettings, User
+from .models import AuditLog, PosDevice, PromoCoupon, Shop, ShopSettings, User
 from .permissions import (
     EnforcePasswordChange,
     HasActiveSubscription,
     HasPermission,
     IsPlatformSuperAdmin,
     IsShopOwner,
+    IsShopOwnerOrManager,
 )
 from .rbac import ROLE_HIERARCHY, get_request_permissions
 from .serializers import (
@@ -36,6 +37,8 @@ from .serializers import (
     ManagerApprovalPinSerializer,
     PlatformShopSerializer,
     PlatformShopSubscriptionUpdateSerializer,
+    PosDeviceRegisterSerializer,
+    PosDeviceSerializer,
     ShopRegisterSerializer,
     ShopSerializer,
     ShopSettingsSerializer,
@@ -371,6 +374,149 @@ class AuditLogViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
             queryset = queryset.filter(actor__isnull=False).exclude(actor__role=User.Role.OWNER)
 
         return queryset
+
+
+class PosDeviceViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    POS Terminal Device Binding & Remote Revocation ViewSet:
+    - POST /api/core/pos-devices/register/ (cashier/manager/owner when offline_mode_enabled)
+    - GET  /api/core/pos-devices/ (OWNER / MANAGER only)
+    - POST /api/core/pos-devices/{public_id}/revoke/ (OWNER / MANAGER only)
+    """
+    queryset = PosDevice.objects.all().select_related('registered_by', 'revoked_by')
+    serializer_class = PosDeviceSerializer
+    ordering_fields = ['device_code', 'created_at', 'last_seen_at']
+    ordering = ['device_code', '-created_at']
+
+    def get_permissions(self):
+        if self.action == 'register':
+            return [
+                permissions.IsAuthenticated(),
+                HasPermission.any_of('sales.pos_checkout', 'settings.manage_shop')(),
+                HasActiveSubscription(),
+            ]
+        if self.action == 'revoke':
+            return [
+                permissions.IsAuthenticated(),
+                IsShopOwnerOrManager(),
+                HasActiveSubscription(),
+            ]
+        return [
+            permissions.IsAuthenticated(),
+            IsShopOwnerOrManager(),
+        ]
+
+    @action(detail=False, methods=['post'], url_path='register')
+    def register(self, request):
+        shop = request.user.shop
+        shop_settings = ShopSettings.objects.filter(shop_id=shop.id).first()
+        if not shop_settings or not shop_settings.offline_mode_enabled:
+            raise PermissionDenied('Offline POS mode is disabled for this shop in Settings.')
+
+        serializer = PosDeviceRegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        client_device_uuid = serializer.validated_data['client_device_uuid']
+        device_name = serializer.validated_data['device_name']
+
+        now = timezone.now()
+        grant_expires_at = now + timedelta(hours=72)
+
+        with transaction.atomic():
+            Shop.objects.select_for_update().get(pk=shop.pk)
+            existing = (
+                PosDevice.objects.select_for_update()
+                .filter(shop=shop, client_device_uuid=client_device_uuid)
+                .first()
+            )
+            if existing:
+                if not existing.is_active:
+                    return Response(
+                        {
+                            'detail': (
+                                'This POS device has been revoked by an Owner or Manager. '
+                                'Please register a new device session.'
+                            ),
+                            'code': 'DEVICE_REVOKED',
+                        },
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+                existing.device_name = device_name
+                existing.offline_grant_expires_at = grant_expires_at
+                existing.save(update_fields=['device_name', 'offline_grant_expires_at', 'last_seen_at', 'updated_at'])
+                payload = PosDeviceSerializer(existing).data
+                payload['server_time'] = now.isoformat()
+                return Response(payload, status=status.HTTP_200_OK)
+
+            # Generate sequential DEV01, DEV02, ... per shop safely inside shop lock
+            existing_codes = list(
+                PosDevice.objects.filter(shop=shop).values_list('device_code', flat=True)
+            )
+            max_num = 0
+            for code in existing_codes:
+                if isinstance(code, str) and code.startswith('DEV') and code[3:].isdigit():
+                    max_num = max(max_num, int(code[3:]))
+            next_num = max(max_num, len(existing_codes)) + 1
+            device_code = f'DEV{next_num:02d}'
+
+            device = PosDevice.objects.create(
+                shop=shop,
+                device_code=device_code,
+                client_device_uuid=client_device_uuid,
+                device_name=device_name,
+                registered_by=request.user,
+                is_active=True,
+                offline_grant_expires_at=grant_expires_at,
+            )
+
+            log_audit_event(
+                action='POS_DEVICE_REGISTERED',
+                target_model='PosDevice',
+                target_id=str(device.public_id),
+                shop=shop,
+                actor=request.user,
+                after_state={
+                    'device_code': device.device_code,
+                    'device_name': device.device_name,
+                    'client_device_uuid': str(device.client_device_uuid),
+                    'offline_grant_expires_at': grant_expires_at.isoformat(),
+                },
+            )
+
+            payload = PosDeviceSerializer(device).data
+            payload['server_time'] = now.isoformat()
+            return Response(payload, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='revoke')
+    def revoke(self, request, public_id=None):
+        device_obj = self.get_object()
+        shop = request.user.shop
+        reason = (request.data.get('reason') or '').strip()[:255]
+
+        with transaction.atomic():
+            device = PosDevice.objects.select_for_update().get(pk=device_obj.pk, shop=shop)
+            if not device.is_active:
+                return Response(PosDeviceSerializer(device).data, status=status.HTTP_200_OK)
+
+            device.is_active = False
+            device.revoked_by = request.user
+            device.revoked_at = timezone.now()
+            device.save(update_fields=['is_active', 'revoked_by', 'revoked_at', 'updated_at'])
+
+            log_audit_event(
+                action='POS_DEVICE_REVOKED',
+                target_model='PosDevice',
+                target_id=str(device.public_id),
+                shop=shop,
+                actor=request.user,
+                before_state={'is_active': True, 'device_code': device.device_code},
+                after_state={
+                    'is_active': False,
+                    'device_code': device.device_code,
+                    'reason': reason,
+                },
+            )
+
+        return Response(PosDeviceSerializer(device).data, status=status.HTTP_200_OK)
 
 
 class CurrentUserView(APIView):
@@ -763,6 +909,8 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             'return_window_days',
             'require_manager_approval_for_returns',
             'whatsapp_supplier_alerts_enabled',
+            'offline_mode_enabled',
+            'allow_offline_credit_sales',
         )
         before_state = {field: getattr(instance, field) for field in tracked_fields}
         updated = serializer.save()
