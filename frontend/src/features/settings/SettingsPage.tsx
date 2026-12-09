@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  ArrowUpCircle,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -13,12 +14,15 @@ import {
   Percent,
   Save,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { syncAuthMe } from '../../api/client';
 import { Can } from '../../components/Can';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
+import { getPlanDisplayName } from '../../lib/pricing';
 import { useAuthStore } from '../../stores/authStore';
 import type { ShopSettings, TaxMode } from '../../types/erp';
+import { UpgradePlanModal } from '../marketing/UpgradePlanModal';
 import { getAuditLogs, getShopSettings, updateShopSettings } from './settings.api';
 
 type SettingsTab = 'tax' | 'managers' | 'audit';
@@ -63,10 +67,12 @@ const MANAGER_TOGGLES: {
 ];
 
 export const SettingsPage: React.FC = () => {
+  const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
   const canManageShop = usePermission('settings.manage_shop');
   const canViewAudit = useAnyPermission(['audit.view_all', 'audit.view_staff']);
   const queryClient = useQueryClient();
+  const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
 
   useEffect(() => {
     void syncAuthMe();
@@ -243,11 +249,12 @@ export const SettingsPage: React.FC = () => {
                 Plan Tier
               </span>
               <span className="mt-1 block text-sm font-bold text-slate-900">
-                {shop.plan_tier === 'PRO'
-                  ? 'Pro Plan'
-                  : shop.plan_tier === 'BASIC'
-                  ? 'Basic Plan'
-                  : '14-Day Free Trial'}
+                {getPlanDisplayName(shop.plan_tier)}
+                {shop.billing_cycle && shop.plan_tier !== 'TRIAL' && (
+                  <span className="ml-1.5 text-xs font-medium text-slate-500">
+                    ({shop.billing_cycle === 'ANNUAL' ? 'Annual' : 'Monthly'})
+                  </span>
+                )}
               </span>
             </div>
 
@@ -286,8 +293,47 @@ export const SettingsPage: React.FC = () => {
               </span>
             </div>
           </div>
+
+          {/* Promo & Pending Payment Badges + Upgrade Button */}
+          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {shop.applied_coupon && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50 px-3 py-1 font-bold text-purple-800">
+                  <Sparkles className="h-3.5 w-3.5 text-purple-600" />
+                  <span>
+                    {shop.applied_coupon}: {shop.discount_percent}% OFF
+                    {shop.discount_ends_at
+                      ? ` until ${new Date(shop.discount_ends_at).toLocaleDateString()}`
+                      : ''}
+                  </span>
+                </span>
+              )}
+              {shop.payment_reference && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800">
+                  Payment Ref: <code className="font-mono font-bold">{shop.payment_reference}</code>
+                  {shop.requested_plan ? ` (${getPlanDisplayName(shop.requested_plan)})` : ''}
+                </span>
+              )}
+            </div>
+
+            {(canManageShop || user?.role === 'OWNER') && (
+              <button
+                type="button"
+                onClick={() => setIsUpgradeModalOpen(true)}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 cursor-pointer shrink-0"
+              >
+                <ArrowUpCircle className="h-4 w-4" />
+                <span>Upgrade / Activate Plan</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
+
+      <UpgradePlanModal
+        isOpen={isUpgradeModalOpen}
+        onClose={() => setIsUpgradeModalOpen(false)}
+      />
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">

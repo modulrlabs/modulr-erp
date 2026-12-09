@@ -22,13 +22,14 @@ import { DashboardPage } from './features/dashboard/DashboardPage';
 import { ExpensesPage } from './features/expenses/ExpensesPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
+import { LandingPage } from './features/marketing/LandingPage';
 import { PlatformAdminPage } from './features/platform/PlatformAdminPage';
 import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
 import { PurchasingPage } from './features/purchasing/PurchasingPage';
 import { ReportsPage } from './features/reports/ReportsPage';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StaffPage } from './features/staff/StaffPage';
-import { getDefaultHomeRoute, normalizeShopProfile, useAuthStore } from './stores/authStore';
+import { normalizeShopProfile, useAuthStore } from './stores/authStore';
 import type { MeResponse, UserProfile } from './types/erp';
 
 const AuthFocusSync: React.FC = () => {
@@ -44,21 +45,6 @@ const AuthFocusSync: React.FC = () => {
   });
 
   return null;
-};
-
-const HomeRedirect: React.FC = () => {
-  const user = useAuthStore((s) => s.user);
-  const shop = useAuthStore((s) => s.shop);
-  const permissions = useAuthStore((s) => s.permissions);
-  if (user?.is_superuser && !shop) {
-    return <Navigate to="/platform-admin" replace />;
-  }
-  return (
-    <Navigate
-      to={getDefaultHomeRoute(user?.role, Boolean(user?.is_superuser), permissions.length > 0)}
-      replace
-    />
-  );
 };
 
 const queryClient = new QueryClient({
@@ -153,10 +139,14 @@ export const App: React.FC = () => {
       <AuthFocusSync />
       <BrowserRouter>
         <Routes>
-          {/* Public Auth Routes */}
+          {/* Public Marketing & Zero-Gateway Plan Checkout */}
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/register" element={<RegisterShopPage />} />
+          <Route path="/checkout" element={<RegisterShopPage />} />
+
+          {/* Public Login Route */}
           <Route element={<PublicOnlyRoute />}>
             <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterShopPage />} />
           </Route>
 
           {/* Protected Application Routes */}
@@ -258,7 +248,6 @@ export const App: React.FC = () => {
               <Route element={<SuperUserGuard />}>
                 <Route path="/platform-admin" element={<PlatformAdminPage />} />
               </Route>
-              <Route path="/" element={<HomeRedirect />} />
             </Route>
           </Route>
 

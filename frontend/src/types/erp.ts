@@ -17,7 +17,8 @@ export interface PaginatedResponse<T> {
   results: T[];
 }
 
-export type PlanTier = 'TRIAL' | 'BASIC' | 'PRO';
+export type PlanTier = 'TRIAL' | 'STARTER' | 'GROWTH' | 'BUSINESS_PRO';
+export type BillingCycle = 'MONTHLY' | 'ANNUAL';
 export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
 
 export interface UserProfile {
@@ -47,6 +48,12 @@ export interface ShopProfile {
   phone: string;
   is_active?: boolean;
   plan_tier?: PlanTier;
+  billing_cycle?: BillingCycle;
+  requested_plan?: PlanTier | '';
+  applied_coupon?: string | null;
+  discount_percent?: number;
+  discount_ends_at?: string | null;
+  payment_reference?: string;
   subscription_status?: SubscriptionStatus;
   trial_ends_at?: string | null;
   subscription_ends_at?: string | null;
@@ -373,6 +380,27 @@ export interface RegisterShopPayload {
   password: string;
   first_name?: string;
   last_name?: string;
+  selected_plan?: PlanTier;
+  billing_cycle?: BillingCycle;
+  coupon_code?: string;
+}
+
+export interface PromoStatusResponse {
+  code: string;
+  valid: boolean;
+  discount_percent: number;
+  duration_months: number;
+  max_redemptions: number;
+  redeemed_count: number;
+  spots_remaining: number;
+  message: string;
+}
+
+export interface SubmitSubscriptionPaymentPayload {
+  requested_plan: Exclude<PlanTier, 'TRIAL'>;
+  billing_cycle: BillingCycle;
+  payment_reference: string;
+  coupon_code?: string;
 }
 
 export interface StaffMember {
@@ -767,6 +795,12 @@ export interface PlatformShop {
   owner_name: string;
   owner_email: string;
   plan_tier: PlanTier;
+  billing_cycle: BillingCycle;
+  requested_plan: string;
+  applied_coupon: string | null;
+  discount_percent: number;
+  discount_ends_at: string | null;
+  payment_reference: string;
   subscription_status: SubscriptionStatus;
   trial_ends_at: string | null;
   subscription_ends_at: string | null;
@@ -787,6 +821,7 @@ export interface PlatformShopsResponse {
 
 export interface PlatformSubscriptionUpdatePayload {
   plan_tier?: PlanTier;
+  billing_cycle?: BillingCycle;
   subscription_status?: SubscriptionStatus;
   trial_ends_at?: string | null;
   subscription_ends_at?: string | null;
@@ -795,4 +830,5 @@ export interface PlatformSubscriptionUpdatePayload {
   max_staff?: number;
   has_credit_module?: boolean;
   require_pos_shift?: boolean;
+  clear_payment_request?: boolean;
 }
