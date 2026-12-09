@@ -13,10 +13,13 @@ import {
   Minus,
   Phone,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  ShieldAlert,
   ShoppingCart,
   Trash2,
+  UploadCloud,
   UserCheck,
   Volume2,
   VolumeX,
@@ -24,8 +27,23 @@ import {
   X,
 } from 'lucide-react';
 import { getProductByBarcode, getProducts } from '../../api/inventory';
+import { registerPosDevice, syncOfflineBills } from '../../api/offline';
 import { createInvoice, getCustomers } from '../../api/sales';
 import { PrintReceiptModal } from '../../components/ThermalReceipt';
+import {
+  createAndQueueOfflineBill,
+  getCachedCustomers,
+  getCachedProductByBarcode,
+  getOrCreateTerminalChain,
+  getPendingOfflineBills,
+  getStoredOfflineSessionGrant,
+  markOfflineBillsSyncResult,
+  requestPersistentStorage,
+  saveTerminalBindingAndGrant,
+  searchCachedProducts,
+  syncCatalogToIndexedDB,
+  syncCustomersToIndexedDB,
+} from '../../lib/offlineDb';
 import { getStoredReceiptWidth, type ReceiptWidth } from '../../lib/receipt';
 import { formatSriLankanWhatsAppPhone } from '../../lib/whatsapp';
 import { useBarcodeScanner } from '../../hooks/useBarcodeScanner';
@@ -164,9 +182,29 @@ function extractCheckoutErrorMessage(err: unknown): string {
 }
 
 export const PosCheckoutPage: React.FC = () => {
-  const { shop, user } = useAuthStore();
+  const { shop, user, accessToken, permissions } = useAuthStore();
   const isOnline = useOnline();
   const queryClient = useQueryClient();
+
+  const shopPublicId = shop?.public_id;
+  const offlineModeEnabled = Boolean(shop?.offline_mode_enabled);
+  const allowOfflineCredit = Boolean(shop?.allow_offline_credit_sales);
+
+  // ---------------------------------------------------------------------------
+  // Offline Terminal Binding & Queue State (Stage 11)
+  // ---------------------------------------------------------------------------
+  const [terminalDeviceUuid, setTerminalDeviceUuid] = useState<string | null>(null);
+  const [terminalDeviceCode, setTerminalDeviceCode] = useState<string | null>(null);
+  const [offlineGrantExpiresAt, setOfflineGrantExpiresAt] = useState<string | null>(null);
+  const [deviceRevokedError, setDeviceRevokedError] = useState<string | null>(null);
+  const activeDeviceRevokedError = offlineModeEnabled ? deviceRevokedError : null;
+  const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(0);
+  const [isSyncingOffline, setIsSyncingOffline] = useState<boolean>(false);
+  const [offlineSyncBanner, setOfflineSyncBanner] = useState<{
+    kind: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
+  const syncLockRef = useRef<boolean>(false);
 
   // ---------------------------------------------------------------------------
   // Register Shift State
@@ -180,10 +218,11 @@ export const PosCheckoutPage: React.FC = () => {
   } = useQuery({
     queryKey: ['shifts', 'active'],
     queryFn: () => getActiveShift(),
+    enabled: isOnline && Boolean(accessToken),
   });
 
   const requirePosShift = Boolean(shop?.require_pos_shift);
-  const isShiftBlocked = requirePosShift && !activeShift;
+  const isShiftBlocked = isOnline && requirePosShift && !activeShift;
 
   // ---------------------------------------------------------------------------
   // Cart State
@@ -249,35 +288,194 @@ export const PosCheckoutPage: React.FC = () => {
     barcodeRef.current?.focus();
   }, []);
 
-  // Fetch customers if credit module is enabled
+  // Fetch customers if credit module is enabled (online or offline cached)
   useEffect(() => {
-    if (shop?.features.enable_credit_module) {
+    if (!shop?.features.enable_credit_module) return;
+    if (isOnline && accessToken) {
       getCustomers(100)
-        .then((data) => setCustomers(data.results))
+        .then((data) => {
+          setCustomers(data.results);
+          if (offlineModeEnabled) {
+            void syncCustomersToIndexedDB(data.results, allowOfflineCredit);
+          }
+        })
         .catch(() => {});
+    } else if (offlineModeEnabled && allowOfflineCredit) {
+      void getCachedCustomers().then(setCustomers).catch(() => {});
     }
-  }, [shop?.features.enable_credit_module]);
+  }, [
+    shop?.features.enable_credit_module,
+    isOnline,
+    accessToken,
+    offlineModeEnabled,
+    allowOfflineCredit,
+  ]);
 
-  // Debounced product search
+  const refreshPendingOfflineCount = useCallback(async () => {
+    if (!shopPublicId) return;
+    try {
+      const rows = await getPendingOfflineBills(shopPublicId);
+      setPendingOfflineCount(rows.length);
+    } catch {
+      // Ignore IndexedDB count read failures
+    }
+  }, [shopPublicId]);
+
+  // Register POS terminal & preload minimal non-sensitive catalog for Offline Mode
+  useEffect(() => {
+    if (!shop || !shopPublicId) return;
+    let cancelled = false;
+
+    void getPendingOfflineBills(shopPublicId)
+      .then((rows) => {
+        if (!cancelled) {
+          setPendingOfflineCount(rows.length);
+        }
+      })
+      .catch(() => {});
+
+    if (!offlineModeEnabled) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const initOfflineTerminalAndCatalog = async () => {
+      void requestPersistentStorage();
+      const chain = await getOrCreateTerminalChain(shopPublicId);
+      if (cancelled) return;
+      setTerminalDeviceUuid(chain.client_device_uuid);
+      if (chain.device_code) {
+        setTerminalDeviceCode(chain.device_code);
+      }
+
+      const storedGrant = await getStoredOfflineSessionGrant();
+      if (cancelled) return;
+      if (storedGrant && storedGrant.shop_public_id === shop.public_id) {
+        setOfflineGrantExpiresAt(storedGrant.offline_grant_expires_at);
+        if (!chain.device_code && storedGrant.device_code) {
+          setTerminalDeviceCode(storedGrant.device_code);
+        }
+      }
+
+      if (!isOnline || !accessToken || !user) {
+        return;
+      }
+
+      try {
+        const reg = await registerPosDevice(chain.client_device_uuid, 'POS Terminal');
+        if (cancelled) return;
+        setDeviceRevokedError(null);
+        setTerminalDeviceCode(reg.device_code);
+        setOfflineGrantExpiresAt(reg.offline_grant_expires_at);
+
+        await saveTerminalBindingAndGrant({
+          shop,
+          userId: user.id,
+          userPublicId: user.public_id,
+          username: user.username,
+          role: user.role,
+          canApplyDiscount: permissions.includes('sales.apply_discount'),
+          clientDeviceUuid: chain.client_device_uuid,
+          devicePublicId: reg.public_id,
+          deviceCode: reg.device_code,
+          deviceName: reg.device_name,
+          offlineGrantExpiresAt:
+            reg.offline_grant_expires_at ||
+            new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
+          serverLastSequence: reg.last_sequence_number,
+          serverLastHash: reg.last_bill_hash,
+        });
+      } catch (err: unknown) {
+        if (cancelled) return;
+        if (axios.isAxiosError(err) && err.response?.status === 403) {
+          const code = (err.response.data as { code?: string } | undefined)?.code;
+          if (code === 'DEVICE_REVOKED') {
+            setDeviceRevokedError(
+              'This POS terminal has been revoked by an Owner or Manager. Offline mode is blocked.'
+            );
+            setTerminalDeviceCode(null);
+            return;
+          }
+        }
+      }
+
+      // Preload up to 10 pages (1,000 products) of non-sensitive catalog fields into IndexedDB
+      try {
+        const collected: Product[] = [];
+        for (let page = 1; page <= 10; page += 1) {
+          const resp = await getProducts({ page, page_size: 100 });
+          if (cancelled) return;
+          collected.push(...resp.results);
+          if (!resp.next) break;
+        }
+        await syncCatalogToIndexedDB(
+          shop.public_id,
+          shop.tax_rate_pct ?? '0.00',
+          collected
+        );
+      } catch {
+        // Silent fallback: existing IndexedDB catalog remains intact
+      }
+    };
+
+    void initOfflineTerminalAndCatalog();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    shop,
+    shopPublicId,
+    user,
+    accessToken,
+    permissions,
+    isOnline,
+    offlineModeEnabled,
+  ]);
+
+  // Debounced product search (Online API -> IndexedDB offline fallback)
   useEffect(() => {
     if (!searchQuery.trim()) {
       return;
     }
 
     const timer = setTimeout(async () => {
+      const q = searchQuery.trim();
+      if (!isOnline) {
+        if (offlineModeEnabled) {
+          try {
+            setIsSearching(true);
+            const cached = await searchCachedProducts(q);
+            setSearchResults(cached);
+          } catch {
+            setSearchResults([]);
+          } finally {
+            setIsSearching(false);
+          }
+        } else {
+          setSearchResults([]);
+        }
+        return;
+      }
+
       try {
         setIsSearching(true);
-        const data = await getProducts({ search: searchQuery.trim() });
+        const data = await getProducts({ search: q });
         setSearchResults(data.results);
-      } catch {
-        setSearchResults([]);
+      } catch (err: unknown) {
+        if (offlineModeEnabled && axios.isAxiosError(err) && !err.response) {
+          const cached = await searchCachedProducts(q);
+          setSearchResults(cached);
+        } else {
+          setSearchResults([]);
+        }
       } finally {
         setIsSearching(false);
       }
     }, 250);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, isOnline, offlineModeEnabled]);
 
   // ---------------------------------------------------------------------------
   // Cart Actions
@@ -362,6 +560,23 @@ export const PosCheckoutPage: React.FC = () => {
       if (!code) return false;
 
       setBarcodeError(null);
+      if (!isOnline) {
+        if (!offlineModeEnabled) {
+          triggerScanError('You are offline and Offline POS Mode is disabled.');
+          return false;
+        }
+        const cached = await getCachedProductByBarcode(code);
+        if (cached) {
+          addProductToCart(cached, '1.000');
+          if (!isMuted) {
+            playScanBeep();
+          }
+          return true;
+        }
+        triggerScanError(`No cached product found offline for barcode "${code}"`);
+        return false;
+      }
+
       try {
         const product = await getProductByBarcode(code);
         addProductToCart(product, '1.000');
@@ -370,6 +585,16 @@ export const PosCheckoutPage: React.FC = () => {
         }
         return true;
       } catch (err: unknown) {
+        if (offlineModeEnabled && axios.isAxiosError(err) && !err.response) {
+          const cached = await getCachedProductByBarcode(code);
+          if (cached) {
+            addProductToCart(cached, '1.000');
+            if (!isMuted) {
+              playScanBeep();
+            }
+            return true;
+          }
+        }
         if (axios.isAxiosError(err) && err.response?.status === 404) {
           triggerScanError(`No product found with barcode "${code}"`);
         } else {
@@ -378,7 +603,7 @@ export const PosCheckoutPage: React.FC = () => {
         return false;
       }
     },
-    [addProductToCart, isMuted, triggerScanError]
+    [addProductToCart, isMuted, isOnline, offlineModeEnabled, triggerScanError]
   );
 
   // Global keyboard-wedge USB/Bluetooth scanner listener
@@ -428,6 +653,25 @@ export const PosCheckoutPage: React.FC = () => {
     }
 
     // Fallback for rapid scan before 250ms search debounce finishes
+    if (!isOnline) {
+      if (offlineModeEnabled) {
+        const cached = await getCachedProductByBarcode(trimmed);
+        if (cached) {
+          addProductToCart(cached, '1.000');
+          if (!isMuted) {
+            playScanBeep();
+          }
+          setSearchQuery('');
+          setSearchResults([]);
+          return;
+        }
+      }
+      if (searchResults.length === 0) {
+        triggerScanError(`No cached product matched barcode "${trimmed}"`);
+      }
+      return;
+    }
+
     try {
       const product = await getProductByBarcode(trimmed);
       addProductToCart(product, '1.000');
@@ -440,6 +684,15 @@ export const PosCheckoutPage: React.FC = () => {
       if (axios.isAxiosError(err) && err.response?.status === 404) {
         if (searchResults.length === 0) {
           triggerScanError(`No product found with barcode "${trimmed}"`);
+        }
+      } else if (offlineModeEnabled && axios.isAxiosError(err) && !err.response) {
+        const cached = await getCachedProductByBarcode(trimmed);
+        if (cached) {
+          addProductToCart(cached, '1.000');
+          if (!isMuted) playScanBeep();
+          setSearchQuery('');
+          setSearchResults([]);
+          return;
         }
       } else {
         triggerScanError('Failed to look up barcode. Please check connection.');
@@ -520,13 +773,165 @@ export const PosCheckoutPage: React.FC = () => {
   const creditDebtDec = rawCreditDebtDec.isNegative() ? new Decimal(0) : rawCreditDebtDec;
 
   // ---------------------------------------------------------------------------
-  // Atomic POS Checkout with Idempotency-Key
+  // Offline Batch Sync Engine (Auto-sync on reconnect + Manual Sync Now)
+  // ---------------------------------------------------------------------------
+  const handleSyncPendingBills = useCallback(async () => {
+    if (
+      !shopPublicId ||
+      !terminalDeviceUuid ||
+      !accessToken ||
+      !isOnline ||
+      !offlineModeEnabled ||
+      syncLockRef.current
+    ) {
+      return;
+    }
+
+    syncLockRef.current = true;
+    setIsSyncingOffline(true);
+    try {
+      const pending = await getPendingOfflineBills(shopPublicId);
+      if (pending.length === 0) {
+        setPendingOfflineCount(0);
+        return;
+      }
+
+      let totalSynced = 0;
+      let totalFlaggedOrConflict = 0;
+      let totalRejected = 0;
+
+      for (let idx = 0; idx < pending.length; idx += 50) {
+        const chunk = pending.slice(idx, idx + 50);
+        const batchResp = await syncOfflineBills(
+          terminalDeviceUuid,
+          chunk.map((entry) => entry.payload)
+        );
+
+        const updates: {
+          client_uuid: string;
+          sync_state: 'QUEUED' | 'SYNCED' | 'FLAGGED' | 'FAILED';
+          server_invoice_number?: string;
+          sync_flags?: string[];
+          sync_error?: string;
+        }[] = [];
+
+        for (const r of batchResp.results) {
+          if (!r.client_uuid) continue;
+          if (r.status === 'REJECTED') {
+            totalRejected += 1;
+            updates.push({
+              client_uuid: r.client_uuid,
+              sync_state: 'FAILED',
+              sync_error: r.detail || 'Rejected by server.',
+            });
+          } else {
+            totalSynced += 1;
+            if (
+              r.status === 'FLAGGED' ||
+              r.status === 'PENDING_REVIEW' ||
+              r.status === 'STOCK_CONFLICT'
+            ) {
+              totalFlaggedOrConflict += 1;
+            }
+            updates.push({
+              client_uuid: r.client_uuid,
+              sync_state: 'SYNCED',
+              server_invoice_number: r.invoice_number,
+              sync_flags: r.sync_flags,
+            });
+          }
+        }
+
+        await markOfflineBillsSyncResult(updates);
+      }
+
+      await refreshPendingOfflineCount();
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['offline-review-queue'] });
+      queryClient.invalidateQueries({ queryKey: ['shifts'] });
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+
+      if (totalRejected > 0 || totalFlaggedOrConflict > 0) {
+        setOfflineSyncBanner({
+          kind: 'warning',
+          message: `Synced ${totalSynced} bill(s). ${totalFlaggedOrConflict} flagged for Owner Review${
+            totalRejected > 0 ? `, ${totalRejected} rejected` : ''
+          }.`,
+        });
+      } else if (totalSynced > 0) {
+        setOfflineSyncBanner({
+          kind: 'success',
+          message: `Synced ${totalSynced} offline bill(s) to server cleanly.`,
+        });
+      }
+    } catch (err: unknown) {
+      if (axios.isAxiosError(err) && err.response?.status === 403) {
+        const code = (err.response.data as { code?: string } | undefined)?.code;
+        if (code === 'DEVICE_REVOKED') {
+          setDeviceRevokedError(
+            'POS device was revoked by an Owner or Manager. Queued bills cannot sync from this device.'
+          );
+        }
+      } else {
+        setOfflineSyncBanner({
+          kind: 'error',
+          message: extractCheckoutErrorMessage(err),
+        });
+      }
+    } finally {
+      syncLockRef.current = false;
+      setIsSyncingOffline(false);
+    }
+  }, [
+    shopPublicId,
+    terminalDeviceUuid,
+    accessToken,
+    isOnline,
+    offlineModeEnabled,
+    refreshPendingOfflineCount,
+    queryClient,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isOnline ||
+      !accessToken ||
+      !offlineModeEnabled ||
+      !terminalDeviceUuid ||
+      pendingOfflineCount <= 0 ||
+      activeDeviceRevokedError
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void handleSyncPendingBills();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    isOnline,
+    accessToken,
+    offlineModeEnabled,
+    terminalDeviceUuid,
+    pendingOfflineCount,
+    activeDeviceRevokedError,
+    handleSyncPendingBills,
+  ]);
+
+  // ---------------------------------------------------------------------------
+  // Atomic POS Checkout (Online + Hash-Chained Offline Fallback)
   // ---------------------------------------------------------------------------
   const handleCheckout = async () => {
     setCheckoutError(null);
 
-    if (!isOnline) {
-      setCheckoutError('You are offline. Reconnect to the internet to complete checkout.');
+    if (!isOnline && !offlineModeEnabled) {
+      setCheckoutError('You are offline. Reconnect or enable Offline POS Mode in Settings.');
+      return;
+    }
+
+    if (!isOnline && activeDeviceRevokedError) {
+      setCheckoutError(activeDeviceRevokedError);
       return;
     }
 
@@ -535,17 +940,38 @@ export const PosCheckoutPage: React.FC = () => {
       return;
     }
 
-    if (effectivePaidDec.isNegative()) {
+    const effectiveMethod: PaymentMethod =
+      !isOnline && offlineModeEnabled && !allowOfflineCredit && (paymentMethod === 'CREDIT' || paymentMethod === 'MIXED')
+        ? 'CASH'
+        : paymentMethod;
+
+    const effectivePaid =
+      effectiveMethod === 'CARD'
+        ? grandTotalDec
+        : effectiveMethod === 'CREDIT'
+          ? new Decimal(0)
+          : effectiveMethod === 'CASH' && !hasTypedAmountPaid
+            ? grandTotalDec
+            : parsedAmountPaidDec;
+    const rawCredit = subtractMoney(grandTotalDec, effectivePaid);
+    const effectiveCreditDebt = rawCredit.isNegative() ? new Decimal(0) : rawCredit;
+
+    if (effectivePaid.isNegative()) {
       setCheckoutError('Payment amount cannot be negative.');
       return;
     }
 
-    if (!hasCreditModule && effectivePaidDec.lt(grandTotalDec)) {
+    if (!hasCreditModule && effectivePaid.lt(grandTotalDec)) {
       setCheckoutError('Payment amount cannot be less than Grand Total.');
       return;
     }
 
-    if ((paymentMethod === 'CREDIT' || creditDebtDec.gt(0)) && !selectedCustomerId) {
+    if (!isOnline && !allowOfflineCredit && (effectiveMethod === 'CREDIT' || effectiveCreditDebt.gt(0))) {
+      setCheckoutError('Credit sales are disabled while offline in Shop Settings.');
+      return;
+    }
+
+    if ((effectiveMethod === 'CREDIT' || effectiveCreditDebt.gt(0)) && !selectedCustomerId) {
       setCheckoutError('A registered customer must be selected when issuing store credit / pay later.');
       return;
     }
@@ -565,15 +991,69 @@ export const PosCheckoutPage: React.FC = () => {
       return;
     }
 
-    // Generate fresh UUIDv4 idempotency key for this checkout transaction
-    const idempotencyKey = crypto.randomUUID();
+    const queueOfflineSale = async () => {
+      if (!shop?.public_id || !terminalDeviceUuid || !terminalDeviceCode || !user) {
+        setCheckoutError(
+          'POS terminal must register online at least once before queuing offline bills.'
+        );
+        return;
+      }
 
+      const linkedCustomer = selectedCustomerId
+        ? customers.find((c) => c.id === selectedCustomerId) ?? null
+        : null;
+
+      const { provisionalInvoice } = await createAndQueueOfflineBill({
+        shopPublicId: shop.public_id,
+        deviceUuid: terminalDeviceUuid,
+        deviceCode: terminalDeviceCode,
+        cashierId: user.id,
+        cashierUsername: user.username,
+        cart,
+        paymentMethod: effectiveMethod,
+        discount: formatMoneyFixed(discountDec),
+        amountPaid: formatMoneyFixed(effectivePaid),
+        subtotal: formatMoneyFixed(subtotalDec),
+        taxMode,
+        taxRatePct: formatMoneyFixed(taxRatePctDec),
+        taxLabel,
+        taxAmount: formatMoneyFixed(taxAmountDec),
+        grandTotal: formatMoneyFixed(grandTotalDec),
+        creditAmount: formatMoneyFixed(effectiveCreditDebt),
+        customerId: selectedCustomerId,
+        customerName: linkedCustomer?.name ?? null,
+        customerPhone: showCustomerPhoneInput ? trimmedPhone : '',
+        shiftId: activeShift?.public_id || null,
+        notes: notes.trim(),
+      });
+
+      await refreshPendingOfflineCount();
+      setCreatedInvoice(provisionalInvoice);
+      clearCart();
+    };
+
+    if (!isOnline) {
+      try {
+        setIsCheckingOut(true);
+        await queueOfflineSale();
+      } catch (err: unknown) {
+        setCheckoutError(
+          err instanceof Error ? err.message : 'Failed to queue offline bill.'
+        );
+      } finally {
+        setIsCheckingOut(false);
+      }
+      return;
+    }
+
+    // Online Checkout with Idempotency-Key + Network Timeout Offline Fallback
+    const idempotencyKey = crypto.randomUUID();
     const payload: CheckoutPayload = {
       customer: selectedCustomerId,
       customer_phone: showCustomerPhoneInput && trimmedPhone ? trimmedPhone : undefined,
-      payment_method: paymentMethod,
+      payment_method: effectiveMethod,
       discount: formatMoneyFixed(discountDec),
-      amount_paid: formatMoneyFixed(effectivePaidDec),
+      amount_paid: formatMoneyFixed(effectivePaid),
       notes: notes.trim(),
       shift_id: activeShift?.public_id || null,
       items: cart.map((item) => ({
@@ -590,6 +1070,23 @@ export const PosCheckoutPage: React.FC = () => {
       clearCart();
       queryClient.invalidateQueries({ queryKey: ['shifts'] });
     } catch (err: unknown) {
+      if (
+        offlineModeEnabled &&
+        !activeDeviceRevokedError &&
+        terminalDeviceCode &&
+        axios.isAxiosError(err) &&
+        !err.response
+      ) {
+        try {
+          await queueOfflineSale();
+          return;
+        } catch (queueErr: unknown) {
+          setCheckoutError(
+            queueErr instanceof Error ? queueErr.message : 'Failed to queue offline bill.'
+          );
+          return;
+        }
+      }
       setCheckoutError(extractCheckoutErrorMessage(err));
     } finally {
       setIsCheckingOut(false);
@@ -614,6 +1111,84 @@ export const PosCheckoutPage: React.FC = () => {
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+      )}
+
+      {/* Offline Mode & Pending Queue Status Bar (Stage 11) */}
+      {(offlineModeEnabled || activeDeviceRevokedError || pendingOfflineCount > 0 || offlineSyncBanner) && (
+        <div className="print:hidden mb-3 space-y-2">
+          {activeDeviceRevokedError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs sm:text-sm font-semibold text-red-800"
+            >
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-red-600" />
+                <span>{activeDeviceRevokedError}</span>
+              </div>
+            </div>
+          )}
+
+          {offlineModeEnabled && (!isOnline || pendingOfflineCount > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs sm:text-sm text-amber-950 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                  <WifiOff className="h-3 w-3" />
+                  <span>{!isOnline ? 'OFFLINE MODE' : 'QUEUE PENDING SYNC'}</span>
+                </span>
+                <span className="font-bold">
+                  Bills Queued Locally ({pendingOfflineCount} pending)
+                </span>
+                {terminalDeviceCode && (
+                  <span className="rounded bg-white/80 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900 border border-amber-200">
+                    Terminal: {terminalDeviceCode}
+                  </span>
+                )}
+                {offlineGrantExpiresAt && (
+                  <span className="text-[11px] text-amber-800">
+                    Grant until {new Date(offlineGrantExpiresAt).toLocaleDateString()}
+                  </span>
+                )}
+              </div>
+
+              {isOnline && pendingOfflineCount > 0 && (
+                <button
+                  type="button"
+                  disabled={isSyncingOffline || Boolean(activeDeviceRevokedError)}
+                  onClick={() => void handleSyncPendingBills()}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {isSyncingOffline ? (
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <UploadCloud className="h-4 w-4" />
+                  )}
+                  <span>{isSyncingOffline ? 'Syncing...' : 'Sync Now'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {offlineSyncBanner && (
+            <div
+              className={`flex items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                offlineSyncBanner.kind === 'success'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : offlineSyncBanner.kind === 'warning'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-red-200 bg-red-50 text-red-700'
+              }`}
+            >
+              <span>{offlineSyncBanner.message}</span>
+              <button
+                type="button"
+                onClick={() => setOfflineSyncBanner(null)}
+                className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-lg hover:bg-black/5 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -984,8 +1559,11 @@ export const PosCheckoutPage: React.FC = () => {
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {(['CASH', 'CARD', 'CREDIT', 'MIXED'] as PaymentMethod[]).map((method) => {
+                  const isCreditBlockedOffline =
+                    !isOnline && offlineModeEnabled && !allowOfflineCredit;
                   const isCreditDisabled =
-                    (method === 'CREDIT' || method === 'MIXED') && !shop?.features.enable_credit_module;
+                    (method === 'CREDIT' || method === 'MIXED') &&
+                    (!shop?.features.enable_credit_module || isCreditBlockedOffline);
 
                   return (
                     <button
@@ -1014,10 +1592,18 @@ export const PosCheckoutPage: React.FC = () => {
                   );
                 })}
               </div>
-              {!shop?.features.enable_credit_module && (
+              {!shop?.features.enable_credit_module ? (
                 <p className="mt-1.5 text-[11px] text-slate-400">
                   Credit module is not active for this subscription tier.
                 </p>
+              ) : (
+                !isOnline &&
+                offlineModeEnabled &&
+                !allowOfflineCredit && (
+                  <p className="mt-1.5 text-[11px] text-amber-700 font-medium">
+                    Credit / Pay-Later sales are disabled while offline (configurable in Settings).
+                  </p>
+                )
               )}
             </div>
 
@@ -1139,9 +1725,13 @@ export const PosCheckoutPage: React.FC = () => {
             )}
 
             {!isOnline && (
-              <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800">
+              <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
                 <WifiOff className="h-4 w-4 shrink-0 text-amber-600" />
-                <span>Offline mode: Checkout is disabled until internet connection is restored.</span>
+                <span>
+                  {offlineModeEnabled && !activeDeviceRevokedError
+                    ? `Offline mode (${terminalDeviceCode || 'Unbound'}): Bills will be SHA-256 hash-chained and queued locally.`
+                    : 'Offline mode: Checkout is disabled until internet connection is restored.'}
+                </span>
               </div>
             )}
 
@@ -1149,15 +1739,24 @@ export const PosCheckoutPage: React.FC = () => {
             <button
               type="button"
               onClick={handleCheckout}
-              disabled={!isOnline || isCheckingOut || cart.length === 0 || isShiftBlocked}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-3.5 px-4 text-sm font-bold text-white shadow-md shadow-indigo-200 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
+              disabled={
+                (!isOnline && (!offlineModeEnabled || Boolean(activeDeviceRevokedError))) ||
+                isCheckingOut ||
+                cart.length === 0 ||
+                isShiftBlocked
+              }
+              className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl py-3.5 px-4 text-sm font-bold text-white shadow-md focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer ${
+                !isOnline && offlineModeEnabled
+                  ? 'bg-amber-600 shadow-amber-200 hover:bg-amber-700 focus:ring-amber-600'
+                  : 'bg-indigo-600 shadow-indigo-200 hover:bg-indigo-700 focus:ring-indigo-600'
+              }`}
             >
               {isCheckingOut ? (
                 <>
                   <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
                   <span>Processing Transaction...</span>
                 </>
-              ) : !isOnline ? (
+              ) : !isOnline && (!offlineModeEnabled || Boolean(activeDeviceRevokedError)) ? (
                 <>
                   <WifiOff className="h-5 w-5" />
                   <span>Offline — Checkout Paused</span>
@@ -1166,6 +1765,11 @@ export const PosCheckoutPage: React.FC = () => {
                 <>
                   <Lock className="h-5 w-5" />
                   <span>Open Shift Required to Charge</span>
+                </>
+              ) : !isOnline && offlineModeEnabled ? (
+                <>
+                  <WifiOff className="h-5 w-5" />
+                  <span>Queue Offline Bill {formatLKR(grandTotalDec)}</span>
                 </>
               ) : (
                 <>

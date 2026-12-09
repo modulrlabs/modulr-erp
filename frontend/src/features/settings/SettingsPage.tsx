@@ -12,12 +12,16 @@ import {
   ClipboardList,
   CreditCard,
   KeyRound,
+  MonitorSmartphone,
   Percent,
   Save,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  WifiOff,
 } from 'lucide-react';
 import { syncAuthMe } from '../../api/client';
+import { getPosDevices, revokePosDevice } from '../../api/offline';
 import { Can } from '../../components/Can';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { getPlanDisplayName } from '../../lib/pricing';
@@ -31,7 +35,7 @@ import {
   updateShopSettings,
 } from './settings.api';
 
-type SettingsTab = 'tax' | 'managers' | 'audit';
+type SettingsTab = 'tax' | 'managers' | 'devices' | 'audit';
 
 const MANAGER_TOGGLES: {
   key: keyof Pick<
@@ -76,6 +80,7 @@ export const SettingsPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
   const canManageShop = usePermission('settings.manage_shop');
+  const canManagePosDevices = user?.role === 'OWNER' || user?.role === 'MANAGER';
   const canViewAudit = useAnyPermission(['audit.view_all', 'audit.view_staff']);
   const queryClient = useQueryClient();
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
@@ -136,6 +141,29 @@ export const SettingsPage: React.FC = () => {
         date_to: dateTo || undefined,
       }),
     enabled: canViewAudit && activeTab === 'audit',
+  });
+
+  const {
+    data: posDevicesData,
+    isLoading: isLoadingDevices,
+    isError: isDevicesError,
+  } = useQuery({
+    queryKey: ['pos-devices'],
+    queryFn: getPosDevices,
+    enabled: canManagePosDevices && activeTab === 'devices',
+  });
+
+  const revokeDeviceMutation = useMutation({
+    mutationFn: (publicId: string) => revokePosDevice(publicId, 'Revoked via Shop Settings'),
+    onSuccess: (revoked) => {
+      queryClient.invalidateQueries({ queryKey: ['pos-devices'] });
+      setSaveError(null);
+      setSaveMessage(`POS terminal ${revoked.device_code} (${revoked.device_name}) revoked.`);
+      setTimeout(() => setSaveMessage(null), 4000);
+    },
+    onError: () => {
+      setSaveError('Failed to revoke POS terminal.');
+    },
   });
 
   const updateMutation = useMutation({
@@ -206,6 +234,8 @@ export const SettingsPage: React.FC = () => {
       require_pos_shift: form.require_pos_shift,
       enable_pos_customer_phone: form.enable_pos_customer_phone,
       whatsapp_supplier_alerts_enabled: Boolean(form.whatsapp_supplier_alerts_enabled),
+      offline_mode_enabled: Boolean(form.offline_mode_enabled),
+      allow_offline_credit_sales: Boolean(form.allow_offline_credit_sales),
       return_window_days: Number(form.return_window_days ?? 14),
       require_manager_approval_for_returns: Boolean(
         form.require_manager_approval_for_returns ?? true
@@ -466,6 +496,21 @@ export const SettingsPage: React.FC = () => {
           </button>
         </Can>
 
+        {canManagePosDevices && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('devices')}
+            className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              activeTab === 'devices'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <MonitorSmartphone className="h-4 w-4" />
+            <span>POS Devices</span>
+          </button>
+        )}
+
         <Can anyOf={['audit.view_all', 'audit.view_staff']}>
           <button
             type="button"
@@ -630,6 +675,65 @@ export const SettingsPage: React.FC = () => {
                   </span>
                 </div>
               </label>
+
+              <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <WifiOff className="h-4 w-4 text-indigo-600" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-950">
+                    Offline-Resilient POS &amp; Security Policy
+                  </h3>
+                </div>
+
+                <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 cursor-pointer hover:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.offline_mode_enabled)}
+                    onChange={(e) => {
+                      const nextOffline = e.target.checked;
+                      setDraft({
+                        ...form,
+                        offline_mode_enabled: nextOffline,
+                        allow_offline_credit_sales: nextOffline
+                          ? Boolean(form.allow_offline_credit_sales)
+                          : false,
+                      });
+                    }}
+                    className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-sm font-bold text-slate-900">
+                      Enable Offline POS Mode (72h Bound Terminals)
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Lets registered terminals queue tamper-evident SHA-256 hash-chained bills in IndexedDB during internet outages and auto-sync when online.
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 ${
+                    form.offline_mode_enabled ? 'cursor-pointer hover:bg-slate-50' : 'opacity-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={!form.offline_mode_enabled}
+                    checked={Boolean(form.allow_offline_credit_sales)}
+                    onChange={(e) =>
+                      updateField('allow_offline_credit_sales', e.target.checked)
+                    }
+                    className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-sm font-bold text-slate-900">
+                      Allow Credit Sales While Offline
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Caches minimal customer credit limits locally and allows Store Credit checkouts offline (disabled by default to minimize credit risk).
+                    </span>
+                  </div>
+                </label>
+              </div>
 
               <div className="rounded-xl border border-amber-200/80 bg-amber-50/30 p-4 space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900">
@@ -903,6 +1007,103 @@ export const SettingsPage: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: Registered POS Devices (Offline Terminal Binding & Revocation) */}
+      {activeTab === 'devices' && canManagePosDevices && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Registered Offline POS Terminals
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Every browser terminal receives an individual device code (DEV01, DEV02...) and 72-hour offline operating grant. Revoking a terminal blocks future syncs and re-registration immediately.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+            {isLoadingDevices ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                Loading registered POS devices...
+              </div>
+            ) : isDevicesError ? (
+              <div className="p-6 text-xs text-red-600">
+                Failed to load registered POS devices.
+              </div>
+            ) : (posDevicesData?.results ?? []).length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <MonitorSmartphone className="h-8 w-8 text-slate-300 mx-auto" />
+                <p className="text-sm font-semibold text-slate-700">
+                  No POS devices registered yet
+                </p>
+                <p className="text-xs text-slate-500">
+                  Enable Offline POS Mode and open the POS screen on a terminal browser to bind it automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {(posDevicesData?.results ?? []).map((dev) => (
+                  <div
+                    key={dev.public_id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-indigo-50 px-2.5 py-0.5 font-mono text-xs font-black text-indigo-700 border border-indigo-200">
+                          {dev.device_code}
+                        </span>
+                        <span className="text-sm font-bold text-slate-900">{dev.device_name}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                            dev.is_active
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-red-50 text-red-700 border-red-200'
+                          }`}
+                        >
+                          {dev.is_active ? 'Active' : 'Revoked'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>
+                          Registered by: <strong>{dev.registered_by_name}</strong>
+                        </span>
+                        <span>
+                          Synced Sequence: <strong>#{dev.last_sequence_number}</strong>
+                        </span>
+                        {dev.offline_grant_expires_at && (
+                          <span>
+                            Grant Expires:{' '}
+                            <strong>{new Date(dev.offline_grant_expires_at).toLocaleString()}</strong>
+                          </span>
+                        )}
+                      </div>
+                      {!dev.is_active && dev.revoked_at && (
+                        <div className="text-[11px] font-semibold text-red-600">
+                          Revoked by {dev.revoked_by_name || 'Admin'} on{' '}
+                          {new Date(dev.revoked_at).toLocaleString()}
+                        </div>
+                      )}
+                    </div>
+
+                    {dev.is_active && (
+                      <button
+                        type="button"
+                        disabled={revokeDeviceMutation.isPending}
+                        onClick={() => revokeDeviceMutation.mutate(dev.public_id)}
+                        className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer shrink-0"
+                      >
+                        <ShieldAlert className="h-4 w-4" />
+                        <span>Revoke Device</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

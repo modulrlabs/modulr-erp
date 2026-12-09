@@ -221,6 +221,7 @@ REST_FRAMEWORK = {
         'user': '300/min',
         'login': '5/min',
         'register': '5/hour',
+        'offline_sync': '30/min',
     },
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }

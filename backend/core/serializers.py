@@ -8,7 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .models import AuditLog, PromoCoupon, Shop, ShopSettings, User
+from .models import AuditLog, PosDevice, PromoCoupon, Shop, ShopSettings, User
 from .rbac import ACTIVE_PERMISSIONS, get_effective_permissions
 
 
@@ -36,7 +36,7 @@ class AuditLogSerializer(serializers.ModelSerializer):
 
 def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
     """
-    Safely resolves shop POS tax, shift, return policy, & customer phone configuration from ShopSettings.
+    Safely resolves shop POS tax, shift, return policy, offline POS, & phone config from ShopSettings.
     """
     settings_obj = getattr(shop, 'settings', None) if shop else None
     if not settings_obj:
@@ -49,6 +49,8 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
             'return_window_days': 14,
             'require_manager_approval_for_returns': True,
             'whatsapp_supplier_alerts_enabled': False,
+            'offline_mode_enabled': False,
+            'allow_offline_credit_sales': False,
         }
     return {
         'tax_mode': settings_obj.tax_mode,
@@ -59,6 +61,8 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
         'return_window_days': int(settings_obj.return_window_days),
         'require_manager_approval_for_returns': bool(settings_obj.require_manager_approval_for_returns),
         'whatsapp_supplier_alerts_enabled': bool(settings_obj.whatsapp_supplier_alerts_enabled),
+        'offline_mode_enabled': bool(settings_obj.offline_mode_enabled),
+        'allow_offline_credit_sales': bool(settings_obj.allow_offline_credit_sales),
     }
 
 
@@ -98,6 +102,8 @@ class ShopSerializer(serializers.ModelSerializer):
     return_window_days = serializers.SerializerMethodField()
     require_manager_approval_for_returns = serializers.SerializerMethodField()
     whatsapp_supplier_alerts_enabled = serializers.SerializerMethodField()
+    offline_mode_enabled = serializers.SerializerMethodField()
+    allow_offline_credit_sales = serializers.SerializerMethodField()
     days_remaining = serializers.SerializerMethodField()
     is_subscription_valid = serializers.SerializerMethodField()
     staff_count = serializers.SerializerMethodField()
@@ -136,6 +142,8 @@ class ShopSerializer(serializers.ModelSerializer):
             'return_window_days',
             'require_manager_approval_for_returns',
             'whatsapp_supplier_alerts_enabled',
+            'offline_mode_enabled',
+            'allow_offline_credit_sales',
             'created_at',
             'updated_at',
         )
@@ -164,6 +172,8 @@ class ShopSerializer(serializers.ModelSerializer):
             'return_window_days',
             'require_manager_approval_for_returns',
             'whatsapp_supplier_alerts_enabled',
+            'offline_mode_enabled',
+            'allow_offline_credit_sales',
             'created_at',
             'updated_at',
         )
@@ -203,6 +213,12 @@ class ShopSerializer(serializers.ModelSerializer):
 
     def get_whatsapp_supplier_alerts_enabled(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['whatsapp_supplier_alerts_enabled'])
+
+    def get_offline_mode_enabled(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['offline_mode_enabled'])
+
+    def get_allow_offline_credit_sales(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['allow_offline_credit_sales'])
 
 
 class UserMeSerializer(serializers.ModelSerializer):
@@ -275,6 +291,8 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'return_window_days',
             'require_manager_approval_for_returns',
             'whatsapp_supplier_alerts_enabled',
+            'offline_mode_enabled',
+            'allow_offline_credit_sales',
         )
 
     def validate_return_window_days(self, value):
@@ -802,3 +820,58 @@ class SubmitSubscriptionPaymentSerializer(serializers.Serializer):
         if not cleaned:
             raise serializers.ValidationError("Please enter a valid bank slip or transfer reference.")
         return cleaned
+
+
+class PosDeviceSerializer(serializers.ModelSerializer):
+    """
+    Serializer for authorized Offline POS terminals (`PosDevice`).
+    """
+    registered_by_name = serializers.CharField(
+        source='registered_by.username',
+        read_only=True,
+    )
+    revoked_by_name = serializers.CharField(
+        source='revoked_by.username',
+        read_only=True,
+        default=None,
+    )
+
+    class Meta:
+        model = PosDevice
+        fields = (
+            'id',
+            'public_id',
+            'device_code',
+            'client_device_uuid',
+            'device_name',
+            'registered_by',
+            'registered_by_name',
+            'is_active',
+            'revoked_by',
+            'revoked_by_name',
+            'revoked_at',
+            'offline_grant_expires_at',
+            'last_seen_at',
+            'last_sequence_number',
+            'last_bill_hash',
+            'created_at',
+        )
+        read_only_fields = fields
+
+
+class PosDeviceRegisterSerializer(serializers.Serializer):
+    """
+    Input serializer for POST /api/core/pos-devices/register/.
+    """
+    client_device_uuid = serializers.UUIDField(required=True)
+    device_name = serializers.CharField(
+        max_length=100,
+        required=False,
+        allow_blank=True,
+        default='Counter Terminal',
+    )
+
+    def validate_device_name(self, value: str) -> str:
+        cleaned = (value or '').strip()
+        return cleaned[:100] or 'Counter Terminal'
+

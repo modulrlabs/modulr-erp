@@ -415,7 +415,9 @@ export const Layout: React.FC = () => {
           >
             <WifiOff className="h-4 w-4 shrink-0" />
             <span>
-              You are offline. Checkouts and data updates are paused until your connection returns.
+              {shop?.offline_mode_enabled
+                ? 'Offline POS Mode active — POS bills queue locally and sync automatically when connection returns.'
+                : 'You are offline. Checkouts and data updates are paused until your connection returns.'}
             </span>
           </div>
         )}

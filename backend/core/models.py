@@ -323,6 +323,14 @@ class ShopSettings(models.Model):
         default=False,
         help_text="Feature flag: Enables WhatsApp due-date reminder links on upcoming supplier PD cheques."
     )
+    offline_mode_enabled = models.BooleanField(
+        default=False,
+        help_text="Feature flag: Enables Offline-Resilient POS queueing & device binding."
+    )
+    allow_offline_credit_sales = models.BooleanField(
+        default=False,
+        help_text="Feature flag: Permits Credit/PD-Cheque sales while POS terminal is offline."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -610,4 +618,67 @@ class AuditLog(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError("AuditLog entries are immutable and cannot be deleted.")
+
+
+class PosDevice(ShopAwareModel):
+    """
+    Authorized browser/terminal registered for Offline-Resilient POS queueing.
+    Issues sequential device codes (DEV01, DEV02...) and tracks monotonic offline
+    bill sequences + SHA-256 hash chain state across reconnect syncs.
+    """
+    device_code = models.CharField(
+        max_length=16,
+        db_index=True,
+        help_text="Sequential shop-scoped terminal code (e.g., DEV01, DEV02)."
+    )
+    client_device_uuid = models.UUIDField(
+        help_text="Client-generated browser installation UUID bound to this terminal."
+    )
+    device_name = models.CharField(
+        max_length=100,
+        default='POS Terminal',
+        help_text="Human-readable label for this POS terminal (e.g., Counter 1 Chrome)."
+    )
+    registered_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name='registered_pos_devices',
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+    revoked_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='revoked_pos_devices',
+    )
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    offline_grant_expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Server-issued expiration timestamp for the 72-hour offline operating grant."
+    )
+    last_seen_at = models.DateTimeField(auto_now=True)
+    last_sequence_number = models.PositiveIntegerField(default=0)
+    last_bill_hash = models.CharField(max_length=64, blank=True, default='')
+
+    class Meta:
+        verbose_name = 'POS Device'
+        verbose_name_plural = 'POS Devices'
+        ordering = ['device_code', 'created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'client_device_uuid'],
+                name='uniq_shop_pos_device',
+            ),
+            models.UniqueConstraint(
+                fields=['shop', 'device_code'],
+                name='uniq_shop_pos_device_code',
+            ),
+        ]
+
+    def __str__(self):
+        state = 'ACTIVE' if self.is_active else 'REVOKED'
+        return f"{self.device_code} ({self.device_name}) [{state}]"
+
 

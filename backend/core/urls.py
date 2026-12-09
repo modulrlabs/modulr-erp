@@ -9,11 +9,13 @@ from .views import (
     CustomTokenObtainPairView,
     LogoutView,
     ManagerApprovalPinView,
+    PosDeviceViewSet,
     RegisterView,
 )
 
 router = DefaultRouter()
 router.register(r'audit-logs', AuditLogViewSet, basename='audit-log')
+router.register(r'pos-devices', PosDeviceViewSet, basename='pos-device')
 
 urlpatterns = [
     path('register/', RegisterView.as_view(), name='auth_register'),
