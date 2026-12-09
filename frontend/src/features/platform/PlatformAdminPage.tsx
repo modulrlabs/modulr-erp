@@ -12,11 +12,15 @@ import {
   Search,
   Settings2,
   Shield,
+  Sparkles,
   Users,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
+import { getPlanConfig, getPlanDisplayName } from '../../lib/pricing';
 import type {
+  BillingCycle,
   PlanTier,
   PlatformShop,
   PlatformSubscriptionUpdatePayload,
@@ -73,9 +77,7 @@ function getStatusBadge(shop: PlatformShop): { label: string; className: string 
 }
 
 function getPlanLabel(tier: PlanTier): string {
-  if (tier === 'PRO') return 'Pro Plan';
-  if (tier === 'BASIC') return 'Basic Plan';
-  return '14-Day Free Trial';
+  return getPlanDisplayName(tier);
 }
 
 export const PlatformAdminPage: React.FC = () => {
@@ -87,6 +89,7 @@ export const PlatformAdminPage: React.FC = () => {
   // Manage Plan Modal State
   const [selectedShop, setSelectedShop] = useState<PlatformShop | null>(null);
   const [planTier, setPlanTier] = useState<PlanTier>('TRIAL');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [subStatus, setSubStatus] = useState<SubscriptionStatus>('TRIAL');
   const [trialEndsDate, setTrialEndsDate] = useState('');
   const [subEndsDate, setSubEndsDate] = useState('');
@@ -138,6 +141,7 @@ export const PlatformAdminPage: React.FC = () => {
   const openManageModal = (shop: PlatformShop) => {
     setSelectedShop(shop);
     setPlanTier(shop.plan_tier);
+    setBillingCycle(shop.billing_cycle || 'MONTHLY');
     setSubStatus(shop.subscription_status);
     setTrialEndsDate(toDateInputValue(shop.trial_ends_at));
     setSubEndsDate(toDateInputValue(shop.subscription_ends_at));
@@ -158,10 +162,35 @@ export const PlatformAdminPage: React.FC = () => {
 
   const handleApplyActive30 = () => {
     if (!selectedShop) return;
-    setPlanTier(planTier === 'TRIAL' ? 'BASIC' : planTier);
+    const promotedTier: PlanTier =
+      planTier === 'TRIAL'
+        ? ((selectedShop.requested_plan as PlanTier) || 'GROWTH')
+        : planTier;
+    const tierCfg = getPlanConfig(promotedTier);
+    setPlanTier(promotedTier);
     setSubStatus('ACTIVE');
+    setMaxStaff(String(Math.max(selectedShop.max_staff, tierCfg.staffLimit)));
     setSubEndsDate(addDaysToInputDate(selectedShop.subscription_ends_at, 30));
     setQuickPreset('active_30');
+  };
+
+  const handleOneClickActivateRequested = (shop: PlatformShop) => {
+    const targetTier: PlanTier =
+      (shop.requested_plan as PlanTier) ||
+      (shop.plan_tier === 'TRIAL' ? 'GROWTH' : shop.plan_tier);
+    const tierCfg = getPlanConfig(targetTier);
+    const cycle: BillingCycle = shop.billing_cycle || 'MONTHLY';
+    updateMutation.mutate({
+      shopId: shop.id,
+      payload: {
+        plan_tier: targetTier,
+        billing_cycle: cycle,
+        subscription_status: 'ACTIVE',
+        extend_subscription_days: cycle === 'ANNUAL' ? 365 : 30,
+        max_staff: Math.max(shop.max_staff, tierCfg.staffLimit),
+        has_credit_module: tierCfg.hasCreditModule,
+      },
+    });
   };
 
   const handleSavePlan = (e: React.FormEvent) => {
@@ -177,6 +206,7 @@ export const PlatformAdminPage: React.FC = () => {
 
     const payload: PlatformSubscriptionUpdatePayload = {
       plan_tier: planTier,
+      billing_cycle: billingCycle,
       subscription_status: subStatus,
       max_staff: parsedStaff,
       has_credit_module: hasCreditModule,
@@ -441,14 +471,44 @@ export const PlatformAdminPage: React.FC = () => {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => openManageModal(shop)}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
-                >
-                  <Settings2 className="h-4 w-4" />
-                  <span>Manage Plan</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {shop.applied_coupon && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 border border-purple-200 px-2.5 py-0.5 text-[10px] font-bold text-purple-800">
+                      <Sparkles className="h-3 w-3" />
+                      <span>
+                        {shop.applied_coupon} (-{shop.discount_percent}%)
+                      </span>
+                    </span>
+                  )}
+                  {(shop.requested_plan || shop.payment_reference) && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                      {shop.requested_plan ? `${getPlanLabel(shop.requested_plan as PlanTier)} ` : ''}
+                      {shop.payment_reference ? `• Ref: ${shop.payment_reference}` : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  {(shop.requested_plan || shop.payment_reference) && (
+                    <button
+                      type="button"
+                      onClick={() => handleOneClickActivateRequested(shop)}
+                      disabled={updateMutation.isPending}
+                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Zap className="h-4 w-4" />
+                      <span>Activate Requested Plan</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openManageModal(shop)}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                  >
+                    <Settings2 className="h-4 w-4" />
+                    <span>Manage Plan</span>
+                  </button>
+                </div>
               </div>
             );
           })
@@ -501,12 +561,47 @@ export const PlatformAdminPage: React.FC = () => {
                       <td className="py-3 px-3">
                         <div className="font-semibold text-slate-800">
                           {getPlanLabel(shop.plan_tier)}
+                          {shop.billing_cycle && shop.plan_tier !== 'TRIAL' && (
+                            <span className="ml-1 text-[10px] font-medium text-slate-500">
+                              ({shop.billing_cycle === 'ANNUAL' ? 'Annual' : 'Monthly'})
+                            </span>
+                          )}
                         </div>
-                        <span
-                          className={`mt-1 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.className}`}
-                        >
-                          {badge.label}
-                        </span>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {shop.applied_coupon && (
+                            <span
+                              title={
+                                shop.discount_ends_at
+                                  ? `Discount ends ${formatShortDate(shop.discount_ends_at)}`
+                                  : undefined
+                              }
+                              className="inline-flex items-center gap-0.5 rounded-full bg-purple-100 border border-purple-200 px-2 py-0.5 text-[10px] font-bold text-purple-800"
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              <span>
+                                {shop.applied_coupon} (-{shop.discount_percent}%)
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        {(shop.requested_plan || shop.payment_reference) && (
+                          <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1 text-[10px] text-amber-900 space-y-0.5">
+                            {shop.requested_plan && (
+                              <div>
+                                Requested: <strong>{getPlanLabel(shop.requested_plan as PlanTier)}</strong>{' '}
+                                ({shop.billing_cycle === 'ANNUAL' ? 'Annual' : 'Monthly'})
+                              </div>
+                            )}
+                            {shop.payment_reference && (
+                              <div className="font-mono">Ref: {shop.payment_reference}</div>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
                         <div className="font-semibold">{formatShortDate(endIso)}</div>
@@ -550,14 +645,27 @@ export const PlatformAdminPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3 pr-4 pl-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openManageModal(shop)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                        >
-                          <Settings2 className="h-3.5 w-3.5" />
-                          <span>Manage Plan</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {(shop.requested_plan || shop.payment_reference) && (
+                            <button
+                              type="button"
+                              onClick={() => handleOneClickActivateRequested(shop)}
+                              disabled={updateMutation.isPending}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Zap className="h-3.5 w-3.5" />
+                              <span>Activate</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openManageModal(shop)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                            <span>Manage Plan</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -643,12 +751,27 @@ export const PlatformAdminPage: React.FC = () => {
                     className="block w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none"
                   >
                     <option value="TRIAL">14-Day Free Trial (TRIAL)</option>
-                    <option value="BASIC">Basic Plan (BASIC)</option>
-                    <option value="PRO">Pro Plan (PRO)</option>
+                    <option value="STARTER">Starter Plan (STARTER — Rs. 1,490/mo)</option>
+                    <option value="GROWTH">Growth Plan (GROWTH — Rs. 3,490/mo)</option>
+                    <option value="BUSINESS_PRO">Business Pro (BUSINESS_PRO — Rs. 7,990/mo)</option>
                   </select>
                 </div>
 
                 <div>
+                  <label className="block font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Billing Cycle
+                  </label>
+                  <select
+                    value={billingCycle}
+                    onChange={(e) => setBillingCycle(e.target.value as BillingCycle)}
+                    className="block w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="ANNUAL">Annual (2 Months Free)</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
                   <label className="block font-bold uppercase tracking-wider text-slate-600 mb-1">
                     Subscription Status
                   </label>

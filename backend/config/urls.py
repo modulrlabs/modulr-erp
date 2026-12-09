@@ -28,8 +28,10 @@ from core.urls import router as core_router
 from core.views import (
     PlatformShopListView,
     PlatformShopSubscriptionUpdateView,
+    PublicPromoStatusView,
     ShopSettingsView,
     StaffViewSet,
+    SubmitSubscriptionPaymentView,
 )
 from sales.views import DashboardSummaryView
 
@@ -92,8 +94,14 @@ urlpatterns = [
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path('api/redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
     path('api/auth/', include('core.urls')),
+    path('api/public/promo-status/', PublicPromoStatusView.as_view(), name='public-promo-status'),
     path('api/', include((staff_router.urls, 'staff'))),
     path('api/core/shop-settings/', ShopSettingsView.as_view(), name='shop-settings'),
+    path(
+        'api/core/subscription/submit-payment/',
+        SubmitSubscriptionPaymentView.as_view(),
+        name='submit-subscription-payment',
+    ),
     path('api/core/', include((core_router.urls, 'core'))),
     path('api/platform/shops/', PlatformShopListView.as_view(), name='platform-shops'),
     path(

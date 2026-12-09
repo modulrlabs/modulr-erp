@@ -245,7 +245,7 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
 
         owner_patch_res = self.client.patch(
             f'/api/platform/shops/{self.shop.id}/subscription/',
-            {'plan_tier': 'PRO', 'subscription_status': 'ACTIVE'},
+            {'plan_tier': 'BUSINESS_PRO', 'subscription_status': 'ACTIVE'},
             format='json',
         )
         self.assertEqual(owner_patch_res.status_code, status.HTTP_403_FORBIDDEN)
@@ -287,11 +287,11 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
         self.assertEqual(alpha_row['staff_count'], 1)
         self.assertEqual(alpha_row['invoice_count'], 1)
 
-        # 3. SuperAdmin activates & extends expired_shop to PRO for 30 days and enables POS shifts
+        # 3. SuperAdmin activates & extends expired_shop to BUSINESS_PRO for 30 days and enables POS shifts
         patch_res = self.client.patch(
             f'/api/platform/shops/{expired_shop.id}/subscription/',
             {
-                'plan_tier': Shop.PlanTier.PRO,
+                'plan_tier': Shop.PlanTier.BUSINESS_PRO,
                 'subscription_status': Shop.SubscriptionStatus.ACTIVE,
                 'extend_subscription_days': 30,
                 'max_staff': 25,
@@ -301,7 +301,7 @@ class Stage6BSubscriptionAndPlatformTests(APITestCase):
             format='json',
         )
         self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
-        self.assertEqual(patch_res.data['plan_tier'], Shop.PlanTier.PRO)
+        self.assertEqual(patch_res.data['plan_tier'], Shop.PlanTier.BUSINESS_PRO)
         self.assertEqual(patch_res.data['subscription_status'], Shop.SubscriptionStatus.ACTIVE)
         self.assertTrue(patch_res.data['is_subscription_valid'])
         self.assertEqual(patch_res.data['max_staff'], 25)
