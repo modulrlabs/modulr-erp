@@ -3,7 +3,6 @@ Privacy-safe Sentry SDK configuration and PII/secret scrubbing hooks.
 
 Rules:
 - Initialized ONLY when `SENTRY_DSN` is explicitly provided and non-empty.
-- `send_default_pii=False` at all times.
 - Strips Authorization headers, cookies, passwords, tokens, PINs, emails, and
   phone numbers from events before transmission.
 - Redacts entire request payloads for `/api/auth/*` and `/api/sales/offline-sync/`.
@@ -255,7 +254,6 @@ def init_sentry(*, debug: bool = False, app_version: str = '1.5.0') -> bool:
     sentry_sdk.init(
         dsn=dsn,
         integrations=[DjangoIntegration()],
-        send_default_pii=False,
         traces_sample_rate=traces_sample_rate,
         environment=environment,
         release=release,
