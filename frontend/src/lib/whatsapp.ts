@@ -5,7 +5,7 @@ import {
   parseQuantity,
   subtractMoney,
 } from './money';
-import type { Customer, InvoiceResponse } from '../types/erp';
+import type { Customer, InvoiceResponse, UpcomingOutgoingCheque } from '../types/erp';
 
 /**
  * Formats a Sri Lankan phone number for wa.me deep links.
@@ -127,6 +127,26 @@ export function buildCreditReminderWhatsAppText(
     `This is a friendly reminder from *${store}* regarding your outstanding credit balance of *${balance}*.`,
     '',
     'Kindly arrange settlement at your earliest convenience. Please ignore this message if you have already settled the payment.',
+    '',
+    'Thank you,',
+    store,
+  ].join('\n');
+}
+
+/**
+ * Builds a clean WhatsApp confirmation / reminder note for an upcoming outgoing supplier PD cheque.
+ */
+export function buildSupplierChequeAlertWhatsAppText(
+  cheque: UpcomingOutgoingCheque,
+  shopName?: string | null
+): string {
+  const store = shopName?.trim() || 'Modulr Store';
+  return [
+    `Hello ${cheque.supplier_name},`,
+    '',
+    `This is a cheque due reminder from *${store}* regarding outgoing Cheque *#${cheque.cheque_number}* (${cheque.bank_name}) for *${formatLKR(cheque.amount)}*, maturing on *${cheque.due_date}*.`,
+    '',
+    'Please feel free to contact us if you need any clarification ahead of clearing.',
     '',
     'Thank you,',
     store,

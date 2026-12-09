@@ -48,6 +48,7 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
             'enable_pos_customer_phone': True,
             'return_window_days': 14,
             'require_manager_approval_for_returns': True,
+            'whatsapp_supplier_alerts_enabled': False,
         }
     return {
         'tax_mode': settings_obj.tax_mode,
@@ -57,6 +58,7 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
         'enable_pos_customer_phone': bool(settings_obj.enable_pos_customer_phone),
         'return_window_days': int(settings_obj.return_window_days),
         'require_manager_approval_for_returns': bool(settings_obj.require_manager_approval_for_returns),
+        'whatsapp_supplier_alerts_enabled': bool(settings_obj.whatsapp_supplier_alerts_enabled),
     }
 
 
@@ -95,6 +97,7 @@ class ShopSerializer(serializers.ModelSerializer):
     enable_pos_customer_phone = serializers.SerializerMethodField()
     return_window_days = serializers.SerializerMethodField()
     require_manager_approval_for_returns = serializers.SerializerMethodField()
+    whatsapp_supplier_alerts_enabled = serializers.SerializerMethodField()
     days_remaining = serializers.SerializerMethodField()
     is_subscription_valid = serializers.SerializerMethodField()
     staff_count = serializers.SerializerMethodField()
@@ -132,6 +135,7 @@ class ShopSerializer(serializers.ModelSerializer):
             'enable_pos_customer_phone',
             'return_window_days',
             'require_manager_approval_for_returns',
+            'whatsapp_supplier_alerts_enabled',
             'created_at',
             'updated_at',
         )
@@ -159,6 +163,7 @@ class ShopSerializer(serializers.ModelSerializer):
             'enable_pos_customer_phone',
             'return_window_days',
             'require_manager_approval_for_returns',
+            'whatsapp_supplier_alerts_enabled',
             'created_at',
             'updated_at',
         )
@@ -195,6 +200,9 @@ class ShopSerializer(serializers.ModelSerializer):
 
     def get_require_manager_approval_for_returns(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['require_manager_approval_for_returns'])
+
+    def get_whatsapp_supplier_alerts_enabled(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['whatsapp_supplier_alerts_enabled'])
 
 
 class UserMeSerializer(serializers.ModelSerializer):
@@ -266,6 +274,7 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'enable_pos_customer_phone',
             'return_window_days',
             'require_manager_approval_for_returns',
+            'whatsapp_supplier_alerts_enabled',
         )
 
     def validate_return_window_days(self, value):

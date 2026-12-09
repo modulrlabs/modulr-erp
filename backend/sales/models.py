@@ -608,21 +608,41 @@ class CreditPayment(ShopAwareModel):
 
 class PDCheque(ShopAwareModel):
     """
-    Tracks Post-Dated (PD) Cheques received from customers for credit or wholesale transactions.
+    Tracks Post-Dated (PD) Cheques received from customers (INCOMING) or issued to suppliers (OUTGOING).
     """
+    class Direction(models.TextChoices):
+        INCOMING = 'INCOMING', 'Incoming (Customer)'
+        OUTGOING = 'OUTGOING', 'Outgoing (Supplier)'
+
     class Status(models.TextChoices):
         PENDING = 'PENDING', 'Pending Deposit'
         DEPOSITED = 'DEPOSITED', 'Deposited at Bank'
         CLEARED = 'CLEARED', 'Cleared (Funds Realized)'
         BOUNCED = 'BOUNCED', 'Bounced / Returned'
+        CANCELLED = 'CANCELLED', 'Cancelled / Voided'
 
+    direction = models.CharField(
+        max_length=12,
+        choices=Direction.choices,
+        default=Direction.INCOMING,
+        db_index=True,
+        help_text="Cheque cash-flow direction (INCOMING from customer or OUTGOING to supplier)."
+    )
     customer = models.ForeignKey(
         Customer,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name='pd_cheques',
-        help_text="Customer who issued the cheque."
+        help_text="Customer who issued the cheque (when direction=INCOMING)."
+    )
+    supplier = models.ForeignKey(
+        'purchasing.Supplier',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='pd_cheques',
+        help_text="Supplier receiving the cheque (when direction=OUTGOING)."
     )
     cheque_number = models.CharField(
         max_length=50,

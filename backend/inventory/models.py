@@ -203,6 +203,7 @@ class StockMovement(ShopAwareModel):
         RETURN_RESTOCK = 'RETURN_RESTOCK', 'Sales Return (Restocked)'
         DAMAGED_WRITEOFF = 'DAMAGED_WRITEOFF', 'Damaged Return Write-off'
         PURCHASE = 'PURCHASE', 'Purchase (GRN)'
+        SUPPLIER_RETURN = 'SUPPLIER_RETURN', 'Supplier Return (Debit Note)'
         CSV_IMPORT = 'CSV_IMPORT', 'CSV Import'
         INITIAL_STOCK = 'INITIAL_STOCK', 'Initial Stock'
         ADJUSTMENT = 'ADJUSTMENT', 'Stock Adjustment'

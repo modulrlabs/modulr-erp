@@ -117,6 +117,8 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['grns'] });
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      queryClient.invalidateQueries({ queryKey: ['supplier-ledger'] });
+      queryClient.invalidateQueries({ queryKey: ['payables-aging'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['batches'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });

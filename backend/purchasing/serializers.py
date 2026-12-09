@@ -9,13 +9,33 @@ from core.mixins import validate_tenant_fk
 from core.models import Shop
 from inventory.models import Product, ProductBatch, StockMovement
 
-from .models import GRN, GRNItem, Supplier, SupplierPayment
+from .models import (
+    GRN,
+    GRNItem,
+    Supplier,
+    SupplierLedgerEntry,
+    SupplierPayment,
+    SupplierPaymentAllocation,
+    SupplierReturn,
+    SupplierReturnItem,
+)
+from .services import (
+    ZERO_MONEY,
+    auto_apply_open_advances_to_grn,
+    generate_sequential_code,
+    get_grn_remaining_unpaid,
+    record_supplier_payment,
+    record_supplier_return,
+)
 
 
 class SupplierSerializer(serializers.ModelSerializer):
     """
-    Serializer for Supplier accounts and outstanding payable balance.
+    Serializer for Supplier accounts with ledger-derived payable & advance balances.
     """
+
+    total_payable_balance = serializers.SerializerMethodField()
+    advance_credit_balance = serializers.SerializerMethodField()
 
     class Meta:
         model = Supplier
@@ -28,10 +48,31 @@ class SupplierSerializer(serializers.ModelSerializer):
             'email',
             'address',
             'total_payable_balance',
+            'advance_credit_balance',
             'created_at',
             'updated_at',
         )
-        read_only_fields = ('id', 'public_id', 'total_payable_balance', 'created_at', 'updated_at')
+        read_only_fields = (
+            'id',
+            'public_id',
+            'total_payable_balance',
+            'advance_credit_balance',
+            'created_at',
+            'updated_at',
+        )
+
+    def _net_balance(self, obj: Supplier) -> Decimal:
+        if hasattr(obj, 'derived_net_balance') and obj.derived_net_balance is not None:
+            return Decimal(obj.derived_net_balance).quantize(Decimal('0.01'))
+        return obj.net_ledger_balance
+
+    def get_total_payable_balance(self, obj: Supplier) -> str:
+        val = max(ZERO_MONEY, self._net_balance(obj))
+        return f'{val:.2f}'
+
+    def get_advance_credit_balance(self, obj: Supplier) -> str:
+        val = max(ZERO_MONEY, -self._net_balance(obj))
+        return f'{val:.2f}'
 
 
 class GRNItemSerializer(serializers.ModelSerializer):
@@ -58,6 +99,9 @@ class GRNSerializer(serializers.ModelSerializer):
     supplier_name = serializers.CharField(source='supplier.name', read_only=True)
     supplier_public_id = serializers.UUIDField(source='supplier.public_id', read_only=True)
     received_by_name = serializers.CharField(source='received_by.username', read_only=True)
+    allocated_paid_amount = serializers.SerializerMethodField()
+    returned_credit_amount = serializers.SerializerMethodField()
+    remaining_unpaid = serializers.SerializerMethodField()
 
     class Meta:
         model = GRN
@@ -75,6 +119,9 @@ class GRNSerializer(serializers.ModelSerializer):
             'total_amount',
             'amount_paid',
             'credit_amount',
+            'allocated_paid_amount',
+            'returned_credit_amount',
+            'remaining_unpaid',
             'payment_method',
             'notes',
             'items',
@@ -82,6 +129,34 @@ class GRNSerializer(serializers.ModelSerializer):
             'updated_at',
         )
         read_only_fields = fields
+
+    def _get_alloc_and_ret(self, obj: GRN) -> tuple[Decimal, Decimal]:
+        if hasattr(obj, 'allocated_paid_agg') and hasattr(obj, 'returned_credit_agg'):
+            alloc = Decimal(obj.allocated_paid_agg or ZERO_MONEY).quantize(Decimal('0.01'))
+            ret = Decimal(obj.returned_credit_agg or ZERO_MONEY).quantize(Decimal('0.01'))
+            return alloc, ret
+        remaining = get_grn_remaining_unpaid(obj)
+        paid_plus_alloc_plus_ret = max(ZERO_MONEY, obj.total_amount - obj.amount_paid - remaining)
+        return paid_plus_alloc_plus_ret, ZERO_MONEY
+
+    def get_allocated_paid_amount(self, obj: GRN) -> str:
+        if hasattr(obj, 'allocated_paid_agg'):
+            return f'{Decimal(obj.allocated_paid_agg or ZERO_MONEY):.2f}'
+        alloc, _ = self._get_alloc_and_ret(obj)
+        return f'{alloc:.2f}'
+
+    def get_returned_credit_amount(self, obj: GRN) -> str:
+        if hasattr(obj, 'returned_credit_agg'):
+            return f'{Decimal(obj.returned_credit_agg or ZERO_MONEY):.2f}'
+        return '0.00'
+
+    def get_remaining_unpaid(self, obj: GRN) -> str:
+        if hasattr(obj, 'allocated_paid_agg') and hasattr(obj, 'returned_credit_agg'):
+            alloc = Decimal(obj.allocated_paid_agg or ZERO_MONEY)
+            ret = Decimal(obj.returned_credit_agg or ZERO_MONEY)
+            rem = max(ZERO_MONEY, (obj.total_amount - obj.amount_paid - alloc - ret).quantize(Decimal('0.01')))
+            return f'{rem:.2f}'
+        return f'{get_grn_remaining_unpaid(obj):.2f}'
 
 
 class GRNItemInputSerializer(serializers.Serializer):
@@ -114,7 +189,8 @@ class GRNCreateSerializer(serializers.Serializer):
     Atomic Goods Received Note creation:
     - Increments Product.stock_quantity and updates Weighted Average Product.cost_price
     - Records StockMovement (PURCHASE) ledger entries
-    - Increments Supplier.total_payable_balance by unpaid credit_amount
+    - Posts immutable SupplierLedgerEntry records (`GRN_PURCHASE` debit + initial `PAYMENT` credit if paid)
+    - Automatically applies any unallocated Supplier advance credit onto unpaid GRN balance
     - Logs GRN_CREATED to AuditLog
     """
 
@@ -156,7 +232,6 @@ class GRNCreateSerializer(serializers.Serializer):
         raw_amount_paid = validated_data['amount_paid']
 
         with transaction.atomic():
-            # Lock Shop row for race-safe sequential GRN number generation
             Shop.objects.select_for_update().get(id=shop.id)
 
             supplier_locked = Supplier.objects.select_for_update().filter(
@@ -217,8 +292,7 @@ class GRNCreateSerializer(serializers.Serializer):
                 Decimal('0.01'), rounding=ROUND_HALF_UP
             )
 
-            seq = GRN.objects.filter(shop=shop).count() + 1
-            grn_number = f'GRN-{seq:05d}'
+            grn_number = generate_sequential_code(shop, GRN, 'grn_number', 'GRN', width=5)
 
             grn = GRN.objects.create(
                 shop=shop,
@@ -312,9 +386,44 @@ class GRNCreateSerializer(serializers.Serializer):
                     performed_by=user,
                 )
 
-            if credit_amount > Decimal('0.00'):
-                supplier_locked.total_payable_balance += credit_amount
-                supplier_locked.save(update_fields=['total_payable_balance', 'updated_at'])
+            # Capture existing advance credit BEFORE posting new GRN debit
+            has_prior_advance = supplier_locked.advance_credit_balance > ZERO_MONEY
+
+            SupplierLedgerEntry.objects.create(
+                shop=shop,
+                supplier=supplier_locked,
+                entry_type=SupplierLedgerEntry.EntryType.GRN_PURCHASE,
+                reference_number=grn.grn_number,
+                grn=grn,
+                debit_amount=total_amount,
+                credit_amount=ZERO_MONEY,
+                notes=validated_data.get('notes', '') or f'Goods received via {grn.grn_number}',
+                created_by=user,
+            )
+
+            if amount_paid > ZERO_MONEY:
+                SupplierLedgerEntry.objects.create(
+                    shop=shop,
+                    supplier=supplier_locked,
+                    entry_type=SupplierLedgerEntry.EntryType.PAYMENT,
+                    reference_number=f'{grn.grn_number}-INIT',
+                    grn=grn,
+                    debit_amount=ZERO_MONEY,
+                    credit_amount=amount_paid,
+                    notes=f'Initial {grn.get_payment_method_display()} payment on {grn.grn_number}',
+                    created_by=user,
+                )
+
+            advance_applied = ZERO_MONEY
+            if has_prior_advance and credit_amount > ZERO_MONEY:
+                # Recompute available advance before the GRN debit landed
+                advance_applied = _apply_prior_advance_if_available(
+                    shop=shop,
+                    supplier=supplier_locked,
+                    grn=grn,
+                    user=user,
+                    new_grn_debit=credit_amount,
+                )
 
             log_audit_event(
                 action='GRN_CREATED',
@@ -328,6 +437,7 @@ class GRNCreateSerializer(serializers.Serializer):
                     'total_amount': grn.total_amount,
                     'amount_paid': grn.amount_paid,
                     'credit_amount': grn.credit_amount,
+                    'advance_applied': advance_applied,
                     'items_count': len(computed_lines),
                 },
             )
@@ -335,109 +445,364 @@ class GRNCreateSerializer(serializers.Serializer):
             return grn
 
 
+def _apply_prior_advance_if_available(
+    *,
+    shop: Shop,
+    supplier: Supplier,
+    grn: GRN,
+    user,
+    new_grn_debit: Decimal,
+) -> Decimal:
+    """
+    Auto-allocates unallocated prior advance from POSTED payments onto `grn`.
+    Since GRN debit already reduced `advance_credit_balance`, budget is `min(new_grn_debit, unallocated_sum)`.
+    """
+    from django.db.models import Sum
+    from django.db.models.functions import Coalesce
+
+    # Check total unallocated advance on earlier posted payments
+    posted_payments = list(
+        SupplierPayment.objects.select_for_update()
+        .filter(shop=shop, supplier=supplier, status=SupplierPayment.Status.POSTED)
+        .order_by('payment_date', 'created_at', 'id')
+    )
+    unallocated_total = ZERO_MONEY
+    for p in posted_payments:
+        alloc = p.allocations.aggregate(total=Coalesce(Sum('allocated_amount'), ZERO_MONEY))['total']
+        unallocated_total += max(ZERO_MONEY, p.amount_paid - alloc)
+
+    if unallocated_total <= ZERO_MONEY:
+        return ZERO_MONEY
+
+    budget = min(new_grn_debit, unallocated_total)
+    total_applied = ZERO_MONEY
+
+    for p in posted_payments:
+        if budget <= ZERO_MONEY:
+            break
+        alloc = p.allocations.aggregate(total=Coalesce(Sum('allocated_amount'), ZERO_MONEY))['total']
+        unallocated = max(ZERO_MONEY, p.amount_paid - alloc)
+        if unallocated <= ZERO_MONEY:
+            continue
+
+        take = min(budget, unallocated)
+        SupplierPaymentAllocation.objects.create(
+            shop=shop,
+            payment=p,
+            grn=grn,
+            allocated_amount=take,
+        )
+        SupplierLedgerEntry.objects.create(
+            shop=shop,
+            supplier=supplier,
+            entry_type=SupplierLedgerEntry.EntryType.ADVANCE_ADJUSTMENT,
+            reference_number=p.voucher_number or f'PAY-{p.pk}',
+            grn=grn,
+            payment=p,
+            debit_amount=ZERO_MONEY,
+            credit_amount=ZERO_MONEY,
+            notes=(
+                f'Applied Rs. {take:.2f} advance from {p.voucher_number or p.public_id} '
+                f'to {grn.grn_number}'
+            ),
+            created_by=user,
+        )
+        total_applied += take
+        budget -= take
+
+    return total_applied.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+# Preserve import reference to auto_apply_open_advances_to_grn cleanly
+__all_helpers__ = (auto_apply_open_advances_to_grn,)
+
+
+class SupplierPaymentAllocationSerializer(serializers.ModelSerializer):
+    grn_public_id = serializers.UUIDField(source='grn.public_id', read_only=True)
+    grn_number = serializers.CharField(source='grn.grn_number', read_only=True)
+    grn_total_amount = serializers.DecimalField(
+        source='grn.total_amount', max_digits=12, decimal_places=2, read_only=True
+    )
+
+    class Meta:
+        model = SupplierPaymentAllocation
+        fields = (
+            'id',
+            'public_id',
+            'grn',
+            'grn_public_id',
+            'grn_number',
+            'grn_total_amount',
+            'allocated_amount',
+        )
+        read_only_fields = fields
+
+
 class SupplierPaymentSerializer(serializers.ModelSerializer):
     supplier_name = serializers.CharField(source='supplier.name', read_only=True)
     supplier_public_id = serializers.UUIDField(source='supplier.public_id', read_only=True)
     paid_by_name = serializers.CharField(source='paid_by.username', read_only=True)
+    reversed_by_name = serializers.CharField(
+        source='reversed_by.username', read_only=True, default=None
+    )
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    amount = serializers.DecimalField(
+        source='amount_paid', max_digits=12, decimal_places=2, read_only=True
+    )
+    reference_no = serializers.CharField(source='reference_number', read_only=True)
+    cheque_public_id = serializers.UUIDField(
+        source='cheque_record.public_id', read_only=True, default=None
+    )
+    cheque_status = serializers.CharField(
+        source='cheque_record.status', read_only=True, default=None
+    )
+    cheque_due_date = serializers.DateField(
+        source='cheque_record.due_date', read_only=True, default=None
+    )
+    allocations = SupplierPaymentAllocationSerializer(many=True, read_only=True)
 
     class Meta:
         model = SupplierPayment
         fields = (
             'id',
             'public_id',
+            'voucher_number',
             'supplier',
             'supplier_public_id',
             'supplier_name',
+            'payment_date',
             'amount_paid',
+            'amount',
+            'advance_amount',
             'payment_method',
             'reference_number',
+            'reference_no',
+            'cheque_record',
+            'cheque_public_id',
+            'cheque_status',
+            'cheque_due_date',
+            'status',
+            'status_display',
             'notes',
             'paid_by',
             'paid_by_name',
+            'reversed_by',
+            'reversed_by_name',
+            'reversed_at',
+            'reversal_reason',
+            'allocations',
             'created_at',
         )
-        read_only_fields = (
-            'id',
-            'public_id',
-            'supplier_public_id',
-            'supplier_name',
-            'paid_by',
-            'paid_by_name',
-            'created_at',
+        read_only_fields = fields
+
+
+class SupplierPaymentAllocationInputSerializer(serializers.Serializer):
+    grn_id = serializers.CharField(required=True)
+    amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal('0.01'),
+    )
+
+
+class SupplierPaymentCreateSerializer(serializers.Serializer):
+    """
+    Validates Stage 10 SupplierPayment creation (FIFO auto or manual GRN allocations,
+    advance guard, and Outgoing PDCheque linkage).
+    """
+
+    supplier = serializers.CharField(required=True)
+    amount_paid = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        min_value=Decimal('0.01'),
+    )
+    amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        min_value=Decimal('0.01'),
+    )
+    payment_date = serializers.DateField(required=False, default=timezone.localdate)
+    payment_method = serializers.ChoiceField(
+        choices=SupplierPayment.PaymentMethod.choices,
+        default=SupplierPayment.PaymentMethod.CASH,
+    )
+    reference_number = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=''
+    )
+    reference_no = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=''
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default='')
+    allow_advance = serializers.BooleanField(required=False, default=False)
+    allocations = SupplierPaymentAllocationInputSerializer(many=True, required=False, default=list)
+    cheque_number = serializers.CharField(
+        max_length=50, required=False, allow_blank=True, default=''
+    )
+    bank_name = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=''
+    )
+    due_date = serializers.DateField(required=False, allow_null=True, default=None)
+
+    def validate(self, attrs):
+        amt = attrs.get('amount_paid') if attrs.get('amount_paid') is not None else attrs.get('amount')
+        if amt is None:
+            raise serializers.ValidationError({'amount_paid': 'Payment amount is required.'})
+        attrs['resolved_amount'] = amt
+        attrs['resolved_reference'] = (
+            attrs.get('reference_number') or attrs.get('reference_no') or ''
         )
-
-    def validate_supplier(self, value):
-        request = self.context.get('request')
-        shop = getattr(getattr(request, 'user', None), 'shop', None)
-        supplier = validate_tenant_fk(value, shop, field_name='supplier')
-        if supplier.is_deleted:
-            raise serializers.ValidationError('Selected supplier has been deleted.')
-        return supplier
-
-    def validate_amount_paid(self, value):
-        if value <= Decimal('0.00'):
-            raise serializers.ValidationError('Payment amount must be greater than zero.')
-        return value
+        return attrs
 
     def create(self, validated_data):
         request = self.context['request']
-        user = request.user
-        shop = user.shop
-        supplier = validated_data['supplier']
-        amount_paid = validated_data['amount_paid'].quantize(
-            Decimal('0.01'), rounding=ROUND_HALF_UP
+        return record_supplier_payment(
+            shop=request.user.shop,
+            actor=request.user,
+            supplier_ref=validated_data['supplier'],
+            validated_data=validated_data,
         )
 
-        with transaction.atomic():
-            supplier_locked = Supplier.objects.select_for_update().filter(
-                id=supplier.id,
-                shop=shop,
-                is_deleted=False,
-            ).first()
-            if not supplier_locked:
-                raise serializers.ValidationError({'supplier': 'Supplier not found or unavailable.'})
 
-            if amount_paid > supplier_locked.total_payable_balance:
-                raise serializers.ValidationError({
-                    'amount_paid': (
-                        f'Payment amount (Rs. {amount_paid}) exceeds outstanding payable '
-                        f'balance (Rs. {supplier_locked.total_payable_balance}).'
-                    )
-                })
+class SupplierPaymentReverseSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=True, min_length=3)
 
-            old_balance = supplier_locked.total_payable_balance
-            supplier_locked.total_payable_balance = (
-                old_balance - amount_paid
-            ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-            supplier_locked.save(update_fields=['total_payable_balance', 'updated_at'])
 
-            payment = SupplierPayment.objects.create(
-                shop=shop,
-                supplier=supplier_locked,
-                amount_paid=amount_paid,
-                payment_method=validated_data.get(
-                    'payment_method', SupplierPayment.PaymentMethod.CASH
-                ),
-                reference_number=validated_data.get('reference_number', ''),
-                notes=validated_data.get('notes', ''),
-                paid_by=user,
-            )
+class SupplierReturnItemSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.name', read_only=True)
+    batch_number = serializers.CharField(source='batch.batch_number', read_only=True, default=None)
 
-            log_audit_event(
-                action='SUPPLIER_PAYMENT_RECORDED',
-                target_model='SupplierPayment',
-                target_id=str(payment.public_id),
-                shop=shop,
-                actor=user,
-                before_state={
-                    'supplier_id': str(supplier_locked.public_id),
-                    'total_payable_balance': old_balance,
-                },
-                after_state={
-                    'supplier_id': str(supplier_locked.public_id),
-                    'amount_paid': amount_paid,
-                    'total_payable_balance': supplier_locked.total_payable_balance,
-                },
-            )
+    class Meta:
+        model = SupplierReturnItem
+        fields = (
+            'id',
+            'public_id',
+            'product',
+            'product_name',
+            'batch',
+            'batch_number',
+            'return_qty',
+            'unit_cost',
+            'line_total',
+        )
+        read_only_fields = fields
 
-            return payment
+
+class SupplierReturnSerializer(serializers.ModelSerializer):
+    items = SupplierReturnItemSerializer(many=True, read_only=True)
+    supplier_public_id = serializers.UUIDField(source='supplier.public_id', read_only=True)
+    supplier_name = serializers.CharField(source='supplier.name', read_only=True)
+    grn_public_id = serializers.UUIDField(source='grn.public_id', read_only=True, default=None)
+    grn_number = serializers.CharField(source='grn.grn_number', read_only=True, default=None)
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True)
+
+    class Meta:
+        model = SupplierReturn
+        fields = (
+            'id',
+            'public_id',
+            'debit_note_number',
+            'supplier',
+            'supplier_public_id',
+            'supplier_name',
+            'grn',
+            'grn_public_id',
+            'grn_number',
+            'total_amount',
+            'reason',
+            'created_by',
+            'created_by_name',
+            'items',
+            'created_at',
+        )
+        read_only_fields = fields
+
+
+class SupplierReturnItemInputSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    batch_id = serializers.IntegerField(required=False, allow_null=True, default=None)
+    return_qty = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        required=False,
+        min_value=Decimal('0.001'),
+    )
+    quantity = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        required=False,
+        min_value=Decimal('0.001'),
+    )
+    unit_cost = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=Decimal('0.00'),
+        default=None,
+    )
+
+    def validate(self, attrs):
+        if attrs.get('return_qty') is None and attrs.get('quantity') is None:
+            raise serializers.ValidationError("Either 'return_qty' or 'quantity' is required.")
+        return attrs
+
+
+class SupplierReturnCreateSerializer(serializers.Serializer):
+    supplier = serializers.CharField(required=True)
+    grn = serializers.CharField(required=False, allow_null=True, allow_blank=True, default=None)
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
+    items = SupplierReturnItemInputSerializer(many=True, allow_empty=False)
+
+    def create(self, validated_data):
+        request = self.context['request']
+        return record_supplier_return(
+            shop=request.user.shop,
+            actor=request.user,
+            supplier_ref=validated_data['supplier'],
+            validated_data=validated_data,
+        )
+
+
+class SupplierLedgerEntrySerializer(serializers.ModelSerializer):
+    entry_type_display = serializers.CharField(source='get_entry_type_display', read_only=True)
+    supplier_public_id = serializers.UUIDField(source='supplier.public_id', read_only=True)
+    supplier_name = serializers.CharField(source='supplier.name', read_only=True)
+    grn_number = serializers.CharField(source='grn.grn_number', read_only=True, default=None)
+    payment_voucher = serializers.CharField(
+        source='payment.voucher_number', read_only=True, default=None
+    )
+    debit_note_number = serializers.CharField(
+        source='supplier_return.debit_note_number', read_only=True, default=None
+    )
+    created_by_name = serializers.CharField(
+        source='created_by.username', read_only=True, default=None
+    )
+
+    class Meta:
+        model = SupplierLedgerEntry
+        fields = (
+            'id',
+            'public_id',
+            'supplier',
+            'supplier_public_id',
+            'supplier_name',
+            'entry_type',
+            'entry_type_display',
+            'reference_number',
+            'grn',
+            'grn_number',
+            'payment',
+            'payment_voucher',
+            'supplier_return',
+            'debit_note_number',
+            'debit_amount',
+            'credit_amount',
+            'notes',
+            'created_by',
+            'created_by_name',
+            'created_at',
+        )
+        read_only_fields = fields

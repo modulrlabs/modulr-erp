@@ -851,9 +851,14 @@ class CreditPaymentSerializer(serializers.ModelSerializer):
 
 class PDChequeSerializer(serializers.ModelSerializer):
     """
-    Serializer for Post-Dated Cheques.
+    Serializer for Incoming (Customer) and Outgoing (Supplier) Post-Dated Cheques.
     """
+    direction_display = serializers.CharField(source='get_direction_display', read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True, default=None)
+    supplier_name = serializers.CharField(source='supplier.name', read_only=True, default=None)
+    supplier_public_id = serializers.UUIDField(
+        source='supplier.public_id', read_only=True, default=None
+    )
     status_display = serializers.CharField(source='get_status_display', read_only=True)
 
     class Meta:
@@ -861,8 +866,13 @@ class PDChequeSerializer(serializers.ModelSerializer):
         fields = (
             'id',
             'public_id',
+            'direction',
+            'direction_display',
             'customer',
             'customer_name',
+            'supplier',
+            'supplier_public_id',
+            'supplier_name',
             'cheque_number',
             'bank_name',
             'amount',
@@ -873,7 +883,17 @@ class PDChequeSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         )
-        read_only_fields = ('id', 'public_id', 'customer_name', 'status_display', 'created_at', 'updated_at')
+        read_only_fields = (
+            'id',
+            'public_id',
+            'direction_display',
+            'customer_name',
+            'supplier_public_id',
+            'supplier_name',
+            'status_display',
+            'created_at',
+            'updated_at',
+        )
 
     def validate_customer(self, value):
         if value is None:
@@ -881,6 +901,30 @@ class PDChequeSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         shop = getattr(getattr(request, 'user', None), 'shop', None)
         return validate_tenant_fk(value, shop, field_name="customer")
+
+    def validate_supplier(self, value):
+        if value is None:
+            return value
+        request = self.context.get('request')
+        shop = getattr(getattr(request, 'user', None), 'shop', None)
+        return validate_tenant_fk(value, shop, field_name="supplier")
+
+    def validate(self, attrs):
+        direction = attrs.get(
+            'direction',
+            getattr(self.instance, 'direction', PDCheque.Direction.INCOMING),
+        )
+        customer = attrs.get('customer', getattr(self.instance, 'customer', None))
+        supplier = attrs.get('supplier', getattr(self.instance, 'supplier', None))
+        if direction == PDCheque.Direction.OUTGOING and customer is not None:
+            raise serializers.ValidationError({
+                'customer': 'Outgoing supplier cheques cannot reference a customer.'
+            })
+        if direction == PDCheque.Direction.INCOMING and supplier is not None:
+            raise serializers.ValidationError({
+                'supplier': 'Incoming customer cheques cannot reference a supplier.'
+            })
+        return attrs
 
     def validate_amount(self, value):
         if value <= Decimal('0.00'):

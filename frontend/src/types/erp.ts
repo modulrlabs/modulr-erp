@@ -69,6 +69,7 @@ export interface ShopProfile {
   enable_pos_customer_phone?: boolean;
   return_window_days?: number;
   require_manager_approval_for_returns?: boolean;
+  whatsapp_supplier_alerts_enabled?: boolean;
   features: ShopFeatures;
 }
 
@@ -88,6 +89,7 @@ export interface ShopSettings {
   enable_pos_customer_phone: boolean;
   return_window_days?: number;
   require_manager_approval_for_returns?: boolean;
+  whatsapp_supplier_alerts_enabled?: boolean;
 }
 
 export interface Category {
@@ -154,13 +156,19 @@ export interface CreditPaymentResponse {
   created_at: string;
 }
 
-export type PDChequeStatus = 'PENDING' | 'CLEARED' | 'BOUNCED';
+export type PDChequeDirection = 'INCOMING' | 'OUTGOING';
+export type PDChequeStatus = 'PENDING' | 'DEPOSITED' | 'CLEARED' | 'BOUNCED' | 'CANCELLED';
 
 export interface PDCheque {
   id: number;
   public_id: string;
+  direction: PDChequeDirection;
+  direction_display?: string;
   customer: number | null;
   customer_name: string | null;
+  supplier: number | null;
+  supplier_public_id?: string | null;
+  supplier_name: string | null;
   cheque_number: string;
   bank_name: string;
   amount: string;
@@ -173,7 +181,9 @@ export interface PDCheque {
 }
 
 export interface CreatePDChequePayload {
+  direction?: PDChequeDirection;
   customer?: number | null;
+  supplier?: number | null;
   cheque_number: string;
   bank_name: string;
   amount: string;
@@ -182,7 +192,7 @@ export interface CreatePDChequePayload {
 }
 
 export interface UpdatePDChequeStatusPayload {
-  status: PDChequeStatus;
+  status: 'PENDING' | 'DEPOSITED' | 'CLEARED' | 'BOUNCED' | 'CANCELLED';
   notes?: string;
 }
 
@@ -616,6 +626,7 @@ export interface Supplier {
   email: string;
   address: string;
   total_payable_balance: string;
+  advance_credit_balance?: string;
   created_at?: string;
   updated_at?: string;
 }
@@ -657,6 +668,9 @@ export interface GRN {
   total_amount: string;
   amount_paid: string;
   credit_amount: string;
+  allocated_paid_amount?: string;
+  returned_credit_amount?: string;
+  remaining_unpaid?: string;
   payment_method: GRNPaymentMethod;
   notes: string;
   items: GRNItem[];
@@ -683,28 +697,206 @@ export interface CreateGRNPayload {
 }
 
 export type SupplierPaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CHEQUE';
+export type SupplierPaymentStatus = 'POSTED' | 'REVERSED';
+
+export interface SupplierPaymentAllocation {
+  id: number;
+  public_id: string;
+  grn: number;
+  grn_public_id: string;
+  grn_number: string;
+  grn_received_date: string;
+  allocated_amount: string;
+}
 
 export interface SupplierPayment {
   id: number;
   public_id: string;
+  voucher_number: string;
   supplier: number;
   supplier_public_id: string;
   supplier_name: string;
+  payment_date: string;
   amount_paid: string;
+  advance_amount: string;
   payment_method: SupplierPaymentMethod;
   reference_number: string;
+  cheque_record?: number | null;
+  cheque_public_id?: string | null;
+  cheque_number?: string | null;
+  cheque_bank_name?: string | null;
+  cheque_due_date?: string | null;
+  cheque_status?: PDChequeStatus | null;
+  status: SupplierPaymentStatus;
+  reversed_by?: number | null;
+  reversed_by_name?: string | null;
+  reversed_at?: string | null;
+  reversal_reason?: string;
+  allocations?: SupplierPaymentAllocation[];
   notes: string;
   paid_by: number;
   paid_by_name: string;
   created_at: string;
 }
 
+export interface CreateSupplierPaymentAllocationInput {
+  grn_id: number;
+  amount: string;
+}
+
 export interface CreateSupplierPaymentPayload {
   supplier: number;
   amount_paid: string;
+  payment_date?: string;
   payment_method: SupplierPaymentMethod;
   reference_number?: string;
   notes?: string;
+  allow_advance?: boolean;
+  allocations?: CreateSupplierPaymentAllocationInput[];
+  cheque_number?: string;
+  bank_name?: string;
+  due_date?: string;
+}
+
+export interface SupplierOpenGRN {
+  id: number;
+  public_id: string;
+  grn_number: string;
+  supplier_invoice_number: string;
+  received_date: string;
+  age_days: number;
+  total_amount: string;
+  amount_paid: string;
+  allocated_paid_amount: string;
+  returned_credit_amount: string;
+  remaining_unpaid: string;
+}
+
+export type SupplierLedgerEntryType =
+  | 'GRN_PURCHASE'
+  | 'PAYMENT'
+  | 'PAYMENT_REVERSAL'
+  | 'SUPPLIER_RETURN'
+  | 'ADVANCE_ADJUSTMENT';
+
+export interface SupplierLedgerEntry {
+  id: number;
+  public_id: string;
+  supplier: number;
+  supplier_name: string;
+  entry_type: SupplierLedgerEntryType;
+  entry_type_display: string;
+  reference_number: string;
+  grn: number | null;
+  grn_number: string | null;
+  payment: number | null;
+  payment_voucher: string | null;
+  supplier_return: number | null;
+  debit_note_number: string | null;
+  debit_amount: string;
+  credit_amount: string;
+  running_balance?: string;
+  notes: string;
+  created_by: number;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface SupplierLedgerResponse {
+  supplier: Supplier;
+  open_grns: SupplierOpenGRN[];
+  entries: SupplierLedgerEntry[];
+}
+
+export interface SupplierReturnItem {
+  id: number;
+  public_id: string;
+  product: number;
+  product_public_id: string;
+  product_name: string;
+  product_barcode: string;
+  batch: number | null;
+  batch_number: string | null;
+  return_qty: string;
+  unit_cost: string;
+  line_total: string;
+}
+
+export interface SupplierReturn {
+  id: number;
+  public_id: string;
+  debit_note_number: string;
+  supplier: number;
+  supplier_public_id: string;
+  supplier_name: string;
+  grn: number | null;
+  grn_public_id: string | null;
+  grn_number: string | null;
+  total_amount: string;
+  reason: string;
+  created_by: number;
+  created_by_name: string;
+  items: SupplierReturnItem[];
+  created_at: string;
+}
+
+export interface CreateSupplierReturnItemInput {
+  product_id: number;
+  batch_id?: number | null;
+  return_qty: string;
+  unit_cost?: string;
+}
+
+export interface CreateSupplierReturnPayload {
+  supplier: number;
+  grn?: number | null;
+  reason?: string;
+  items: CreateSupplierReturnItemInput[];
+}
+
+export interface PayablesAgingSupplierRow {
+  supplier_id: number;
+  supplier_public_id: string;
+  supplier_name: string;
+  phone: string;
+  open_grn_count: number;
+  bucket_0_30: string;
+  bucket_31_60: string;
+  bucket_60_plus: string;
+  total_payable: string;
+  advance_credit: string;
+}
+
+export interface UpcomingOutgoingCheque {
+  id: number;
+  public_id: string;
+  cheque_number: string;
+  bank_name: string;
+  amount: string;
+  due_date: string;
+  days_until_due: number;
+  status: PDChequeStatus;
+  supplier_id: number | null;
+  supplier_public_id: string | null;
+  supplier_name: string;
+  supplier_phone: string;
+}
+
+export interface PayablesAgingReport {
+  as_of_date: string;
+  whatsapp_supplier_alerts_enabled: boolean;
+  summary: {
+    supplier_count: number;
+    bucket_0_30: string;
+    bucket_31_60: string;
+    bucket_60_plus: string;
+    total_payable: string;
+    total_advance_credit: string;
+    upcoming_cheques_count: number;
+    upcoming_cheques_total: string;
+  };
+  suppliers: PayablesAgingSupplierRow[];
+  upcoming_outgoing_cheques: UpcomingOutgoingCheque[];
 }
 
 export interface ProductBatch {
