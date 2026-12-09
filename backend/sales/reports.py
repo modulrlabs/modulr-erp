@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import models
-from django.db.models import Count, ExpressionWrapper, F, Sum
+from django.db.models import Count, ExpressionWrapper, F, Q, Sum
 from django.db.models.functions import Coalesce, TruncDate
 from django.http import HttpResponse
 from django.utils import timezone
@@ -579,3 +579,155 @@ class ReportExportView(APIView):
         response = HttpResponse(buffer.getvalue(), content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
+
+
+def build_returns_by_cashier_data(shop, date_from: date, date_to: date) -> dict:
+    """
+    Aggregate SalesReturn activity per staff member (`processed_by`) for owner fraud monitoring:
+    - return_count, total_refund_amount, cash_refunded, credit_reversed, exchange_count
+    - damaged_qty & damaged_value write-offs
+    - approving_managers list
+    """
+    returns_qs = SalesReturn.objects.filter(
+        shop=shop,
+        created_at__date__gte=date_from,
+        created_at__date__lte=date_to,
+    )
+
+    cashier_rows = list(
+        returns_qs.values(
+            'processed_by_id',
+            'processed_by__username',
+            'processed_by__first_name',
+            'processed_by__last_name',
+            'processed_by__role',
+        )
+        .annotate(
+            return_count=Count('id'),
+            total_refund_amount=Coalesce(
+                Sum('total_refund_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT
+            ),
+            cash_refunded=Coalesce(
+                Sum('cash_refunded'), ZERO_MONEY, output_field=MONEY_OUTPUT
+            ),
+            credit_reversed=Coalesce(
+                Sum('credit_reversed'), ZERO_MONEY, output_field=MONEY_OUTPUT
+            ),
+            exchange_count=Count(
+                'id',
+                filter=Q(refund_method=SalesReturn.RefundMethod.EXCHANGE),
+            ),
+        )
+        .order_by('-total_refund_amount', 'processed_by__username')
+    )
+
+    damaged_by_cashier = {
+        row['sales_return__processed_by_id']: row
+        for row in SalesReturnItem.objects.filter(
+            shop=shop,
+            sales_return__in=returns_qs,
+            condition=SalesReturnItem.Condition.DAMAGED,
+        )
+        .values('sales_return__processed_by_id')
+        .annotate(
+            damaged_qty=Coalesce(Sum('quantity'), ZERO_QTY, output_field=QTY_OUTPUT),
+            damaged_value=Coalesce(Sum('line_total'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+        )
+    }
+
+    approvers_by_cashier: dict[int, set[str]] = {}
+    for cid, approver_username in (
+        returns_qs.exclude(approved_by__isnull=True)
+        .values_list('processed_by_id', 'approved_by__username')
+        .distinct()
+    ):
+        approvers_by_cashier.setdefault(cid, set()).add(approver_username)
+
+    by_cashier = []
+    total_return_count = 0
+    total_refund = ZERO_MONEY
+    total_cash_refunded = ZERO_MONEY
+    total_credit_reversed = ZERO_MONEY
+    total_exchange_count = 0
+    total_damaged_qty = ZERO_QTY
+    total_damaged_value = ZERO_MONEY
+
+    for row in cashier_rows:
+        cid = row['processed_by_id']
+        full_name = (
+            f"{row.get('processed_by__first_name') or ''} {row.get('processed_by__last_name') or ''}".strip()
+            or row['processed_by__username']
+        )
+        dmg = damaged_by_cashier.get(cid)
+        dmg_qty = _quantize_qty(dmg['damaged_qty']) if dmg else ZERO_QTY
+        dmg_val = _quantize_money(dmg['damaged_value']) if dmg else ZERO_MONEY
+
+        ret_cnt = int(row['return_count'] or 0)
+        ex_cnt = int(row['exchange_count'] or 0)
+        tot_ref = _quantize_money(row['total_refund_amount'])
+        cash_ref = _quantize_money(row['cash_refunded'])
+        cred_rev = _quantize_money(row['credit_reversed'])
+
+        total_return_count += ret_cnt
+        total_refund += tot_ref
+        total_cash_refunded += cash_ref
+        total_credit_reversed += cred_rev
+        total_exchange_count += ex_cnt
+        total_damaged_qty += dmg_qty
+        total_damaged_value += dmg_val
+
+        by_cashier.append({
+            'cashier_id': cid,
+            'cashier_username': row['processed_by__username'],
+            'cashier_name': full_name,
+            'cashier_role': row['processed_by__role'],
+            'return_count': ret_cnt,
+            'total_refund_amount': tot_ref,
+            'cash_refunded': cash_ref,
+            'credit_reversed': cred_rev,
+            'exchange_count': ex_cnt,
+            'damaged_qty': dmg_qty,
+            'damaged_value': dmg_val,
+            'approving_managers': sorted(approvers_by_cashier.get(cid, set())),
+        })
+
+    return {
+        'period': {
+            'date_from': date_from.isoformat(),
+            'date_to': date_to.isoformat(),
+        },
+        'totals': {
+            'return_count': total_return_count,
+            'total_refund_amount': _quantize_money(total_refund),
+            'cash_refunded': _quantize_money(total_cash_refunded),
+            'credit_reversed': _quantize_money(total_credit_reversed),
+            'exchange_count': total_exchange_count,
+            'damaged_qty': _quantize_qty(total_damaged_qty),
+            'damaged_value': _quantize_money(total_damaged_value),
+        },
+        'by_cashier': by_cashier,
+    }
+
+
+class ReturnsByCashierReportView(APIView):
+    """
+    Returns by Cashier Fraud Monitoring Report:
+    GET /api/sales/reports/returns-by-cashier/?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD
+    """
+
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    required_permission = SUMMARY_REPORT_PERMS
+
+    @extend_schema(
+        summary='Returns by Cashier Report',
+        parameters=[
+            OpenApiParameter(name='date_from', description='Start date (YYYY-MM-DD)', type=str),
+            OpenApiParameter(name='date_to', description='End date (YYYY-MM-DD)', type=str),
+        ],
+        responses={200: dict},
+    )
+    def get(self, request, *args, **kwargs):
+        shop = _get_active_shop(request)
+        date_from, date_to = _parse_date_range(request)
+        data = build_returns_by_cashier_data(shop, date_from, date_to)
+        return Response(data, status=status.HTTP_200_OK)

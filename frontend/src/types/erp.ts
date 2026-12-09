@@ -31,6 +31,7 @@ export interface UserProfile {
   role: UserRole;
   is_superuser?: boolean;
   must_change_password?: boolean;
+  has_manager_approval_pin?: boolean;
   is_owner?: boolean;
   is_cashier?: boolean;
 }
@@ -66,6 +67,8 @@ export interface ShopProfile {
   tax_label?: string;
   require_pos_shift?: boolean;
   enable_pos_customer_phone?: boolean;
+  return_window_days?: number;
+  require_manager_approval_for_returns?: boolean;
   features: ShopFeatures;
 }
 
@@ -83,6 +86,8 @@ export interface ShopSettings {
   tax_label: string;
   require_pos_shift: boolean;
   enable_pos_customer_phone: boolean;
+  return_window_days?: number;
+  require_manager_approval_for_returns?: boolean;
 }
 
 export interface Category {
@@ -194,6 +199,9 @@ export interface InvoiceItemResponse {
 export type PaymentMethod = 'CASH' | 'CARD' | 'CREDIT' | 'MIXED';
 export type InvoiceStatus = 'COMPLETED' | 'VOIDED' | 'PARTIALLY_RETURNED' | 'RETURNED';
 
+export type ReturnMethod = 'CASH' | 'CUSTOMER_CREDIT' | 'EXCHANGE';
+export type ReturnItemCondition = 'RESTOCK' | 'DAMAGED';
+
 export interface SalesReturnItemResponse {
   id: number;
   public_id: string;
@@ -201,23 +209,42 @@ export interface SalesReturnItemResponse {
   product_name: string;
   invoice_item: number;
   quantity: string;
+  return_qty?: string;
+  condition?: ReturnItemCondition;
+  condition_display?: string;
   unit_price: string;
+  unit_refund_price?: string;
   cost_price_at_sale?: string;
+  unit_cost_snapshot?: string;
   line_total: string;
+  line_refund_amount?: string;
 }
 
 export interface SalesReturnResponse {
   id: number;
   public_id: string;
   return_number: string;
+  credit_note_number?: string;
   invoice: number;
+  original_invoice_public_id?: string;
   invoice_number: string;
+  shift_public_id?: string | null;
+  refund_method?: ReturnMethod;
+  refund_method_display?: string;
+  exchange_invoice?: number | null;
+  exchange_invoice_public_id?: string | null;
+  exchange_invoice_number?: string | null;
+  exchange_invoice_total?: string | null;
+  exchange_invoice_amount_paid?: string | null;
   reason: string;
   total_refund_amount: string;
+  total_cost_reversed?: string;
   credit_reversed: string;
   cash_refunded: string;
   processed_by: number | null;
   processed_by_name?: string;
+  approved_by?: number | null;
+  approved_by_name?: string | null;
   items: SalesReturnItemResponse[];
   created_at: string;
 }
@@ -245,6 +272,7 @@ export interface InvoiceResponse {
   payment_method: PaymentMethod;
   amount_paid: string;
   credit_amount: string;
+  exchange_credit_applied?: string;
   notes?: string;
   void_reason?: string | null;
   voided_at?: string | null;
@@ -262,6 +290,26 @@ export interface SalesReturnCreatePayload {
     invoice_item_id: number;
     quantity: string;
   }[];
+}
+
+export interface Stage9SalesReturnPayload {
+  original_invoice: string;
+  refund_method: ReturnMethod;
+  reason?: string;
+  items: {
+    invoice_item_id: number;
+    return_qty: string;
+    condition: ReturnItemCondition;
+  }[];
+  shift_id?: string | null;
+  approver_username?: string;
+  approver_password?: string;
+  approver_pin?: string;
+  exchange_items?: {
+    product_id: number;
+    quantity: string;
+  }[];
+  exchange_payment_method?: 'CASH' | 'CARD';
 }
 
 export interface DashboardOperationalSection {
@@ -528,6 +576,35 @@ export interface ProfitReport {
   top_products: TopProductProfitItem[];
 }
 
+export interface CashierReturnSummaryRow {
+  cashier_id: number;
+  cashier_username: string;
+  cashier_name: string;
+  cashier_role: UserRole;
+  return_count: number;
+  total_refund_amount: string;
+  cash_refunded: string;
+  credit_reversed: string;
+  exchange_count: number;
+  damaged_qty: string;
+  damaged_value: string;
+  approving_managers: string[];
+}
+
+export interface ReturnsByCashierReport {
+  period: ReportPeriod;
+  totals: {
+    return_count: number;
+    total_refund_amount: string;
+    cash_refunded: string;
+    credit_reversed: string;
+    exchange_count: number;
+    damaged_qty: string;
+    damaged_value: string;
+  };
+  by_cashier: CashierReturnSummaryRow[];
+}
+
 export type ReportExportType = 'summary' | 'profit';
 
 export interface Supplier {
@@ -705,6 +782,8 @@ export interface RegisterShift {
   card_sales_total: string;
   credit_sales_total: string;
   cash_expenses_total?: string;
+  cash_refunds_total?: string;
+  total_cash_refunds?: string;
 }
 
 export interface OpenRegisterShiftPayload {

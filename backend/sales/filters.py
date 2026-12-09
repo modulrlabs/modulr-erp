@@ -1,6 +1,6 @@
 import django_filters
 
-from .models import Customer, Invoice, PDCheque, RegisterShift, StoreExpense
+from .models import Customer, Invoice, PDCheque, RegisterShift, SalesReturn, StoreExpense
 
 
 class InvoiceFilter(django_filters.FilterSet):
@@ -62,3 +62,15 @@ class StoreExpenseFilter(django_filters.FilterSet):
     class Meta:
         model = StoreExpense
         fields = ['category', 'payment_method', 'start_date', 'end_date', 'date_from', 'date_to']
+
+
+class SalesReturnFilter(django_filters.FilterSet):
+    refund_method = django_filters.CharFilter(field_name='refund_method', lookup_expr='iexact')
+    processed_by = django_filters.NumberFilter(field_name='processed_by_id')
+    invoice = django_filters.NumberFilter(field_name='invoice_id')
+    date_from = django_filters.DateFilter(field_name='created_at__date', lookup_expr='gte')
+    date_to = django_filters.DateFilter(field_name='created_at__date', lookup_expr='lte')
+
+    class Meta:
+        model = SalesReturn
+        fields = ['refund_method', 'processed_by', 'invoice', 'date_from', 'date_to']

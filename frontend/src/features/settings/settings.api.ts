@@ -28,6 +28,17 @@ export async function updateShopSettings(
   return response.data;
 }
 
+export async function setManagerApprovalPin(pin: string): Promise<{
+  has_manager_approval_pin: boolean;
+  message: string;
+}> {
+  const response = await apiClient.post<{
+    has_manager_approval_pin: boolean;
+    message: string;
+  }>('/auth/approval-pin/', { pin });
+  return response.data;
+}
+
 export async function getAuditLogs(
   params: AuditLogQueryParams = {}
 ): Promise<PaginatedResponse<AuditLogEntry>> {

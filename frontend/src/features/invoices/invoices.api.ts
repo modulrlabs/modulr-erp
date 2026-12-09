@@ -6,6 +6,7 @@ import type {
   PaymentMethod,
   SalesReturnCreatePayload,
   SalesReturnResponse,
+  Stage9SalesReturnPayload,
 } from '../../types/erp';
 
 export interface InvoiceQueryParams {
@@ -58,5 +59,26 @@ export async function returnInvoiceItems(
     `/sales/invoices/${publicId}/return/`,
     payload
   );
+  return response.data;
+}
+
+export async function createSalesReturn(
+  payload: Stage9SalesReturnPayload
+): Promise<SalesReturnResponse> {
+  const response = await apiClient.post<SalesReturnResponse>('/sales/returns/', payload);
+  return response.data;
+}
+
+export async function getSalesReturns(params: {
+  page?: number;
+  page_size?: number;
+  refund_method?: string;
+  date_from?: string;
+  date_to?: string;
+  search?: string;
+} = {}): Promise<PaginatedResponse<SalesReturnResponse>> {
+  const response = await apiClient.get<PaginatedResponse<SalesReturnResponse>>('/sales/returns/', {
+    params,
+  });
   return response.data;
 }

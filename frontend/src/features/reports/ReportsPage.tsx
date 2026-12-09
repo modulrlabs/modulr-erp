@@ -27,6 +27,7 @@ import type { DailyProfitPoint, DailySalesPoint } from '../../types/erp';
 import {
   downloadReportCsv,
   getProfitReport,
+  getReturnsByCashierReport,
   getSalesSummaryReport,
 } from './reports.api';
 
@@ -37,7 +38,7 @@ const SUMMARY_REPORT_PERMS = [
 ];
 const PROFIT_REPORT_PERMS = ['dashboard.view_owner', 'dashboard.view_profit'];
 
-type ReportTab = 'summary' | 'profit';
+type ReportTab = 'summary' | 'profit' | 'returns';
 type DatePreset = 'today' | 'last7' | 'month' | 'custom';
 
 function toLocalDateStr(date: Date): string {
@@ -252,6 +253,12 @@ export const ReportsPage: React.FC = () => {
     enabled: canViewProfit && effectiveTab === 'profit' && isDateRangeValid,
   });
 
+  const returnsByCashierQuery = useQuery({
+    queryKey: ['reports', 'returns-by-cashier', dateFrom, dateTo],
+    queryFn: () => getReturnsByCashierReport({ date_from: dateFrom, date_to: dateTo }),
+    enabled: canViewSummary && effectiveTab === 'returns' && isDateRangeValid,
+  });
+
   const handlePresetClick = (nextPreset: Exclude<DatePreset, 'custom'>) => {
     const range = getPresetRange(nextPreset);
     setPreset(nextPreset);
@@ -260,7 +267,7 @@ export const ReportsPage: React.FC = () => {
   };
 
   const handleExportCsv = async () => {
-    if (!isDateRangeValid) return;
+    if (!isDateRangeValid || effectiveTab === 'returns') return;
     setExportError(null);
     try {
       setIsExporting(true);
@@ -280,7 +287,12 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
-  const activeQuery = effectiveTab === 'profit' ? profitQuery : summaryQuery;
+  const activeQuery =
+    effectiveTab === 'profit'
+      ? profitQuery
+      : effectiveTab === 'returns'
+        ? returnsByCashierQuery
+        : summaryQuery;
 
   return (
     <div className="space-y-6">
@@ -309,7 +321,7 @@ export const ReportsPage: React.FC = () => {
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={isExporting || !isDateRangeValid}
+            disabled={isExporting || !isDateRangeValid || effectiveTab === 'returns'}
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
           >
             <Download className="h-4 w-4" />
@@ -429,6 +441,21 @@ export const ReportsPage: React.FC = () => {
           >
             <TrendingUp className="h-4 w-4" />
             <span>Profit &amp; Margin</span>
+          </button>
+        </Can>
+
+        <Can anyOf={SUMMARY_REPORT_PERMS}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('returns')}
+            className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              effectiveTab === 'returns'
+                ? 'bg-amber-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <RotateCcw className="h-4 w-4" />
+            <span>Returns by Cashier</span>
           </button>
         </Can>
       </div>
@@ -795,6 +822,206 @@ export const ReportsPage: React.FC = () => {
                               </span>
                             </div>
                           </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Returns by Cashier (Fraud Monitoring) */}
+      {effectiveTab === 'returns' && canViewSummary && (
+        <div className="space-y-6">
+          {returnsByCashierQuery.isLoading && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="h-28 animate-pulse rounded-xl border border-slate-200 bg-white p-4"
+                />
+              ))}
+            </div>
+          )}
+
+          {returnsByCashierQuery.isError && !returnsByCashierQuery.isLoading && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs sm:text-sm text-red-700 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>Failed to load returns by cashier report.</span>
+            </div>
+          )}
+
+          {returnsByCashierQuery.data && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50/70 to-white p-4 shadow-sm">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    Total Returns
+                  </span>
+                  <p className="mt-2 text-2xl font-black text-slate-900">
+                    {returnsByCashierQuery.data.totals.return_count}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {returnsByCashierQuery.data.totals.exchange_count} exchanges
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Total Refunded Value
+                  </span>
+                  <p className="mt-2 text-2xl font-black text-slate-900">
+                    {formatLKR(returnsByCashierQuery.data.totals.total_refund_amount)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Cash Disbursed
+                  </span>
+                  <p className="mt-2 text-2xl font-black text-slate-900">
+                    {formatLKR(returnsByCashierQuery.data.totals.cash_refunded)}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-red-200 bg-red-50/40 p-4 shadow-sm">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-red-700">
+                    Damaged Write-Offs
+                  </span>
+                  <p className="mt-2 text-2xl font-black text-red-700">
+                    {formatLKR(returnsByCashierQuery.data.totals.damaged_value)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-red-600">
+                    {formatQuantityFixed(returnsByCashierQuery.data.totals.damaged_qty)} units written off
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Returns &amp; Refunds Breakdown by Staff Member
+                  </h2>
+                </div>
+
+                {returnsByCashierQuery.data.by_cashier.length === 0 ? (
+                  <p className="p-8 text-center text-xs text-slate-400">
+                    No sales returns or exchanges recorded in this date range.
+                  </p>
+                ) : (
+                  <>
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs divide-y divide-slate-100">
+                        <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                          <tr>
+                            <th className="py-3 pl-4 pr-3">Staff Member</th>
+                            <th className="py-3 px-3 text-right">Returns</th>
+                            <th className="py-3 px-3 text-right">Exchanges</th>
+                            <th className="py-3 px-3 text-right">Total Refunded</th>
+                            <th className="py-3 px-3 text-right">Cash Out</th>
+                            <th className="py-3 px-3 text-right">Damaged Write-off</th>
+                            <th className="py-3 pr-4 pl-3">Approving Manager(s)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-medium">
+                          {returnsByCashierQuery.data.by_cashier.map((row) => (
+                            <tr key={row.cashier_id} className="hover:bg-slate-50/70">
+                              <td className="py-3 pl-4 pr-3">
+                                <p className="font-bold text-slate-900">{row.cashier_name}</p>
+                                <p className="text-[11px] text-slate-500">
+                                  @{row.cashier_username} • {row.cashier_role}
+                                </p>
+                              </td>
+                              <td className="py-3 px-3 text-right font-bold text-slate-800">
+                                {row.return_count}
+                              </td>
+                              <td className="py-3 px-3 text-right text-slate-600">
+                                {row.exchange_count}
+                              </td>
+                              <td className="py-3 px-3 text-right font-bold text-slate-900">
+                                {formatLKR(row.total_refund_amount)}
+                              </td>
+                              <td className="py-3 px-3 text-right text-slate-700">
+                                {formatLKR(row.cash_refunded)}
+                              </td>
+                              <td className="py-3 px-3 text-right">
+                                {parseMoney(row.damaged_value).gt(0) ? (
+                                  <span className="font-bold text-red-700">
+                                    {formatLKR(row.damaged_value)} ({formatQuantityFixed(row.damaged_qty)})
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">Rs. 0.00</span>
+                                )}
+                              </td>
+                              <td className="py-3 pr-4 pl-3">
+                                {row.approving_managers.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {row.approving_managers.map((mgr) => (
+                                      <span
+                                        key={mgr}
+                                        className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700"
+                                      >
+                                        {mgr}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {returnsByCashierQuery.data.by_cashier.map((row) => (
+                        <div key={row.cashier_id} className="p-4 space-y-2 text-xs">
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">
+                                {row.cashier_name}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                @{row.cashier_username} • {row.return_count} returns
+                              </p>
+                            </div>
+                            <span className="font-black text-slate-900">
+                              {formatLKR(row.total_refund_amount)}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div>
+                              <span className="block text-slate-400">Cash Disbursed</span>
+                              <span className="font-bold text-slate-800">
+                                {formatLKR(row.cash_refunded)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-slate-400">Damaged Write-Off</span>
+                              <span
+                                className={`font-bold ${
+                                  parseMoney(row.damaged_value).gt(0)
+                                    ? 'text-red-700'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                {formatLKR(row.damaged_value)}
+                              </span>
+                            </div>
+                          </div>
+                          {row.approving_managers.length > 0 && (
+                            <p className="text-[11px] text-slate-500">
+                              Approved by:{' '}
+                              <span className="font-semibold text-indigo-700">
+                                {row.approving_managers.join(', ')}
+                              </span>
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>
