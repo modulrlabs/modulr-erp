@@ -185,6 +185,9 @@ class Shop(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['subscription_status', '-created_at'], name='core_shop_sub_dt_idx'),
+        ]
         verbose_name = 'Shop'
         verbose_name_plural = 'Shops'
 
@@ -601,6 +604,7 @@ class AuditLog(models.Model):
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['shop', '-created_at']),
+            models.Index(fields=['shop', 'action', '-created_at'], name='core_audit_shop_act_dt_idx'),
         ]
         verbose_name = 'Audit Log'
         verbose_name_plural = 'Audit Logs'

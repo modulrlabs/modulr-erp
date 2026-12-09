@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import axios from 'axios';
 import {
   AlertCircle,
   ArrowLeft,
@@ -18,6 +17,7 @@ import {
   User,
 } from 'lucide-react';
 import { apiClient, syncAuthMe } from '../../api/client';
+import { extractFriendlyApiError } from '../../lib/errors';
 import {
   FOUNDER_COUPON_CODE,
   MODULR_BANK_DETAILS,
@@ -80,6 +80,8 @@ export const RegisterShopPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [agreedToLegal, setAgreedToLegal] = useState(false);
+  const [legalTouched, setLegalTouched] = useState(false);
 
   // Step 2: Post-signup Instant Trial + Optional Bank Transfer Activation
   const [registeredShop, setRegisteredShop] = useState<ShopProfile | null>(null);
@@ -173,6 +175,12 @@ export const RegisterShopPage: React.FC = () => {
       return;
     }
 
+    if (!agreedToLegal) {
+      setLegalTouched(true);
+      setErrorMessage('Please agree to the Terms of Service and Privacy Policy to continue.');
+      return;
+    }
+
     try {
       setIsLoading(true);
       const payload: RegisterShopPayload = {
@@ -206,19 +214,9 @@ export const RegisterShopPage: React.FC = () => {
       setAuth(createdUser, normalizedShop, tokens.access, [], false);
       await syncAuthMe();
     } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        const errorData = err.response?.data as Record<string, string | string[]> | undefined;
-        if (errorData) {
-          const firstKey = Object.keys(errorData)[0];
-          const val = errorData[firstKey];
-          const msg = Array.isArray(val) ? val[0] : val;
-          setErrorMessage(`${firstKey}: ${msg}`);
-        } else {
-          setErrorMessage('Registration failed. Please check the provided information.');
-        }
-      } else {
-        setErrorMessage('An unexpected error occurred. Please try again.');
-      }
+      setErrorMessage(
+        extractFriendlyApiError(err, 'Registration failed. Please check the provided information.')
+      );
     } finally {
       setIsLoading(false);
     }
@@ -248,12 +246,7 @@ export const RegisterShopPage: React.FC = () => {
           'Bank reference saved! Opening WhatsApp so our team can activate your paid plan.'
         );
       } catch (err: unknown) {
-        if (axios.isAxiosError(err)) {
-          const data = err.response?.data as { detail?: string } | undefined;
-          setPaymentError(data?.detail || 'Failed to save payment reference.');
-        } else {
-          setPaymentError('Failed to save payment reference.');
-        }
+        setPaymentError(extractFriendlyApiError(err, 'Failed to save payment reference.'));
         setIsSubmittingPayment(false);
         return;
       } finally {
@@ -711,6 +704,62 @@ export const RegisterShopPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="agree-legal"
+                  className="inline-flex min-h-[44px] items-start gap-2.5 text-xs sm:text-sm text-slate-700 cursor-pointer py-1"
+                >
+                  <input
+                    id="agree-legal"
+                    type="checkbox"
+                    required
+                    checked={agreedToLegal}
+                    aria-invalid={legalTouched && !agreedToLegal ? 'true' : 'false'}
+                    aria-describedby={legalTouched && !agreedToLegal ? 'legal-agree-error' : undefined}
+                    onChange={(e) => {
+                      setAgreedToLegal(e.target.checked);
+                      setLegalTouched(true);
+                    }}
+                    onInvalid={() => setLegalTouched(true)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-indigo-600 focus-visible:outline-2 focus-visible:outline-indigo-600 focus-visible:outline-offset-2 cursor-pointer"
+                  />
+                  <span className="leading-relaxed">
+                    I agree to the{' '}
+                    <Link
+                      to="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-indigo-600 hover:underline"
+                    >
+                      Terms
+                    </Link>{' '}
+                    and{' '}
+                    <Link
+                      to="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-indigo-600 hover:underline"
+                    >
+                      Privacy Policy
+                    </Link>
+                    <span aria-hidden="true" className="text-red-600 font-bold">
+                      {' '}
+                      *
+                    </span>
+                  </span>
+                </label>
+
+                {legalTouched && !agreedToLegal && (
+                  <p
+                    id="legal-agree-error"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-red-600 pl-6"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>You must agree to the Terms and Privacy Policy to continue.</span>
+                  </p>
+                )}
               </div>
 
               <button

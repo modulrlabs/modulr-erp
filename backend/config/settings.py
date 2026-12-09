@@ -17,6 +17,8 @@ from pathlib import Path
 from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
+from .sentry import init_sentry
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -44,8 +46,13 @@ if not SECRET_KEY:
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env_bool('DEBUG', False)
 
+APP_VERSION = (os.environ.get('APP_VERSION') or '1.5.0').strip() or '1.5.0'
+
 raw_allowed_hosts = os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1,testserver')
 ALLOWED_HOSTS = [h.strip() for h in raw_allowed_hosts.split(',') if h.strip()]
+
+# Initialize privacy-safe Sentry SDK only when SENTRY_DSN is set in environment
+SENTRY_ENABLED = init_sentry(debug=DEBUG, app_version=APP_VERSION)
 
 
 # Application definition
@@ -87,6 +94,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -131,6 +139,9 @@ if USE_POSTGRES:
             'PASSWORD': os.environ.get('DB_PASSWORD', 'postgres'),
             'HOST': os.environ.get('DB_HOST', 'localhost'),
             'PORT': os.environ.get('DB_PORT', '5432'),
+            # Persistent PostgreSQL connections reduce handshake overhead while cycling regularly for 1GB VPS RAM limits
+            'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '60')),
+            'CONN_HEALTH_CHECKS': env_bool('DB_CONN_HEALTH_CHECKS', True),
         }
     }
 else:
@@ -217,11 +228,11 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.ScopedRateThrottle',
     ),
     'DEFAULT_THROTTLE_RATES': {
-        'anon': '60/min',
-        'user': '300/min',
-        'login': '5/min',
-        'register': '5/hour',
-        'offline_sync': '30/min',
+        'anon': os.environ.get('THROTTLE_ANON_RATE', '60/min'),
+        'user': os.environ.get('THROTTLE_USER_RATE', '300/min'),
+        'login': os.environ.get('THROTTLE_LOGIN_RATE', '5/min'),
+        'register': os.environ.get('THROTTLE_REGISTER_RATE', '5/hour'),
+        'offline_sync': os.environ.get('THROTTLE_OFFLINE_SYNC_RATE', '30/min'),
     },
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
@@ -232,7 +243,7 @@ REST_FRAMEWORK = {
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Businezz ERP + POS Multi-Tenant SaaS API',
     'DESCRIPTION': 'Modular, Multi-Tenant ERP & POS Backend built with Django, DRF, and PostgreSQL.',
-    'VERSION': '1.0.0',
+    'VERSION': APP_VERSION,
     'SERVE_INCLUDE_SCHEMA': False,
     'COMPONENT_SPLIT_REQUEST': True,
 }

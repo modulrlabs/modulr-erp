@@ -2,7 +2,7 @@
 
 **Project:** Businezz ERP + POS Multi-Tenant SaaS (Modulr ERP)  
 **Target Market:** Sri Lankan Retail / SMEs (LKR currency `Rs.`, `Asia/Colombo` timezone)  
-**Current Branch State (`dev` / Stage 11):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts & Z-Report Reconciliation — Backend & Frontend), Stage 5B (POS Optional Customer Phone Number & Direct `wa.me/<number>` WhatsApp Receipt Handoff), Stage 5C (Store Operating Expenses, Cash Drawer Expense Deductions & True Net Profit Analytics), Stage 6B (Multi-Tenant SaaS Onboarding, 14-Day Auto-Trial, Non-Destructive Read-Only Subscription Enforcement & Platform SuperAdmin Control Panel), Stage 7A (Public Marketing & 4-Tier LKR Pricing Website, PAYG Add-Ons, `FOUNDER50` Coupon Engine, and Zero-Gateway Instant Trial + Bank Transfer / WhatsApp Checkout Flow), Stage 8 (Internal `20`-Prefix EAN-13 Barcode Generation, `needs_label_reprint` Price-Change Flagging & Dual-Format Label / Shelf Price Tag Print Studio), Stage 9 (Audit-Safe Sales Returns, Partial Refunds, Profit Reversal & Item Exchange), Stage 10 (Supplier Ledger, FIFO/Manual GRN Payment Allocations, Outgoing PD Cheque Reuse, Overpayment Advance Guards, Supplier Return Debit Notes & Payables Aging Reports), Stage 11 (Attack-Resistant Offline-Resilient POS with PWA App Shell, Minimal IndexedDB Cache, Device Binding/Revocation, Sequential SHA-256 Hash-Chained Bills, Idempotent Server-Priced Sync & Owner Reconciliation Queue), and Production Server Security Hardening are implemented.
+**Current Branch State (`dev` / Stage 12):** Stage 1 (Backend Foundation & Hardening), Stage 2 (Core Frontend MVP F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend, deployed `v1.1.0`), Stage 3B (Suppliers, GRNs, Supplier Payments Backend & Frontend), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking Backend & Frontend), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` & USB/Bluetooth Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts & Z-Report Reconciliation — Backend & Frontend), Stage 5B (POS Optional Customer Phone Number & Direct `wa.me/<number>` WhatsApp Receipt Handoff), Stage 5C (Store Operating Expenses, Cash Drawer Expense Deductions & True Net Profit Analytics), Stage 6B (Multi-Tenant SaaS Onboarding, 14-Day Auto-Trial, Non-Destructive Read-Only Subscription Enforcement & Platform SuperAdmin Control Panel), Stage 7A (Public Marketing & 4-Tier LKR Pricing Website, PAYG Add-Ons, `FOUNDER50` Coupon Engine, and Zero-Gateway Instant Trial + Bank Transfer / WhatsApp Checkout Flow), Stage 8 (Internal `20`-Prefix EAN-13 Barcode Generation, `needs_label_reprint` Price-Change Flagging & Dual-Format Label / Shelf Price Tag Print Studio), Stage 9 (Audit-Safe Sales Returns, Partial Refunds, Profit Reversal & Item Exchange), Stage 10 (Supplier Ledger, FIFO/Manual GRN Payment Allocations, Outgoing PD Cheque Reuse, Overpayment Advance Guards, Supplier Return Debit Notes & Payables Aging Reports), Stage 11 (Attack-Resistant Offline-Resilient POS with PWA App Shell, Minimal IndexedDB Cache, Device Binding/Revocation, Sequential SHA-256 Hash-Chained Bills, Idempotent Server-Priced Sync & Owner Reconciliation Queue), Stage 12 (Production Hardening & Observability: privacy-safe Sentry backend/React monitoring, `/api/health/`, Gunicorn 1 GB VPS tuning, `CONN_MAX_AGE` + `GZipMiddleware`, composite tenant DB index audit + N+1 fixes, Locust staging load tests, isolated backup restore verification, operations runbook & bilingual Sri Lanka PDPA `/terms` + `/privacy` legal pages), and Production Server Security Hardening are implemented.
 
 ---
 
@@ -13,7 +13,7 @@
 - **Auth & Security:** `djangorestframework_simplejwt` 5.5.1, `django-axes` 9.0.0, `argon2-cffi` 25.1.0, `django-cors-headers` 4.9.0
 - **Filtering & API Docs:** `django-filter` 26.2, `drf-spectacular` 0.30.0 (OpenAPI 3.0 / Swagger / ReDoc)
 - **Database:** PostgreSQL (`psycopg2-binary` 2.9.13) in production/local (`USE_POSTGRES`), SQLite fallback in CI
-- **Quality & Security Tooling:** `ruff` 0.17.6, `bandit` 1.9.4, `pip-audit` 2.10.1
+- **Quality, Observability & Load Tooling:** `ruff` 0.17.6, `bandit` 1.9.4, `pip-audit` 2.10.1, `sentry-sdk[django]` 3.0.2, `@sentry/react`, `locust` (`backend/loadtests/`)
 
 ### Frontend (`frontend/`)
 - **Framework:** React 19.3.1, TypeScript ~6.0.3, Vite 8.3.x
@@ -31,14 +31,21 @@ businezz-erp/
 ├── ARCHITECTURE.md                # High-level multi-tenant architectural design
 ├── docs/
 │   ├── CONTEXT.md                 # This file — full engineering & feature context
-│   └── PERMISSIONS.md             # Authoritative RBAC v2 registry & 5-role matrix
+│   ├── PERMISSIONS.md             # Authoritative RBAC v2 registry & 5-role matrix
+│   └── RUNBOOK.md                 # Production deploy, rollback, restore, secrets & alerting runbook
+├── scripts/
+│   └── restore_test.sh            # Isolated Docker throwaway pg_dumpall restore verification script
 ├── backend/
 │   ├── pyproject.toml             # Ruff lint rules (py313, line-length 120)
 │   ├── requirements.txt           # Production Python dependencies
 │   ├── requirements-dev.txt       # Ruff, Bandit, pip-audit
+│   ├── gunicorn.conf.py           # 1 GB RAM VPS tuned Gunicorn config (2 workers x 4 threads, max_requests jitter)
+│   ├── loadtests/                 # Staging-only Locust load test suite (locustfile.py + README)
 │   ├── config/
-│   │   ├── settings.py            # DRF, SimpleJWT, Axes, CORS/CSRF, Asia/Colombo TZ
-│   │   └── urls.py                # Root API routing + /api/docs/, /api/redoc/
+│   │   ├── settings.py            # DRF, SimpleJWT, Axes, GZipMiddleware, CONN_MAX_AGE, Sentry, Asia/Colombo TZ
+│   │   ├── sentry.py              # Privacy-safe Sentry initialization, header/PII/body scrubbing, shop_public_id tag
+│   │   ├── health.py              # Unauthenticated/unthrottled GET /api/health/ DB connectivity endpoint
+│   │   └── urls.py                # Root API routing + /api/health/, /api/docs/, /api/redoc/
 │   ├── core/                      # Tenancy, Auth, RBAC v2, Staff, ShopSettings, AuditLog
 │   ├── inventory/                 # Categories, Products, StockMovement ledger, CSV import
 │   ├── purchasing/                # Suppliers, GRNs (Weighted Avg Cost), SupplierPayments
@@ -112,7 +119,8 @@ See [docs/PERMISSIONS.md](PERMISSIONS.md) for the complete permission table and 
 
 Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, `?page=`, `?page_size=` up to `100`) across list endpoints and `/api/sales/pd-cheques/upcoming/`. Interactive docs are served at `/api/docs/` (Swagger) and `/api/redoc/`.
 
-### Auth, Staff, Settings & Audit (`core`)
+### Auth, Health, Staff, Settings & Audit (`core` / `config`)
+- `GET /api/health/` — Public uptime & DB connectivity probe (`status`, `db`, `version`; `200` on `SELECT 1` ok, `503` on DB failure; exempt from auth, throttling, and subscription write-lock)
 - `POST /api/auth/register/` — Register a new shop + initial `OWNER` (optional `selected_plan`, `billing_cycle`, `coupon_code`; atomic `PromoCoupon` redemption + 14-day full-feature trial)
 - `GET /api/public/promo-status/?code=FOUNDER50` — Public coupon status check (`valid`, `discount_percent`, `duration_months`, `max_redemptions`, `redeemed_count`, `spots_remaining`)
 - `POST /api/core/subscription/submit-payment/` — Shop `OWNER` submits bank transfer `payment_reference`, `requested_plan`, `billing_cycle` (+ optional `coupon_code`) for SuperAdmin 1-click activation
@@ -176,6 +184,8 @@ Pagination uses `core.pagination.StandardResultsSetPagination` (`page_size=25`, 
 | Route | Component | Access Guard | Role Default Home |
 | :--- | :--- | :--- | :--- |
 | `/` | `LandingPage` | Public | Public Marketing & 4-Tier LKR Pricing Website (`FOUNDER50` + PAYG) |
+| `/terms` | `TermsPage` | Public | Bilingual (EN + සිංහල) SaaS Terms of Service template (`TODO: legal review`) |
+| `/privacy` | `PrivacyPage` | Public | Bilingual (EN + සිංහල) Privacy Policy aligned with Sri Lanka PDPA No. 9 of 2022 (`TODO: legal review`) |
 | `/login` | `LoginPage` | `PublicOnlyRoute` | — |
 | `/register`, `/checkout` | `RegisterShopPage` | Public (2-step Zero-Gateway Trial + Bank Transfer Checkout) | — |
 | `/change-password` | `ChangePasswordPage` | `ProtectedRoute` | Forced if `mustChangePassword` |
@@ -200,10 +210,62 @@ Key UI conventions:
 - **Barcode Scanning:** `useBarcodeScanner.ts` captures rapid HID keyboard-wedge scans (`< 50ms`, min 4 chars) without interrupting inputs, alongside POS search-bar `Enter` matching and Web Audio API scan beep (`modulr_pos_sound_muted`).
 - **WhatsApp Deep Links (`lib/whatsapp.ts`):** Formats Sri Lankan numbers (`077...` -> `9477...`), builds plain-text receipt & customer credit reminder summaries using `money.ts`, captures optional `Invoice.customer_phone` at POS (gated by `ShopSettings.enable_pos_customer_phone` and auto-filled from linked customers), and opens direct `https://wa.me/<number>?text=...` chats (with generic `https://wa.me/?text=...` fallback) from POS checkout, Invoice Detail, and Customers & Credit Ledger.
 - **Permission Refresh:** `App.tsx` runs a `['auth', 'me']` TanStack Query with `refetchOnWindowFocus: true`, and `client.ts` triggers `syncAuthMe()` in the background on `403` responses.
+- **Error Monitoring, Resilience & Legal Safeguards (Stage 12):**
+  - `@sentry/react` initializes in `main.tsx` ONLY when `VITE_SENTRY_DSN` is set (`sendDefaultPii: false`, session replay disabled, emails/phones/tokens scrubbed in `beforeSend`, non-PII `shop_public_id` tag only). `AppErrorBoundary` displays a friendly Sinhala/English reload screen on render faults.
+  - `apiClient` triggers accessible native `popover="manual"` (with fixed-layer fallback) error toasts via `ToastContainer` / `toastStore` on `5xx` or unexpected network failures, and `lib/errors.ts` strips raw JSON/HTML/tracebacks before rendering any error message to shop owners.
+  - Bilingual `/terms` & `/privacy` pages (`TODO: legal review` markers) are linked from the landing page footer and enforced via a required checkbox on `/register`.
 
 ---
 
-## 6. Local Development & Quality Gates
+## 6. Observability, Performance Tuning, DB Index Audit & Operations (`Stage 12`)
+
+### Environment Variables
+- `SENTRY_DSN` — Backend Django Sentry DSN (Sentry stays disabled when unset/empty)
+- `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, `SENTRY_TRACES_SAMPLE_RATE` (default `0.05`)
+- `APP_VERSION` (default `1.5.0`, reported by `GET /api/health/`)
+- `DB_CONN_MAX_AGE` (default `60`s), `DB_CONN_HEALTH_CHECKS` (default `True`)
+- `THROTTLE_ANON_RATE` (`60/min`), `THROTTLE_USER_RATE` (`300/min`), `THROTTLE_LOGIN_RATE` (`5/min`), `THROTTLE_REGISTER_RATE` (`5/hour`), `THROTTLE_OFFLINE_SYNC_RATE` (`30/min`)
+- `GUNICORN_WORKERS` (`2`), `GUNICORN_THREADS` (`4`), `GUNICORN_TIMEOUT` (`60`), `GUNICORN_MAX_REQUESTS` (`1000`), `GUNICORN_MAX_REQUESTS_JITTER` (`100`) — configured in `backend/gunicorn.conf.py` for a 1 GB RAM VPS alongside `django.middleware.gzip.GZipMiddleware`
+- `VITE_SENTRY_DSN`, `VITE_SENTRY_ENVIRONMENT`, `VITE_APP_RELEASE`, `VITE_SENTRY_TRACES_SAMPLE_RATE` (default `0.05`)
+
+### Composite Database Indexes Added (Tenant `shop` First)
+| Model | Index Name | Fields | Query Path Optimized |
+| :--- | :--- | :--- | :--- |
+| `core.Shop` | `core_shop_sub_dt_idx` | `['subscription_status', '-created_at']` | SuperAdmin subscription status filter & sorting |
+| `core.AuditLog` | `core_audit_shop_act_dt_idx` | `['shop', 'action', '-created_at']` | Filtered audit log viewer by shop + action + date range |
+| `inventory.Product` | `inv_prod_shop_del_name_idx` | `['shop', 'is_deleted', 'name']` | Active shop product list & name prefix lookup (Note: `Product` has `name` + `barcode`; no separate `sku` column exists) |
+| `inventory.Product` | `inv_prod_shop_del_barc_idx` | `['shop', 'is_deleted', 'barcode']` | Fast shop-scoped barcode lookup (`by-barcode` & POS scanner) |
+| `inventory.Product` | `inv_prod_shop_del_cat_idx` | `['shop', 'is_deleted', 'category']` | Active product filtering by category per shop |
+| `inventory.StockMovement` | `inv_mov_shop_created_idx` | `['shop', '-created_at']` | Recent stock movements dashboard feed per shop |
+| `inventory.ProductBatch` | `inv_batch_shop_exp_rem_idx` | `['shop', 'expiry_date', 'quantity_remaining']` | Shop-wide FEFO `expiring_within_days` & `has_stock=true` queries |
+| `inventory.StockAdjustment` | `inv_adj_shop_created_idx` | `['shop', '-created_at']` | Stock adjustments history ordered newest-first per shop |
+| `sales.Customer` | `sales_cust_shop_del_ph_idx` | `['shop', 'is_deleted', 'phone']` | Customer lookup by phone per shop |
+| `sales.Customer` | `sales_cust_shop_del_nm_idx` | `['shop', 'is_deleted', 'name']` | Customer directory ordered list & name search |
+| `sales.Customer` | `sales_cust_shop_del_cr_idx` | `['shop', 'is_deleted', 'total_credit_balance']` | `?has_credit=true` filter & shop credit totals |
+| `sales.Invoice` | `sales_inv_shop_created_idx` | `['shop', '-created_at']` | Invoice list by shop + date range & default `-created_at` sort |
+| `sales.Invoice` | `sales_inv_shop_stat_dt_idx` | `['shop', 'status', '-created_at']` | Status-filtered invoice history & non-voided profit/sales reports |
+| `sales.Invoice` | `sales_inv_shop_off_rev_idx` | `['shop', 'is_offline_synced', 'sync_review_status', '-created_at']` | Offline Sync Review Queue & reconciliation badge count |
+| `sales.InvoiceItem` | `sales_invitem_shop_inv_idx` | `['shop', 'invoice']` | Shop-scoped invoice line-item joins & prefetching |
+| `sales.InvoiceItem` | `sales_invitem_shop_prod_idx` | `['shop', 'product']` | Top-moving products & per-product profit report aggregations |
+| `sales.CreditPayment` | `sales_credpay_shop_cust_dt_idx` | `['shop', 'customer', '-created_at']` | Customer credit settlement history ordered newest-first |
+| `sales.PDCheque` | `sales_pdc_shop_stat_due_idx` | `['shop', 'status', 'due_date']` | 7-day upcoming PD cheques alert & dashboard counter |
+| `sales.PDCheque` | `sales_pdc_shop_dir_due_idx` | `['shop', 'direction', 'due_date']` | Incoming customer vs outgoing supplier cheque views |
+| `purchasing.GRN` | `purch_grn_shop_recv_idx` | `['shop', '-received_date', '-created_at']` | GRN list & date filtering per shop |
+| `purchasing.GRN` | `purch_grn_shop_sup_recv_idx` | `['shop', 'supplier', 'received_date']` | Payables aging & open supplier GRN statement |
+| `purchasing.SupplierLedgerEntry` | `purch_led_shop_dt_idx` | `['shop', '-created_at', '-id']` | Shop-wide AP ledger feed ordered newest-first |
+
+### N+1 Query Fixes Verified by `assertNumQueries`
+- `InvoiceViewSet` & `OfflineSyncReviewQueueView`: Added `select_related('shop', 'voided_by', ...)` and `Prefetch('returns', queryset=SalesReturn.objects.select_related('invoice', 'shift', 'exchange_invoice', 'processed_by', 'approved_by').prefetch_related('items__product'))` eliminating per-invoice `shop.name` and nested return relation N+1 queries.
+- `CategoryViewSet`: Annotated `product_count_agg` via filtered `Count` eliminating per-category `COUNT(*)` N+1 queries on `/api/inventory/categories/`.
+
+### Operations Runbook, Restore Verification & Load Testing
+- **Operations Runbook:** See [docs/RUNBOOK.md](RUNBOOK.md) (deploy, tag rollback, logs, backup/restore, secret rotation, health-check escalation).
+- **Backup Restore Verification:** `./scripts/restore_test.sh /var/backups/businezz-erp` (restores latest `pg_dumpall` dump into a `--network none` throwaway Docker container, checks shop/invoice/product counts + latest invoice timestamp, prints PASS/FAIL, cleans up container; never touches production).
+- **Staging Load Tests (`backend/loadtests/`):** `locust -f backend/loadtests/locustfile.py --host https://staging.example.invalid --users 15 --spawn-rate 3 --run-time 2m --headless` (explicit `--host` required; blocks production markers).
+
+---
+
+## 7. Local Development & Quality Gates
 
 ### Backend (`cd backend`)
 ```powershell
@@ -230,9 +292,9 @@ npm run build
 
 ---
 
-## 7. Roadmap Status
+## 8. Roadmap Status
 
-- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts — `RegisterShift` multi-counter 24/7 sessions, `require_pos_shift` enforcement, POS shift banner/modals, printable Z-Report, and `/invoices` Register Shifts tab), Stage 5B (`ShopSettings.enable_pos_customer_phone`, optional `Invoice.customer_phone` capture & customer auto-fill, and direct `wa.me/<number>` WhatsApp receipt handoff), Stage 5C (Store Operating Expenses `StoreExpense`, `/api/sales/expenses/` CRUD + summary, `RegisterShift` cash drawer payout deduction `cash_expenses_total`, Net Profit analytics on dashboard & reports, and `/expenses` UI), Stage 6B (`Shop` subscription lifecycle `plan_tier`/`subscription_status`/`trial_ends_at`/`subscription_ends_at`/`max_staff`, 14-day auto-trial on registration, `HasActiveSubscription` 402 read-only write lock, active staff quota enforcement, Settings plan card & layout banners, `/platform-admin` SuperAdmin portal, and Pure Platform SuperAdmin mode with `shop=None`, `Platform Control` / `SUPERADMIN` isolated sidebar, `TenantShopGuard` redirects, and system-wide user/invoice KPIs), Stage 7A (Public Marketing & 4-Tier LKR Pricing Website `/`, PAYG Add-Ons, `PromoCoupon` + `FOUNDER50` 50-shop atomic coupon engine, Zero-Gateway `/register` & `/checkout` flow, `SubmitSubscriptionPaymentView`, `UpgradePlanModal`, and SuperAdmin 1-click activation), Stage 8 (`20`-prefix EAN-13 internal barcode auto-generation + `generate-barcode`/`generate-missing-barcodes` endpoints, `Product.needs_label_reprint` price-change tracking & `mark-labels-printed` reset, `jsbarcode` dual-format Product Sticker / Shelf Price Tag print studio supporting Thermal 58mm/80mm & A4 3×8 sheets, and multi-select bulk printing on `/inventory`), Stage 9 (Audit-Safe Sales Returns, Partial Refunds, Profit Reversal & Item Exchange — `ShopSettings.return_window_days` & `require_manager_approval_for_returns`, `User.manager_approval_pin` hashed PIN via `POST /api/auth/approval-pin/`, sequential `CN-XXXXX` credit notes via `POST /api/sales/returns/` with `select_for_update()`, proportional invoice-level discount allocation, `RESTOCK` vs `DAMAGED` movements `RETURN_RESTOCK`/`DAMAGED_WRITEOFF`, `CASH`/`CUSTOMER_CREDIT`/`EXCHANGE` settlement with replacement `exchange_invoice`, `RegisterShift.cash_refunds_total` drawer deduction, `GET /api/sales/reports/returns-by-cashier/` fraud monitoring, `ReturnExchangeModal` + `CreditNoteReceipt`, and Settings return rules/PIN configuration), Stage 10 (Supplier Ledger, GRN Payment Allocations, Outgoing PD Cheque Reuse, Overpayment/Advance Guards, Supplier Return Debit Notes & Payables Aging Reports — immutable `SupplierLedgerEntry` derived balances & backfill migration, `SupplierPayment` `SP-XXXXX` vouchers with FIFO/Manual `SupplierPaymentAllocation` and `allow_advance` + `POST .../reverse/` reversal, `PDCheque` `direction=INCOMING|OUTGOING` + `supplier` + `CANCELLED` lifecycle, `SupplierReturn` `DN-XXXXX` debit notes with `SUPPLIER_RETURN` stock/ledger updates, `GET /api/purchasing/reports/payables-aging/` `0–30`/`31–60`/`60+` buckets + 7-day outgoing cheques, `ShopSettings.whatsapp_supplier_alerts_enabled`, `/purchasing` Ledger/Returns/Aging UI + thermal voucher/DN receipts, unified `/cheques` filter tabs, and strict RBAC blocking `CASHIER`), Stage 11 (Attack-Resistant Offline-Resilient POS — `vite-plugin-pwa` offline app shell, security-hardened IndexedDB store excluding `cost_price`/tokens & purging on logout, `PosDevice` registration & `OWNER`/`MANAGER` remote revocation, sequential `DEVxx-000001` SHA-256 hash-chained bills, `POST /api/sales/offline-sync/` idempotent server-priced batch sync flagging `PRICE_MISMATCH`/`CLOCK_SKEW`/`SEQUENCE_GAP`/`HASH_CHAIN_BROKEN`/`STOCK_CONFLICT`/`CREDIT_LIMIT_EXCEEDED`/`REVOKED_OR_EXPIRED_GRANT`, provisional thermal receipts, Settings device management tab, and `/invoices` Owner Reconciliation Review Queue).
+- **Completed:** Stage 1 (Multi-tenancy, JWT/Cookie Auth, AuditLog, Invoice Immutability & Decimal Stock Ledger, RBAC v2, Pagination/Soft Delete, Tax & Discount Caps), Stage 2 Frontend MVP (F1–F4), Stage 3A (Sales & Profit Summary Reports Backend & Frontend — `v1.1.0`), Stage 3B (Suppliers, GRNs with Weighted Average Cost, and Supplier Payments — Backend & Frontend `/purchasing`), Stage 3C (Stock Adjustments & FEFO Batch/Expiry Tracking — Backend `ProductBatch`/`StockAdjustment` & Frontend Inventory tabs + GRN batch inputs), Stage 4A (Thermal Receipt Printing `80mm`/`58mm` + Auto-print & USB/Bluetooth Keyboard-Wedge Barcode Scanner Support), Stage 4C (Free WhatsApp Digital Receipt & Customer Credit Reminder Share via `https://wa.me/`), POS Tax Calculation & Default Cash Payment fixes (`v1.4.2`), Stage 5A (POS Cash Register Shifts — `RegisterShift` multi-counter 24/7 sessions, `require_pos_shift` enforcement, POS shift banner/modals, printable Z-Report, and `/invoices` Register Shifts tab), Stage 5B (`ShopSettings.enable_pos_customer_phone`, optional `Invoice.customer_phone` capture & customer auto-fill, and direct `wa.me/<number>` WhatsApp receipt handoff), Stage 5C (Store Operating Expenses `StoreExpense`, `/api/sales/expenses/` CRUD + summary, `RegisterShift` cash drawer payout deduction `cash_expenses_total`, Net Profit analytics on dashboard & reports, and `/expenses` UI), Stage 6B (`Shop` subscription lifecycle `plan_tier`/`subscription_status`/`trial_ends_at`/`subscription_ends_at`/`max_staff`, 14-day auto-trial on registration, `HasActiveSubscription` 402 read-only write lock, active staff quota enforcement, Settings plan card & layout banners, `/platform-admin` SuperAdmin portal, and Pure Platform SuperAdmin mode with `shop=None`, `Platform Control` / `SUPERADMIN` isolated sidebar, `TenantShopGuard` redirects, and system-wide user/invoice KPIs), Stage 7A (Public Marketing & 4-Tier LKR Pricing Website `/`, PAYG Add-Ons, `PromoCoupon` + `FOUNDER50` 50-shop atomic coupon engine, Zero-Gateway `/register` & `/checkout` flow, `SubmitSubscriptionPaymentView`, `UpgradePlanModal`, and SuperAdmin 1-click activation), Stage 8 (`20`-prefix EAN-13 internal barcode auto-generation + `generate-barcode`/`generate-missing-barcodes` endpoints, `Product.needs_label_reprint` price-change tracking & `mark-labels-printed` reset, `jsbarcode` dual-format Product Sticker / Shelf Price Tag print studio supporting Thermal 58mm/80mm & A4 3×8 sheets, and multi-select bulk printing on `/inventory`), Stage 9 (Audit-Safe Sales Returns, Partial Refunds, Profit Reversal & Item Exchange — `ShopSettings.return_window_days` & `require_manager_approval_for_returns`, `User.manager_approval_pin` hashed PIN via `POST /api/auth/approval-pin/`, sequential `CN-XXXXX` credit notes via `POST /api/sales/returns/` with `select_for_update()`, proportional invoice-level discount allocation, `RESTOCK` vs `DAMAGED` movements `RETURN_RESTOCK`/`DAMAGED_WRITEOFF`, `CASH`/`CUSTOMER_CREDIT`/`EXCHANGE` settlement with replacement `exchange_invoice`, `RegisterShift.cash_refunds_total` drawer deduction, `GET /api/sales/reports/returns-by-cashier/` fraud monitoring, `ReturnExchangeModal` + `CreditNoteReceipt`, and Settings return rules/PIN configuration), Stage 10 (Supplier Ledger, GRN Payment Allocations, Outgoing PD Cheque Reuse, Overpayment/Advance Guards, Supplier Return Debit Notes & Payables Aging Reports — immutable `SupplierLedgerEntry` derived balances & backfill migration, `SupplierPayment` `SP-XXXXX` vouchers with FIFO/Manual `SupplierPaymentAllocation` and `allow_advance` + `POST .../reverse/` reversal, `PDCheque` `direction=INCOMING|OUTGOING` + `supplier` + `CANCELLED` lifecycle, `SupplierReturn` `DN-XXXXX` debit notes with `SUPPLIER_RETURN` stock/ledger updates, `GET /api/purchasing/reports/payables-aging/` `0–30`/`31–60`/`60+` buckets + 7-day outgoing cheques, `ShopSettings.whatsapp_supplier_alerts_enabled`, `/purchasing` Ledger/Returns/Aging UI + thermal voucher/DN receipts, unified `/cheques` filter tabs, and strict RBAC blocking `CASHIER`), Stage 11 (Attack-Resistant Offline-Resilient POS — `vite-plugin-pwa` offline app shell, security-hardened IndexedDB store excluding `cost_price`/tokens & purging on logout, `PosDevice` registration & `OWNER`/`MANAGER` remote revocation, sequential `DEVxx-000001` SHA-256 hash-chained bills, `POST /api/sales/offline-sync/` idempotent server-priced batch sync flagging `PRICE_MISMATCH`/`CLOCK_SKEW`/`SEQUENCE_GAP`/`HASH_CHAIN_BROKEN`/`STOCK_CONFLICT`/`CREDIT_LIMIT_EXCEEDED`/`REVOKED_OR_EXPIRED_GRANT`, provisional thermal receipts, Settings device management tab, and `/invoices` Owner Reconciliation Review Queue), Stage 12 (Production Hardening & Observability — privacy-safe Sentry backend/React monitoring, `GET /api/health/` DB probe, `CONN_MAX_AGE` + `GZipMiddleware` + `backend/gunicorn.conf.py` 1 GB VPS tuning, 22 tenant-scoped composite DB indexes, `InvoiceViewSet`/`OfflineSyncReviewQueueView`/`CategoryViewSet` N+1 fixes verified by `assertNumQueries`, `backend/loadtests/locustfile.py`, `scripts/restore_test.sh`, `docs/RUNBOOK.md`, friendly network/5xx toasts & `AppErrorBoundary`, and bilingual Sri Lanka PDPA `/terms` + `/privacy` legal pages).
 - **Infrastructure & Server Security Hardening:** SSH and Portainer locked behind Tailscale private network, OCI public admin ports closed, SSH key-only authentication enforced, and `unattended-upgrades` enabled for automatic OS security patching.
 - **Planned / Reserved (Phase 2+):**
   - Dedicated Stock Valuation & Movement Export Reports (`reports.view_sales`, `reports.view_stock`)

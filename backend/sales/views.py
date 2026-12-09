@@ -3,7 +3,7 @@ from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, models, transaction
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, F, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -114,8 +114,28 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
     queryset = (
         Invoice.objects.all()
-        .select_related('customer', 'cashier', 'shift', 'offline_device', 'sync_resolved_by')
-        .prefetch_related('items__product', 'returns__items__product')
+        .select_related(
+            'shop',
+            'customer',
+            'cashier',
+            'shift',
+            'offline_device',
+            'sync_resolved_by',
+            'voided_by',
+        )
+        .prefetch_related(
+            'items__product',
+            Prefetch(
+                'returns',
+                queryset=SalesReturn.objects.select_related(
+                    'invoice',
+                    'shift',
+                    'exchange_invoice',
+                    'processed_by',
+                    'approved_by',
+                ).prefetch_related('items__product'),
+            ),
+        )
     )
     permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = InvoiceFilter

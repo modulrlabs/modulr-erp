@@ -6,7 +6,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, serializers, status
@@ -21,7 +21,7 @@ from core.permissions import HasActiveSubscription, HasPermission, IsShopOwnerOr
 from core.rbac import get_request_permissions
 from inventory.models import Product, ProductBatch, StockMovement
 
-from .models import Customer, Invoice, InvoiceItem
+from .models import Customer, Invoice, InvoiceItem, SalesReturn
 from .pos_helpers import (
     compute_invoice_tax,
     generate_next_invoice_number,
@@ -772,8 +772,28 @@ class OfflineSyncReviewQueueView(APIView):
                 shop=request.user.shop,
                 is_offline_synced=True,
             )
-            .select_related('customer', 'cashier', 'shift', 'offline_device', 'sync_resolved_by')
-            .prefetch_related('items__product', 'returns__items__product')
+            .select_related(
+                'shop',
+                'customer',
+                'cashier',
+                'shift',
+                'offline_device',
+                'sync_resolved_by',
+                'voided_by',
+            )
+            .prefetch_related(
+                'items__product',
+                Prefetch(
+                    'returns',
+                    queryset=SalesReturn.objects.select_related(
+                        'invoice',
+                        'shift',
+                        'exchange_invoice',
+                        'processed_by',
+                        'approved_by',
+                    ).prefetch_related('items__product'),
+                ),
+            )
             .order_by('-created_at')
         )
         if review_status_param in valid_statuses:

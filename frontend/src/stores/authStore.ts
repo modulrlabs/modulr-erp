@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { purgeOfflineCachesOnLogout } from '../lib/offlineDb';
+import { setSentryShopTag } from '../lib/sentry';
 import type { MeResponse, ShopProfile, UserProfile, UserRole } from '../types/erp';
 
 interface AuthState {
@@ -43,7 +44,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   isOfflineSession: false,
   isInitialized: false,
 
-  setAuth: (user, shop, accessToken, permissions = [], mustChangePassword = false) =>
+  setAuth: (user, shop, accessToken, permissions = [], mustChangePassword = false) => {
+    setSentryShopTag(shop?.public_id ?? null);
     set({
       user,
       shop,
@@ -52,9 +54,11 @@ export const useAuthStore = create<AuthState>((set) => ({
       mustChangePassword,
       isOfflineSession: false,
       isInitialized: true,
-    }),
+    });
+  },
 
-  setOfflineSessionAuth: (user, shop, permissions) =>
+  setOfflineSessionAuth: (user, shop, permissions) => {
+    setSentryShopTag(shop?.public_id ?? null);
     set({
       user,
       shop,
@@ -63,16 +67,21 @@ export const useAuthStore = create<AuthState>((set) => ({
       mustChangePassword: false,
       isOfflineSession: true,
       isInitialized: true,
-    }),
+    });
+  },
 
   setAccessToken: (accessToken) => set({ accessToken }),
   setUser: (user) => set({ user }),
-  setShop: (shop) => set({ shop }),
+  setShop: (shop) => {
+    setSentryShopTag(shop?.public_id ?? null);
+    set({ shop });
+  },
   setPermissions: (permissions) => set({ permissions }),
   setMustChangePassword: (mustChangePassword) => set({ mustChangePassword }),
   setInitialized: (isInitialized) => set({ isInitialized }),
 
   clearAuth: () => {
+    setSentryShopTag(null);
     void purgeOfflineCachesOnLogout();
     set({
       accessToken: null,

@@ -35,6 +35,8 @@ from core.views import (
 )
 from sales.views import DashboardSummaryView
 
+from .health import HealthCheckView
+
 staff_router = DefaultRouter()
 staff_router.register(r'staff', StaffViewSet, basename='staff')
 
@@ -89,6 +91,7 @@ def api_root_view(request):
 
 urlpatterns = [
     path('', api_root_view, name='api_root'),
+    path('api/health/', HealthCheckView.as_view(), name='health-check'),
     path('admin/', admin.site.urls),
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),

@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -34,7 +34,9 @@ class CategoryViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.M
     - Write / Soft Delete / Restore: Requires `inventory.manage_products`.
     - Tenant Isolation: Scoped to request.user.shop via ShopScopedViewSetMixin.
     """
-    queryset = Category.objects.all()
+    queryset = Category.objects.all().annotate(
+        product_count_agg=Count('products', filter=Q(products__is_deleted=False))
+    )
     serializer_class = CategorySerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     search_fields = ['name']
