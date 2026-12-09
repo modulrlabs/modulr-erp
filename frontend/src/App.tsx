@@ -12,6 +12,7 @@ import {
   TenantShopGuard,
 } from './components/Guards';
 import { Layout } from './components/Layout';
+import { ToastContainer } from './components/ToastContainer';
 import { ChangePasswordPage } from './features/auth/ChangePasswordPage';
 import { ForbiddenPage } from './features/auth/ForbiddenPage';
 import { LoginPage } from './features/auth/LoginPage';
@@ -22,6 +23,8 @@ import { DashboardPage } from './features/dashboard/DashboardPage';
 import { ExpensesPage } from './features/expenses/ExpensesPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { InvoicesPage } from './features/invoices/InvoicesPage';
+import { PrivacyPage } from './features/legal/PrivacyPage';
+import { TermsPage } from './features/legal/TermsPage';
 import { LandingPage } from './features/marketing/LandingPage';
 import { PlatformAdminPage } from './features/platform/PlatformAdminPage';
 import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
@@ -203,10 +206,13 @@ export const App: React.FC = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthFocusSync />
+      <ToastContainer />
       <BrowserRouter>
         <Routes>
-          {/* Public Marketing & Zero-Gateway Plan Checkout */}
+          {/* Public Marketing, Legal & Zero-Gateway Plan Checkout */}
           <Route path="/" element={<LandingPage />} />
+          <Route path="/terms" element={<TermsPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/register" element={<RegisterShopPage />} />
           <Route path="/checkout" element={<RegisterShopPage />} />
 

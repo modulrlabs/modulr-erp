@@ -30,6 +30,7 @@ import { getProductByBarcode, getProducts } from '../../api/inventory';
 import { registerPosDevice, syncOfflineBills } from '../../api/offline';
 import { createInvoice, getCustomers } from '../../api/sales';
 import { PrintReceiptModal } from '../../components/ThermalReceipt';
+import { extractFriendlyApiError } from '../../lib/errors';
 import {
   createAndQueueOfflineBill,
   getCachedCustomers,
@@ -120,65 +121,7 @@ function playScanBeep(): void {
 }
 
 function extractCheckoutErrorMessage(err: unknown): string {
-  if (!axios.isAxiosError(err)) {
-    return 'An unexpected error occurred during checkout.';
-  }
-
-  const data = err.response?.data as unknown;
-
-  if (typeof data === 'string' && data.trim()) {
-    return data.trim();
-  }
-
-  if (Array.isArray(data) && data.length > 0) {
-    const first = data[0];
-    if (typeof first === 'string' && first.trim()) {
-      return first.trim();
-    }
-  }
-
-  if (data && typeof data === 'object') {
-    const record = data as Record<string, unknown>;
-
-    if (typeof record.detail === 'string' && record.detail.trim()) {
-      return record.detail.trim();
-    }
-
-    if (
-      Array.isArray(record.non_field_errors) &&
-      typeof record.non_field_errors[0] === 'string' &&
-      record.non_field_errors[0].trim()
-    ) {
-      return record.non_field_errors[0].trim();
-    }
-
-    for (const [field, val] of Object.entries(record)) {
-      let msg: string | null = null;
-      if (typeof val === 'string' && val.trim()) {
-        msg = val.trim();
-      } else if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) {
-        msg = val[0].trim();
-      }
-
-      if (msg) {
-        if (
-          field === 'non_field_errors' ||
-          field === 'items' ||
-          field === 'detail' ||
-          msg.toLowerCase().startsWith(field.toLowerCase())
-        ) {
-          return msg;
-        }
-        return `${field}: ${msg}`;
-      }
-    }
-  }
-
-  if (err.message) {
-    return err.message;
-  }
-
-  return 'Checkout failed. Unable to process transaction.';
+  return extractFriendlyApiError(err, 'Checkout failed. Unable to process transaction.');
 }
 
 export const PosCheckoutPage: React.FC = () => {

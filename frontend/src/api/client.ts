@@ -1,5 +1,6 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { normalizeShopProfile, useAuthStore } from '../stores/authStore';
+import { useToastStore } from '../stores/toastStore';
 import type { MeResponse } from '../types/erp';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
@@ -154,6 +155,30 @@ apiClient.interceptors.response.use(
       } else if (!originalRequest.url?.includes('/auth/me/')) {
         void syncAuthMe();
       }
+    }
+
+    // Show a friendly, non-technical toast on unexpected 5xx server or network failures
+    const isSilentOfflinePos =
+      typeof navigator !== 'undefined' &&
+      !navigator.onLine &&
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/pos') &&
+      Boolean(useAuthStore.getState().shop?.offline_mode_enabled);
+
+    if (!error.response) {
+      if (!isSilentOfflinePos && !originalRequest.url?.includes('/auth/token/refresh/')) {
+        useToastStore.getState().showToast({
+          kind: 'error',
+          title: 'Connection Issue',
+          message: 'Unable to reach the server. Please check your internet connection and try again.',
+        });
+      }
+    } else if (error.response.status >= 500) {
+      useToastStore.getState().showToast({
+        kind: 'error',
+        title: 'Server Error',
+        message: 'Something went wrong on our end. Please try again in a moment.',
+      });
     }
 
     return Promise.reject(error);

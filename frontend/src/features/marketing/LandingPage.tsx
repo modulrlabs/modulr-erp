@@ -789,6 +789,20 @@ export const LandingPage: React.FC = () => {
               Multi-Tenant Cloud POS, Inventory &amp; True Net Profit ERP built by Modulrlabs for Sri
               Lanka.
             </p>
+            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+              <Link
+                to="/terms"
+                className="inline-flex min-h-[44px] items-center text-slate-300 hover:text-white underline underline-offset-4"
+              >
+                Terms of Service / සේවා කොන්දේසි
+              </Link>
+              <Link
+                to="/privacy"
+                className="inline-flex min-h-[44px] items-center text-slate-300 hover:text-white underline underline-offset-4"
+              >
+                Privacy Policy / පෞද්ගලිකත්ව ප්‍රතිපත්තිය
+              </Link>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">

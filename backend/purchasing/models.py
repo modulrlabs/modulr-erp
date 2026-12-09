@@ -111,6 +111,10 @@ class GRN(ShopAwareModel):
         verbose_name_plural = 'Goods Received Notes'
         ordering = ['-created_at']
         unique_together = ('shop', 'grn_number')
+        indexes = [
+            models.Index(fields=['shop', '-received_date', '-created_at'], name='purch_grn_shop_recv_idx'),
+            models.Index(fields=['shop', 'supplier', 'received_date'], name='purch_grn_shop_sup_recv_idx'),
+        ]
 
     def __str__(self):
         return f'{self.grn_number} - {self.supplier.name} (Rs. {self.total_amount})'
@@ -436,6 +440,7 @@ class SupplierLedgerEntry(ShopAwareModel):
         ordering = ['created_at', 'id']
         indexes = [
             models.Index(fields=['shop', 'supplier', 'created_at', 'id']),
+            models.Index(fields=['shop', '-created_at', '-id'], name='purch_led_shop_dt_idx'),
         ]
 
     def __str__(self):

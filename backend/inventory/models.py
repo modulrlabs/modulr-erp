@@ -101,6 +101,11 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         verbose_name = 'Product'
         verbose_name_plural = 'Products'
         ordering = ['name']
+        indexes = [
+            models.Index(fields=['shop', 'is_deleted', 'name'], name='inv_prod_shop_del_name_idx'),
+            models.Index(fields=['shop', 'is_deleted', 'barcode'], name='inv_prod_shop_del_barc_idx'),
+            models.Index(fields=['shop', 'is_deleted', 'category'], name='inv_prod_shop_del_cat_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['shop', 'barcode'],
@@ -262,6 +267,7 @@ class StockMovement(ShopAwareModel):
         ordering = ['-created_at']
         indexes = [
             models.Index(fields=['shop', 'product', 'created_at']),
+            models.Index(fields=['shop', '-created_at'], name='inv_mov_shop_created_idx'),
             models.Index(fields=['reference_type', 'reference_id']),
         ]
 
@@ -326,6 +332,7 @@ class ProductBatch(ShopAwareModel):
         ]
         indexes = [
             models.Index(fields=['shop', 'product', 'expiry_date', 'created_at']),
+            models.Index(fields=['shop', 'expiry_date', 'quantity_remaining'], name='inv_batch_shop_exp_rem_idx'),
         ]
 
     def __str__(self):
@@ -374,6 +381,9 @@ class StockAdjustment(ShopAwareModel):
         verbose_name = 'Stock Adjustment'
         verbose_name_plural = 'Stock Adjustments'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['shop', '-created_at'], name='inv_adj_shop_created_idx'),
+        ]
 
     def __str__(self):
         return f"{self.adjustment_type}: {self.product.name} ({self.quantity_change})"
