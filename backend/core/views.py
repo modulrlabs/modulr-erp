@@ -19,8 +19,14 @@ from .audit import log_audit_event
 from .authentication import clear_refresh_cookie, enforce_cookie_csrf, set_refresh_cookie
 from .filters import AuditLogFilter
 from .mixins import ShopScopedViewSetMixin
-from .models import AuditLog, Shop, ShopSettings, User
-from .permissions import HasActiveSubscription, HasPermission, IsPlatformSuperAdmin
+from .models import AuditLog, PromoCoupon, Shop, ShopSettings, User
+from .permissions import (
+    EnforcePasswordChange,
+    HasActiveSubscription,
+    HasPermission,
+    IsPlatformSuperAdmin,
+    IsShopOwner,
+)
 from .rbac import ROLE_HIERARCHY, get_request_permissions
 from .serializers import (
     AuditLogSerializer,
@@ -35,6 +41,7 @@ from .serializers import (
     StaffCreateSerializer,
     StaffSerializer,
     StaffUpdateSerializer,
+    SubmitSubscriptionPaymentSerializer,
     UserMeSerializer,
 )
 from .staff_utils import (
@@ -42,6 +49,73 @@ from .staff_utils import (
     generate_staff_username,
     generate_temp_password,
 )
+
+
+class PublicPromoStatusView(APIView):
+    """
+    Public endpoint checking promotional coupon validity and remaining spots:
+    GET /api/public/promo-status/?code=FOUNDER50
+    """
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(summary="Check promotional coupon validity and remaining cap")
+    def get(self, request, *args, **kwargs):
+        code = (request.query_params.get('code') or 'FOUNDER50').strip().upper()
+        if not code:
+            return Response(
+                {
+                    'code': '',
+                    'valid': False,
+                    'discount_percent': 0,
+                    'duration_months': 0,
+                    'max_redemptions': 0,
+                    'redeemed_count': 0,
+                    'spots_remaining': 0,
+                    'message': 'Please enter a promo code.',
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        coupon = PromoCoupon.objects.filter(code__iexact=code).first()
+        if not coupon:
+            return Response(
+                {
+                    'code': code,
+                    'valid': False,
+                    'discount_percent': 0,
+                    'duration_months': 0,
+                    'max_redemptions': 0,
+                    'redeemed_count': 0,
+                    'spots_remaining': 0,
+                    'message': 'Invalid promo code.',
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        is_valid = coupon.is_valid
+        if is_valid:
+            msg = (
+                f"{coupon.discount_percent}% OFF for your first "
+                f"{coupon.duration_months} months!"
+            )
+        elif coupon.redeemed_count >= coupon.max_redemptions:
+            msg = "All 50 Founders Launch Offer spots have been claimed."
+        else:
+            msg = "This promo code is currently inactive."
+
+        return Response(
+            {
+                'code': coupon.code,
+                'valid': is_valid,
+                'discount_percent': coupon.discount_percent,
+                'duration_months': coupon.duration_months,
+                'max_redemptions': coupon.max_redemptions,
+                'redeemed_count': coupon.redeemed_count,
+                'spots_remaining': coupon.spots_remaining,
+                'message': msg,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class RegisterView(APIView):
@@ -656,6 +730,98 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
         )
 
 
+class SubmitSubscriptionPaymentView(APIView):
+    """
+    Allows an authenticated Shop OWNER to submit a bank transfer reference
+    for plan activation/upgrade (`POST /api/core/subscription/submit-payment/`).
+    """
+    permission_classes = [permissions.IsAuthenticated, EnforcePasswordChange, IsShopOwner]
+
+    @extend_schema(
+        request=SubmitSubscriptionPaymentSerializer,
+        responses={200: ShopSerializer},
+        summary="Submit bank transfer reference for SaaS plan activation",
+    )
+    def post(self, request, *args, **kwargs):
+        shop = getattr(request.user, 'shop', None)
+        if not shop or not shop.is_active:
+            raise PermissionDenied("Active shop membership required.")
+
+        serializer = SubmitSubscriptionPaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        coupon_code = (data.get('coupon_code') or '').strip().upper()
+
+        with transaction.atomic():
+            locked_shop = Shop.objects.select_for_update().get(pk=shop.pk)
+            before_state = {
+                'requested_plan': locked_shop.requested_plan,
+                'billing_cycle': locked_shop.billing_cycle,
+                'payment_reference': locked_shop.payment_reference,
+                'applied_coupon': (
+                    locked_shop.applied_coupon.code if locked_shop.applied_coupon else None
+                ),
+            }
+
+            if coupon_code:
+                if locked_shop.applied_coupon and locked_shop.applied_coupon.code == coupon_code:
+                    pass
+                elif locked_shop.applied_coupon is None:
+                    coupon = (
+                        PromoCoupon.objects.select_for_update()
+                        .filter(code__iexact=coupon_code)
+                        .first()
+                    )
+                    if not coupon or not coupon.is_active:
+                        raise ValidationError({'coupon_code': 'Invalid or inactive promo code.'})
+                    if coupon.redeemed_count >= coupon.max_redemptions:
+                        raise ValidationError({
+                            'coupon_code': 'All 50 Founders Launch Offer spots have been claimed.'
+                        })
+                    coupon.redeemed_count += 1
+                    coupon.save(update_fields=['redeemed_count'])
+                    locked_shop.applied_coupon = coupon
+                    locked_shop.discount_percent = coupon.discount_percent
+                    locked_shop.discount_ends_at = timezone.now() + timedelta(
+                        days=coupon.duration_months * 30
+                    )
+
+            locked_shop.requested_plan = data['requested_plan']
+            locked_shop.billing_cycle = data['billing_cycle']
+            locked_shop.payment_reference = data['payment_reference']
+            locked_shop.save(
+                update_fields=[
+                    'requested_plan',
+                    'billing_cycle',
+                    'payment_reference',
+                    'applied_coupon',
+                    'discount_percent',
+                    'discount_ends_at',
+                    'updated_at',
+                ]
+            )
+
+            log_audit_event(
+                action='SUBSCRIPTION_PAYMENT_SUBMITTED',
+                target_model='Shop',
+                target_id=str(locked_shop.public_id),
+                shop=locked_shop,
+                actor=request.user,
+                actor_username=request.user.username,
+                before_state=before_state,
+                after_state={
+                    'requested_plan': locked_shop.requested_plan,
+                    'billing_cycle': locked_shop.billing_cycle,
+                    'payment_reference': locked_shop.payment_reference,
+                    'applied_coupon': (
+                        locked_shop.applied_coupon.code if locked_shop.applied_coupon else None
+                    ),
+                },
+            )
+
+        return Response(ShopSerializer(locked_shop).data, status=status.HTTP_200_OK)
+
+
 class PlatformShopListView(APIView):
     """
     Platform SuperAdmin dashboard API (`GET /api/platform/shops/`).
@@ -666,7 +832,7 @@ class PlatformShopListView(APIView):
     @extend_schema(summary="List all tenant shops and SaaS overview metrics (SuperAdmin)")
     def get(self, request, *args, **kwargs):
         all_shops_qs = (
-            Shop.objects.select_related('settings')
+            Shop.objects.select_related('settings', 'applied_coupon')
             .prefetch_related(
                 Prefetch(
                     'users',
@@ -750,7 +916,7 @@ class PlatformShopSubscriptionUpdateView(APIView):
 
     def _get_shop(self, shop_id: str) -> Shop:
         queryset = (
-            Shop.objects.select_related('settings')
+            Shop.objects.select_related('settings', 'applied_coupon')
             .prefetch_related(
                 Prefetch(
                     'users',
@@ -799,6 +965,9 @@ class PlatformShopSubscriptionUpdateView(APIView):
             if 'plan_tier' in data:
                 shop.plan_tier = data['plan_tier']
                 shop_update_fields.append('plan_tier')
+            if 'billing_cycle' in data:
+                shop.billing_cycle = data['billing_cycle']
+                shop_update_fields.append('billing_cycle')
             if 'subscription_status' in data:
                 shop.subscription_status = data['subscription_status']
                 shop_update_fields.append('subscription_status')
@@ -820,8 +989,9 @@ class PlatformShopSubscriptionUpdateView(APIView):
                         shop_update_fields.append('subscription_status')
                 if 'plan_tier' not in data and shop.plan_tier not in (
                     Shop.PlanTier.TRIAL,
-                    Shop.PlanTier.BASIC,
-                    Shop.PlanTier.PRO,
+                    Shop.PlanTier.STARTER,
+                    Shop.PlanTier.GROWTH,
+                    Shop.PlanTier.BUSINESS_PRO,
                 ):
                     shop.plan_tier = Shop.PlanTier.TRIAL
                     shop_update_fields.append('plan_tier')
@@ -839,6 +1009,22 @@ class PlatformShopSubscriptionUpdateView(APIView):
                     shop.subscription_status = Shop.SubscriptionStatus.ACTIVE
                     if 'subscription_status' not in shop_update_fields:
                         shop_update_fields.append('subscription_status')
+
+            if (
+                shop.subscription_status == Shop.SubscriptionStatus.ACTIVE
+                and shop.plan_tier != Shop.PlanTier.TRIAL
+                and shop.requested_plan
+            ):
+                shop.requested_plan = ''
+                if 'requested_plan' not in shop_update_fields:
+                    shop_update_fields.append('requested_plan')
+
+            if data.get('clear_payment_request'):
+                shop.requested_plan = ''
+                shop.payment_reference = ''
+                for f in ('requested_plan', 'payment_reference'):
+                    if f not in shop_update_fields:
+                        shop_update_fields.append(f)
 
             if 'max_staff' in data:
                 shop.max_staff = data['max_staff']

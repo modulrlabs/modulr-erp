@@ -8,6 +8,40 @@ from django.db import models
 from django.utils import timezone
 
 
+class PromoCoupon(models.Model):
+    """
+    Promotional launch coupon (e.g., FOUNDER50 — 50% OFF for 6 months, max 50 shops).
+    Atomic `select_for_update()` locking during registration enforces the cap strictly.
+    """
+    code = models.CharField(max_length=32, unique=True)
+    discount_percent = models.PositiveIntegerField(default=50)
+    duration_months = models.PositiveIntegerField(default=6)
+    max_redemptions = models.PositiveIntegerField(default=50)
+    redeemed_count = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['code']
+        verbose_name = 'Promo Coupon'
+        verbose_name_plural = 'Promo Coupons'
+
+    def __str__(self):
+        return f"{self.code} ({self.discount_percent}% OFF, {self.redeemed_count}/{self.max_redemptions})"
+
+    def save(self, *args, **kwargs):
+        self.code = self.code.strip().upper()
+        super().save(*args, **kwargs)
+
+    @property
+    def spots_remaining(self) -> int:
+        return max(0, self.max_redemptions - self.redeemed_count)
+
+    @property
+    def is_valid(self) -> bool:
+        return self.is_active and self.redeemed_count < self.max_redemptions
+
+
 class Shop(models.Model):
     """
     Tenant model representing an individual shop or business entity.
@@ -62,8 +96,9 @@ class Shop(models.Model):
     # --------------------------------------------------------------------------
     class PlanTier(models.TextChoices):
         TRIAL = 'TRIAL', '14-Day Free Trial'
-        BASIC = 'BASIC', 'Basic Plan'
-        PRO = 'PRO', 'Pro Plan'
+        STARTER = 'STARTER', 'Starter Plan — Rs. 1,490/mo'
+        GROWTH = 'GROWTH', 'Growth Plan — Rs. 3,490/mo'
+        BUSINESS_PRO = 'BUSINESS_PRO', 'Business Pro — Rs. 7,990/mo'
 
     class SubscriptionStatus(models.TextChoices):
         TRIAL = 'TRIAL', 'Trial'
@@ -71,11 +106,50 @@ class Shop(models.Model):
         EXPIRED = 'EXPIRED', 'Expired'
         SUSPENDED = 'SUSPENDED', 'Suspended'
 
+    class BillingCycle(models.TextChoices):
+        MONTHLY = 'MONTHLY', 'Monthly'
+        ANNUAL = 'ANNUAL', 'Annual (2 Months Free)'
+
     plan_tier = models.CharField(
         max_length=16,
         choices=PlanTier.choices,
         default=PlanTier.TRIAL,
         help_text="Current SaaS subscription tier for this shop.",
+    )
+    billing_cycle = models.CharField(
+        max_length=10,
+        choices=BillingCycle.choices,
+        default=BillingCycle.MONTHLY,
+        help_text="Selected billing cadence (Monthly or Annual with 2 months free).",
+    )
+    requested_plan = models.CharField(
+        max_length=16,
+        blank=True,
+        default='',
+        help_text="Target paid plan requested by the owner during signup or bank transfer upgrade.",
+    )
+    applied_coupon = models.ForeignKey(
+        PromoCoupon,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='shops',
+        help_text="Promotional coupon locked in by this shop at onboarding or upgrade.",
+    )
+    discount_percent = models.PositiveIntegerField(
+        default=0,
+        help_text="Locked promotional discount percentage (e.g., 50 for FOUNDER50).",
+    )
+    discount_ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp when introductory promotional pricing ends and standard pricing resumes.",
+    )
+    payment_reference = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        help_text="Bank transfer slip or payment reference submitted by the shop owner.",
     )
     subscription_status = models.CharField(
         max_length=16,

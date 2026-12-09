@@ -8,7 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .models import AuditLog, Shop, ShopSettings, User
+from .models import AuditLog, PromoCoupon, Shop, ShopSettings, User
 from .rbac import ACTIVE_PERMISSIONS, get_effective_permissions
 
 
@@ -64,6 +64,12 @@ def _get_shop_subscription_payload(shop: Shop | None) -> dict[str, object]:
         return {}
     return {
         'plan_tier': shop.plan_tier,
+        'billing_cycle': shop.billing_cycle,
+        'requested_plan': shop.requested_plan,
+        'applied_coupon': shop.applied_coupon.code if shop.applied_coupon else None,
+        'discount_percent': shop.discount_percent,
+        'discount_ends_at': shop.discount_ends_at,
+        'payment_reference': shop.payment_reference,
         'subscription_status': shop.subscription_status,
         'trial_ends_at': shop.trial_ends_at,
         'subscription_ends_at': shop.subscription_ends_at,
@@ -86,6 +92,7 @@ class ShopSerializer(serializers.ModelSerializer):
     days_remaining = serializers.SerializerMethodField()
     is_subscription_valid = serializers.SerializerMethodField()
     staff_count = serializers.SerializerMethodField()
+    applied_coupon = serializers.SerializerMethodField()
 
     class Meta:
         model = Shop
@@ -99,6 +106,12 @@ class ShopSerializer(serializers.ModelSerializer):
             'enable_credit_module',
             'enable_whatsapp_alerts',
             'plan_tier',
+            'billing_cycle',
+            'requested_plan',
+            'applied_coupon',
+            'discount_percent',
+            'discount_ends_at',
+            'payment_reference',
             'subscription_status',
             'trial_ends_at',
             'subscription_ends_at',
@@ -118,6 +131,12 @@ class ShopSerializer(serializers.ModelSerializer):
             'id',
             'public_id',
             'plan_tier',
+            'billing_cycle',
+            'requested_plan',
+            'applied_coupon',
+            'discount_percent',
+            'discount_ends_at',
+            'payment_reference',
             'subscription_status',
             'trial_ends_at',
             'subscription_ends_at',
@@ -133,6 +152,9 @@ class ShopSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         )
+
+    def get_applied_coupon(self, obj) -> str | None:
+        return obj.applied_coupon.code if obj.applied_coupon else None
 
     def get_days_remaining(self, obj) -> int | None:
         return obj.days_remaining
@@ -374,6 +396,24 @@ class ShopRegisterSerializer(serializers.Serializer):
     first_name = serializers.CharField(required=False, allow_blank=True, default="")
     last_name = serializers.CharField(required=False, allow_blank=True, default="")
 
+    # Stage 7A Plan & Promo Selection
+    selected_plan = serializers.ChoiceField(
+        choices=Shop.PlanTier.choices,
+        required=False,
+        default=Shop.PlanTier.TRIAL,
+    )
+    billing_cycle = serializers.ChoiceField(
+        choices=Shop.BillingCycle.choices,
+        required=False,
+        default=Shop.BillingCycle.MONTHLY,
+    )
+    coupon_code = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
     def validate_username(self, value):
         """
         WHY: Ensure username uniqueness before entering the database transaction.
@@ -407,9 +447,36 @@ class ShopRegisterSerializer(serializers.Serializer):
         password = validated_data['password']
         first_name = validated_data.get('first_name', '')
         last_name = validated_data.get('last_name', '')
+        selected_plan = validated_data.get('selected_plan', Shop.PlanTier.TRIAL)
+        billing_cycle = validated_data.get('billing_cycle', Shop.BillingCycle.MONTHLY)
+        coupon_code = (validated_data.get('coupon_code') or '').strip().upper()
 
         with transaction.atomic():
-            # 1. Create the tenant Shop with 14-day full-feature trial
+            applied_coupon = None
+            discount_percent = 0
+            discount_ends_at = None
+
+            if coupon_code:
+                coupon = (
+                    PromoCoupon.objects.select_for_update()
+                    .filter(code__iexact=coupon_code)
+                    .first()
+                )
+                if not coupon or not coupon.is_active:
+                    raise serializers.ValidationError({
+                        'coupon_code': 'Invalid or inactive promo code.'
+                    })
+                if coupon.redeemed_count >= coupon.max_redemptions:
+                    raise serializers.ValidationError({
+                        'coupon_code': 'All 50 Founders Launch Offer spots have been claimed.'
+                    })
+                coupon.redeemed_count += 1
+                coupon.save(update_fields=['redeemed_count'])
+                applied_coupon = coupon
+                discount_percent = coupon.discount_percent
+                discount_ends_at = timezone.now() + timedelta(days=coupon.duration_months * 30)
+
+            # 1. Create the tenant Shop with Zero-Gateway 14-day full-feature trial
             shop = Shop.objects.create(
                 name=shop_name,
                 address=address,
@@ -418,6 +485,11 @@ class ShopRegisterSerializer(serializers.Serializer):
                 enable_credit_module=True,
                 enable_whatsapp_alerts=False,
                 plan_tier=Shop.PlanTier.TRIAL,
+                billing_cycle=billing_cycle,
+                requested_plan='' if selected_plan == Shop.PlanTier.TRIAL else selected_plan,
+                applied_coupon=applied_coupon,
+                discount_percent=discount_percent,
+                discount_ends_at=discount_ends_at,
                 subscription_status=Shop.SubscriptionStatus.TRIAL,
                 trial_ends_at=timezone.now() + timedelta(days=14),
                 max_staff=10,
@@ -508,6 +580,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
                 sub_payload['trial_ends_at'] = sub_payload['trial_ends_at'].isoformat()
             if sub_payload.get('subscription_ends_at'):
                 sub_payload['subscription_ends_at'] = sub_payload['subscription_ends_at'].isoformat()
+            if sub_payload.get('discount_ends_at'):
+                sub_payload['discount_ends_at'] = sub_payload['discount_ends_at'].isoformat()
             data['shop'] = {
                 'id': user.shop.id,
                 'public_id': str(user.shop.public_id),
@@ -556,6 +630,7 @@ class PlatformShopSerializer(serializers.ModelSerializer):
     require_pos_shift = serializers.SerializerMethodField()
     staff_count = serializers.IntegerField(read_only=True)
     invoice_count = serializers.IntegerField(read_only=True)
+    applied_coupon = serializers.SerializerMethodField()
 
     class Meta:
         model = Shop
@@ -568,6 +643,12 @@ class PlatformShopSerializer(serializers.ModelSerializer):
             'owner_name',
             'owner_email',
             'plan_tier',
+            'billing_cycle',
+            'requested_plan',
+            'applied_coupon',
+            'discount_percent',
+            'discount_ends_at',
+            'payment_reference',
             'subscription_status',
             'trial_ends_at',
             'subscription_ends_at',
@@ -581,6 +662,9 @@ class PlatformShopSerializer(serializers.ModelSerializer):
             'created_at',
         )
         read_only_fields = fields
+
+    def get_applied_coupon(self, obj) -> str | None:
+        return obj.applied_coupon.code if obj.applied_coupon else None
 
     def _get_owner(self, obj):
         prefetched = getattr(obj, 'owner_users', None)
@@ -615,6 +699,7 @@ class PlatformShopSubscriptionUpdateSerializer(serializers.Serializer):
     Platform SuperAdmin payload for updating tenant SaaS subscription & feature flags.
     """
     plan_tier = serializers.ChoiceField(choices=Shop.PlanTier.choices, required=False)
+    billing_cycle = serializers.ChoiceField(choices=Shop.BillingCycle.choices, required=False)
     subscription_status = serializers.ChoiceField(
         choices=Shop.SubscriptionStatus.choices,
         required=False,
@@ -626,3 +711,36 @@ class PlatformShopSubscriptionUpdateSerializer(serializers.Serializer):
     max_staff = serializers.IntegerField(min_value=1, max_value=1000, required=False)
     has_credit_module = serializers.BooleanField(required=False)
     require_pos_shift = serializers.BooleanField(required=False)
+    clear_payment_request = serializers.BooleanField(required=False, default=False)
+
+
+class SubmitSubscriptionPaymentSerializer(serializers.Serializer):
+    """
+    Payload for shop OWNERs to submit a bank transfer reference for plan activation.
+    """
+    requested_plan = serializers.ChoiceField(
+        choices=[
+            (c, label)
+            for c, label in Shop.PlanTier.choices
+            if c != Shop.PlanTier.TRIAL
+        ],
+        required=True,
+    )
+    billing_cycle = serializers.ChoiceField(
+        choices=Shop.BillingCycle.choices,
+        required=False,
+        default=Shop.BillingCycle.MONTHLY,
+    )
+    payment_reference = serializers.CharField(max_length=100, required=True)
+    coupon_code = serializers.CharField(
+        max_length=32,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+    def validate_payment_reference(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Please enter a valid bank slip or transfer reference.")
+        return cleaned
