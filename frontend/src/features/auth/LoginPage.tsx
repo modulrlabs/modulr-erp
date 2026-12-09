@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { AlertCircle, Lock, Store, User } from 'lucide-react';
 import { apiClient } from '../../api/client';
+import { extractFriendlyApiError } from '../../lib/errors';
 import { getDefaultHomeRoute, normalizeShopProfile, useAuthStore } from '../../stores/authStore';
 import type { LoginResponse } from '../../types/erp';
 
@@ -72,7 +73,12 @@ export const LoginPage: React.FC = () => {
         } else if (status === 429) {
           setErrorMessage('Too many login requests. Please wait a few minutes before trying again.');
         } else {
-          setErrorMessage(data?.detail || data?.message || 'Login failed. Please check your connection and try again.');
+          setErrorMessage(
+            extractFriendlyApiError(
+              err,
+              'Login failed. Please check your connection and try again.'
+            )
+          );
         }
       } else {
         setErrorMessage('An unexpected error occurred. Please try again.');

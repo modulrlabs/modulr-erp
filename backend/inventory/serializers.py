@@ -15,9 +15,7 @@ class CategorySerializer(serializers.ModelSerializer):
     """
     Serializer for Product Categories.
     """
-    product_count = serializers.IntegerField(
-        source='products.count',
-        read_only=True,
+    product_count = serializers.SerializerMethodField(
         help_text="Number of active products assigned to this category."
     )
 
@@ -33,6 +31,11 @@ class CategorySerializer(serializers.ModelSerializer):
             'updated_at',
         )
         read_only_fields = ('id', 'public_id', 'created_at', 'updated_at', 'product_count')
+
+    def get_product_count(self, obj) -> int:
+        if hasattr(obj, 'product_count_agg') and obj.product_count_agg is not None:
+            return int(obj.product_count_agg)
+        return obj.products.filter(is_deleted=False).count()
 
     def validate_name(self, value):
         """

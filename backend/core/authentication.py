@@ -7,6 +7,8 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
 from rest_framework_simplejwt.settings import api_settings
 
+from config.sentry import attach_sentry_shop_tag
+
 from .rbac import get_effective_permissions
 
 
@@ -52,6 +54,7 @@ class ShopJWTAuthentication(JWTAuthentication):
         if result is not None:
             user, _validated_token = result
             request._effective_permissions = get_effective_permissions(user)
+            attach_sentry_shop_tag(getattr(user, 'shop', None))
         return result
 
 

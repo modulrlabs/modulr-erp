@@ -47,6 +47,11 @@ class Customer(SoftDeleteModelMixin, ShopAwareModel):
         verbose_name = 'Customer'
         verbose_name_plural = 'Customers'
         ordering = ['name']
+        indexes = [
+            models.Index(fields=['shop', 'is_deleted', 'phone'], name='sales_cust_shop_del_ph_idx'),
+            models.Index(fields=['shop', 'is_deleted', 'name'], name='sales_cust_shop_del_nm_idx'),
+            models.Index(fields=['shop', 'is_deleted', 'total_credit_balance'], name='sales_cust_shop_del_cr_idx'),
+        ]
 
     def __str__(self):
         return f"{self.name} ({self.phone or 'No Phone'}) - Debt: Rs. {self.total_credit_balance}"
@@ -388,6 +393,14 @@ class Invoice(ShopAwareModel):
         verbose_name_plural = 'Invoices'
         ordering = ['-created_at']
         unique_together = ('shop', 'invoice_number')
+        indexes = [
+            models.Index(fields=['shop', '-created_at'], name='sales_inv_shop_created_idx'),
+            models.Index(fields=['shop', 'status', '-created_at'], name='sales_inv_shop_stat_dt_idx'),
+            models.Index(
+                fields=['shop', 'is_offline_synced', 'sync_review_status', '-created_at'],
+                name='sales_inv_shop_off_rev_idx',
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['shop', 'idempotency_key'],
@@ -463,6 +476,10 @@ class InvoiceItem(ShopAwareModel):
         verbose_name = 'Invoice Item'
         verbose_name_plural = 'Invoice Items'
         ordering = ['id']
+        indexes = [
+            models.Index(fields=['shop', 'invoice'], name='sales_invitem_shop_inv_idx'),
+            models.Index(fields=['shop', 'product'], name='sales_invitem_shop_prod_idx'),
+        ]
 
     def __str__(self):
         return f"{self.product.name} x {self.quantity} (@ Rs. {self.unit_price})"
@@ -688,6 +705,9 @@ class CreditPayment(ShopAwareModel):
         verbose_name = 'Credit Payment'
         verbose_name_plural = 'Credit Payments'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['shop', 'customer', '-created_at'], name='sales_credpay_shop_cust_dt_idx'),
+        ]
 
     def __str__(self):
         return f"Credit Payment: {self.customer.name} - Rs. {self.amount_paid}"
@@ -762,6 +782,10 @@ class PDCheque(ShopAwareModel):
         verbose_name = 'Post-Dated Cheque'
         verbose_name_plural = 'Post-Dated Cheques'
         ordering = ['due_date']
+        indexes = [
+            models.Index(fields=['shop', 'status', 'due_date'], name='sales_pdc_shop_stat_due_idx'),
+            models.Index(fields=['shop', 'direction', 'due_date'], name='sales_pdc_shop_dir_due_idx'),
+        ]
 
     def __str__(self):
         return f"Cheque #{self.cheque_number} ({self.bank_name}) - Rs. {self.amount} [{self.get_status_display()}]"
