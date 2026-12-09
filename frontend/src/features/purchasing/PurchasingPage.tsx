@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Banknote,
+  BookOpen,
+  CalendarClock,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -12,7 +14,10 @@ import {
   Eye,
   FilePlus2,
   PackageCheck,
+  PackageMinus,
+  Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Truck,
@@ -21,8 +26,11 @@ import {
 } from 'lucide-react';
 import { Can } from '../../components/Can';
 import { formatLKR, formatQuantityFixed, parseMoney } from '../../lib/money';
-import type { GRN, Supplier } from '../../types/erp';
+import { useAuthStore } from '../../stores/authStore';
+import type { GRN, Supplier, SupplierPayment, SupplierReturn } from '../../types/erp';
 import { NewGRNModal } from './NewGRNModal';
+import { PayablesAgingTab } from './PayablesAgingTab';
+import { PayablesDocumentReceiptModal } from './PayablesDocumentReceipt';
 import {
   createSupplier,
   deleteSupplier,
@@ -30,17 +38,39 @@ import {
   getGRNs,
   getSupplierPayments,
   getSuppliers,
+  reverseSupplierPayment,
   updateSupplier,
 } from './purchasing.api';
+import { SupplierLedgerModal } from './SupplierLedgerModal';
 import { SupplierPaymentModal } from './SupplierPaymentModal';
+import { SupplierReturnModal } from './SupplierReturnModal';
+import { SupplierReturnsTab } from './SupplierReturnsTab';
 
-type PurchasingTab = 'suppliers' | 'grns' | 'payments';
+type PurchasingTab = 'suppliers' | 'grns' | 'payments' | 'returns' | 'aging';
 
 export const PurchasingPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const shop = useAuthStore((s) => s.shop);
+  const canViewAPFinancials =
+    user?.role === 'OWNER' || user?.role === 'MANAGER' || user?.role === 'ACCOUNTANT';
+  const canReversePayment = user?.role === 'OWNER' || user?.role === 'MANAGER';
 
   const [activeTab, setActiveTab] = useState<PurchasingTab>('suppliers');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [ledgerSupplier, setLedgerSupplier] = useState<Supplier | null>(null);
+  const [returnModalState, setReturnModalState] = useState<{
+    isOpen: boolean;
+    supplier: Supplier | null;
+  }>({ isOpen: false, supplier: null });
+  const [reverseTarget, setReverseTarget] = useState<SupplierPayment | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  const [reverseError, setReverseError] = useState<string | null>(null);
+  const [printableDoc, setPrintableDoc] = useState<
+    | { kind: 'payment'; record: SupplierPayment }
+    | { kind: 'return'; record: SupplierReturn }
+    | null
+  >(null);
 
   // Tab 1: Suppliers state
   const [supPage, setSupPage] = useState(1);
@@ -200,6 +230,33 @@ export const PurchasingPage: React.FC = () => {
     },
   });
 
+  const reverseMutation = useMutation({
+    mutationFn: ({ publicId, reason }: { publicId: string; reason: string }) =>
+      reverseSupplierPayment(publicId, reason),
+    onSuccess: (reversed) => {
+      queryClient.invalidateQueries({ queryKey: ['supplier-payments'] });
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      queryClient.invalidateQueries({ queryKey: ['supplier-ledger'] });
+      queryClient.invalidateQueries({ queryKey: ['grns'] });
+      queryClient.invalidateQueries({ queryKey: ['payables-aging'] });
+      queryClient.invalidateQueries({ queryKey: ['cheques'] });
+      queryClient.invalidateQueries({ queryKey: ['cheques', 'upcoming'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setReverseTarget(null);
+      setReverseReason('');
+      setReverseError(null);
+      showToast(`Payment voucher ${reversed.voucher_number} reversed.`);
+    },
+    onError: (err: unknown) => {
+      if (axios.isAxiosError(err)) {
+        const resp = err.response?.data as { detail?: string; reason?: string[] } | undefined;
+        setReverseError(resp?.reason?.[0] || resp?.detail || 'Failed to reverse payment.');
+      } else {
+        setReverseError('An unexpected error occurred.');
+      }
+    },
+  });
+
   const openAddSupplier = () => {
     setEditingSupplier(null);
     setSupplierForm({ name: '', contact_person: '', phone: '', email: '', address: '' });
@@ -321,6 +378,17 @@ export const PurchasingPage: React.FC = () => {
                 <span>Record Payment</span>
               </button>
             )}
+
+            {activeTab === 'returns' && (
+              <button
+                type="button"
+                onClick={() => setReturnModalState({ isOpen: true, supplier: null })}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-amber-700 cursor-pointer"
+              >
+                <PackageMinus className="h-4 w-4" />
+                <span>New Debit Note</span>
+              </button>
+            )}
           </Can>
         </div>
       </div>
@@ -373,6 +441,34 @@ export const PurchasingPage: React.FC = () => {
           <ClipboardList className="h-4 w-4" />
           <span>Supplier Payments</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('returns')}
+          className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            activeTab === 'returns'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <PackageMinus className="h-4 w-4" />
+          <span>Returns (DN)</span>
+        </button>
+
+        {canViewAPFinancials && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('aging')}
+            className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              activeTab === 'aging'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <CalendarClock className="h-4 w-4" />
+            <span>Payables Aging &amp; Cheques</span>
+          </button>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -461,25 +557,47 @@ export const PurchasingPage: React.FC = () => {
                               >
                                 {formatLKR(sup.total_payable_balance)}
                               </span>
+                              {parseMoney(sup.advance_credit_balance).gt(0) && (
+                                <span className="block text-[10px] font-bold text-indigo-700">
+                                  Adv: {formatLKR(sup.advance_credit_balance)}
+                                </span>
+                              )}
                             </td>
                             <td className="py-3 pr-4 pl-3 text-right">
-                              <Can
-                                permission="purchasing.manage"
-                                fallback={<span className="text-slate-300">—</span>}
-                              >
-                                <div className="inline-flex items-center justify-end gap-1.5">
-                                  {hasPayable && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setPaymentModalState({ isOpen: true, supplier: sup })
-                                      }
-                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                                    >
-                                      <Banknote className="h-3.5 w-3.5" />
-                                      <span>Pay</span>
-                                    </button>
-                                  )}
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {canViewAPFinancials && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setLedgerSupplier(sup)}
+                                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                                    title="Supplier Statement & Ledger"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                    <span>Ledger</span>
+                                  </button>
+                                )}
+                                <Can permission="purchasing.manage">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPaymentModalState({ isOpen: true, supplier: sup })
+                                    }
+                                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                                  >
+                                    <Banknote className="h-3.5 w-3.5" />
+                                    <span>Pay</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReturnModalState({ isOpen: true, supplier: sup })
+                                    }
+                                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                                    title="Return to Supplier (Debit Note)"
+                                  >
+                                    <PackageMinus className="h-3.5 w-3.5" />
+                                    <span>Return</span>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => openEditSupplier(sup)}
@@ -499,8 +617,8 @@ export const PurchasingPage: React.FC = () => {
                                   >
                                     <Trash2 className="h-4 w-4" />
                                   </button>
-                                </div>
-                              </Can>
+                                </Can>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -522,29 +640,54 @@ export const PurchasingPage: React.FC = () => {
                               {sup.contact_person || 'No contact'} • {sup.phone || 'No phone'}
                             </p>
                           </div>
-                          <span
-                            className={`text-sm font-black ${
-                              hasPayable ? 'text-amber-700' : 'text-emerald-700'
-                            }`}
-                          >
-                            {formatLKR(sup.total_payable_balance)}
-                          </span>
+                          <div className="text-right">
+                            <span
+                              className={`text-sm font-black ${
+                                hasPayable ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              {formatLKR(sup.total_payable_balance)}
+                            </span>
+                            {parseMoney(sup.advance_credit_balance).gt(0) && (
+                              <span className="block text-[10px] font-bold text-indigo-700">
+                                Adv: {formatLKR(sup.advance_credit_balance)}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
-                        <Can permission="purchasing.manage">
-                          <div className="flex flex-wrap gap-2 pt-1">
-                            {hasPayable && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPaymentModalState({ isOpen: true, supplier: sup })
-                                }
-                                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
-                              >
-                                <Banknote className="h-4 w-4" />
-                                <span>Pay</span>
-                              </button>
-                            )}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {canViewAPFinancials && (
+                            <button
+                              type="button"
+                              onClick={() => setLedgerSupplier(sup)}
+                              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700"
+                            >
+                              <BookOpen className="h-4 w-4" />
+                              <span>Ledger</span>
+                            </button>
+                          )}
+                          <Can permission="purchasing.manage">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPaymentModalState({ isOpen: true, supplier: sup })
+                              }
+                              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+                            >
+                              <Banknote className="h-4 w-4" />
+                              <span>Pay</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReturnModalState({ isOpen: true, supplier: sup })
+                              }
+                              className="min-h-[44px] inline-flex items-center justify-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800"
+                            >
+                              <PackageMinus className="h-4 w-4" />
+                              <span>Return</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditSupplier(sup)}
@@ -564,8 +707,8 @@ export const PurchasingPage: React.FC = () => {
                               <Trash2 className="h-4 w-4" />
                               <span>Delete</span>
                             </button>
-                          </div>
-                        </Can>
+                          </Can>
+                        </div>
                       </div>
                     );
                   })}
@@ -851,70 +994,188 @@ export const PurchasingPage: React.FC = () => {
                   <table className="w-full text-left text-xs divide-y divide-slate-100">
                     <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                       <tr>
-                        <th className="py-3 pl-4 pr-3">Date</th>
+                        <th className="py-3 pl-4 pr-3">Voucher # / Date</th>
                         <th className="py-3 px-3">Supplier</th>
                         <th className="py-3 px-3 text-right">Amount Paid</th>
-                        <th className="py-3 px-3 text-center">Method</th>
-                        <th className="py-3 px-3">Reference #</th>
-                        <th className="py-3 px-3">Paid By</th>
-                        <th className="py-3 pr-4 pl-3">Notes</th>
+                        <th className="py-3 px-3 text-center">Method / Cheque</th>
+                        <th className="py-3 px-3 text-center">Status</th>
+                        <th className="py-3 px-3">Allocations / Paid By</th>
+                        <th className="py-3 pr-4 pl-3 text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-medium">
-                      {payments.map((pay) => (
-                        <tr key={pay.public_id} className="hover:bg-slate-50/70">
-                          <td className="py-3 pl-4 pr-3 text-slate-500 whitespace-nowrap">
-                            {new Date(pay.created_at).toLocaleString()}
-                          </td>
-                          <td className="py-3 px-3 font-bold text-slate-900">
-                            {pay.supplier_name}
-                          </td>
-                          <td className="py-3 px-3 text-right font-bold text-emerald-700">
-                            {formatLKR(pay.amount_paid)}
-                          </td>
-                          <td className="py-3 px-3 text-center">
-                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-                              {pay.payment_method}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3 font-mono text-slate-600">
-                            {pay.reference_number || '—'}
-                          </td>
-                          <td className="py-3 px-3 text-slate-600">{pay.paid_by_name}</td>
-                          <td className="py-3 pr-4 pl-3 text-slate-500 max-w-xs truncate">
-                            {pay.notes || '—'}
-                          </td>
-                        </tr>
-                      ))}
+                      {payments.map((pay) => {
+                        const isReversed = pay.status === 'REVERSED';
+                        const hasAdvance = parseMoney(pay.advance_amount).gt(0);
+                        return (
+                          <tr
+                            key={pay.public_id}
+                            className={`hover:bg-slate-50/70 ${isReversed ? 'opacity-65 bg-red-50/20' : ''}`}
+                          >
+                            <td className="py-3 pl-4 pr-3 whitespace-nowrap">
+                              <div className="font-mono font-bold text-indigo-700">
+                                {pay.voucher_number || '—'}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {pay.payment_date || new Date(pay.created_at).toLocaleDateString()}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 font-bold text-slate-900">
+                              {pay.supplier_name}
+                            </td>
+                            <td className="py-3 px-3 text-right whitespace-nowrap">
+                              <div
+                                className={`font-bold ${
+                                  isReversed ? 'line-through text-slate-400' : 'text-emerald-700'
+                                }`}
+                              >
+                                {formatLKR(pay.amount_paid)}
+                              </div>
+                              {hasAdvance && (
+                                <div className="text-[10px] font-bold text-indigo-700">
+                                  Adv: {formatLKR(pay.advance_amount)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                                {pay.payment_method}
+                              </span>
+                              {pay.reference_number && (
+                                <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                                  #{pay.reference_number}
+                                </div>
+                              )}
+                              {pay.cheque_status && (
+                                <span className="inline-block mt-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                  Chq: {pay.cheque_status}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span
+                                className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                  isReversed
+                                    ? 'border-red-200 bg-red-50 text-red-700'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {pay.status || 'POSTED'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-slate-600">
+                              <div className="text-[11px]">
+                                {pay.allocations && pay.allocations.length > 0
+                                  ? pay.allocations
+                                      .map((a) => `${a.grn_number}`)
+                                      .join(', ')
+                                  : 'Unallocated / Advance'}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                by {pay.paid_by_name}
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 pl-3 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPrintableDoc({ kind: 'payment', record: pay })}
+                                  className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  <span>Voucher</span>
+                                </button>
+                                {!isReversed && canReversePayment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReverseTarget(pay);
+                                      setReverseReason('');
+                                      setReverseError(null);
+                                    }}
+                                    className="min-h-[40px] inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    <span>Reverse</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
                 <div className="md:hidden divide-y divide-slate-100">
-                  {payments.map((pay) => (
-                    <div key={pay.public_id} className="p-4 space-y-1.5 text-xs">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-bold text-slate-900">{pay.supplier_name}</p>
-                          <p className="text-slate-500">
-                            {new Date(pay.created_at).toLocaleString()}
-                          </p>
+                  {payments.map((pay) => {
+                    const isReversed = pay.status === 'REVERSED';
+                    return (
+                      <div key={pay.public_id} className="p-4 space-y-2 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-mono font-bold text-indigo-700">
+                              {pay.voucher_number || 'Payment'}
+                            </p>
+                            <p className="text-sm font-bold text-slate-900">{pay.supplier_name}</p>
+                            <p className="text-slate-500">
+                              {pay.payment_date || new Date(pay.created_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <span
+                              className={`text-base font-black ${
+                                isReversed ? 'line-through text-slate-400' : 'text-emerald-700'
+                              }`}
+                            >
+                              {formatLKR(pay.amount_paid)}
+                            </span>
+                            <span
+                              className={`block text-[10px] font-bold ${
+                                isReversed ? 'text-red-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              {pay.status || 'POSTED'}
+                            </span>
+                          </div>
                         </div>
-                        <span className="text-base font-black text-emerald-700">
-                          {formatLKR(pay.amount_paid)}
-                        </span>
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold">
+                            {pay.payment_method}
+                          </span>
+                          <span>
+                            Ref: {pay.reference_number || '—'} • By {pay.paid_by_name}
+                          </span>
+                        </div>
+                        {pay.notes && <p className="text-slate-500">{pay.notes}</p>}
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setPrintableDoc({ kind: 'payment', record: pay })}
+                            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+                          >
+                            <Printer className="h-4 w-4" />
+                            <span>Print Voucher</span>
+                          </button>
+                          {!isReversed && canReversePayment && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReverseTarget(pay);
+                                setReverseReason('');
+                                setReverseError(null);
+                              }}
+                              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700"
+                            >
+                              <RotateCcw className="h-4 w-4" />
+                              <span>Reverse</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between text-slate-600">
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold">
-                          {pay.payment_method}
-                        </span>
-                        <span>
-                          Ref: {pay.reference_number || '—'} • By {pay.paid_by_name}
-                        </span>
-                      </div>
-                      {pay.notes && <p className="text-slate-500">{pay.notes}</p>}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -948,6 +1209,27 @@ export const PurchasingPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 4: SUPPLIER RETURNS (DEBIT NOTES)                                 */}
+      {/* ===================================================================== */}
+      {activeTab === 'returns' && (
+        <SupplierReturnsTab
+          onOpenNewReturn={() => setReturnModalState({ isOpen: true, supplier: null })}
+          onPrintDebitNote={(ret) => setPrintableDoc({ kind: 'return', record: ret })}
+        />
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 5: PAYABLES AGING & OUTGOING CHEQUES                              */}
+      {/* ===================================================================== */}
+      {activeTab === 'aging' && canViewAPFinancials && (
+        <PayablesAgingTab
+          shopName={shop?.name}
+          onOpenLedger={(sup) => setLedgerSupplier(sup)}
+          onRecordPayment={(sup) => setPaymentModalState({ isOpen: true, supplier: sup })}
+        />
       )}
 
       {/* ===================================================================== */}
@@ -1205,7 +1487,114 @@ export const PurchasingPage: React.FC = () => {
         isOpen={paymentModalState.isOpen}
         initialSupplier={paymentModalState.supplier}
         onClose={() => setPaymentModalState({ isOpen: false, supplier: null })}
-        onSuccess={() => showToast('Supplier payment recorded.')}
+        onSuccess={(createdPayment) => {
+          showToast(`Payment voucher ${createdPayment.voucher_number} recorded.`);
+          setPrintableDoc({ kind: 'payment', record: createdPayment });
+        }}
+      />
+
+      {/* Supplier Return (Debit Note) Modal */}
+      <SupplierReturnModal
+        key={returnModalState.supplier?.public_id ?? (returnModalState.isOpen ? 'open-ret' : 'closed-ret')}
+        isOpen={returnModalState.isOpen}
+        initialSupplier={returnModalState.supplier}
+        onClose={() => setReturnModalState({ isOpen: false, supplier: null })}
+        onSuccess={(createdReturn) => {
+          showToast(`Debit note ${createdReturn.debit_note_number} issued and stock reduced.`);
+          setPrintableDoc({ kind: 'return', record: createdReturn });
+        }}
+      />
+
+      {/* Supplier Statement / Ledger Modal */}
+      <SupplierLedgerModal
+        supplier={ledgerSupplier}
+        onClose={() => setLedgerSupplier(null)}
+        onRecordPayment={(sup) => {
+          setLedgerSupplier(null);
+          setPaymentModalState({ isOpen: true, supplier: sup });
+        }}
+        onRecordReturn={(sup) => {
+          setLedgerSupplier(null);
+          setReturnModalState({ isOpen: true, supplier: sup });
+        }}
+      />
+
+      {/* Reverse Payment Modal */}
+      {reverseTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">
+                Reverse Payment {reverseTarget.voucher_number}?
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setReverseTarget(null);
+                  setReverseError(null);
+                }}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This posts an immutable reversal ledger entry for{' '}
+              <strong>{formatLKR(reverseTarget.amount_paid)}</strong> to{' '}
+              <strong>{reverseTarget.supplier_name}</strong> and cancels any pending outgoing PD cheque.
+            </p>
+            {reverseError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{reverseError}</span>
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                Reversal Reason *
+              </label>
+              <textarea
+                rows={2}
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                placeholder="e.g. Incorrect voucher amount entered..."
+                className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-red-600 focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setReverseTarget(null);
+                  setReverseError(null);
+                }}
+                className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={reverseMutation.isPending}
+                onClick={() =>
+                  reverseMutation.mutate({
+                    publicId: reverseTarget.public_id,
+                    reason: reverseReason.trim(),
+                  })
+                }
+                className="min-h-[44px] rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {reverseMutation.isPending ? 'Reversing...' : 'Confirm Reversal'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Payment Voucher / Debit Note Modal */}
+      <PayablesDocumentReceiptModal
+        doc={printableDoc}
+        shop={shop}
+        onClose={() => setPrintableDoc(null)}
       />
     </div>
   );

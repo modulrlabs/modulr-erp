@@ -3,6 +3,7 @@ import type {
   CreatePDChequePayload,
   PaginatedResponse,
   PDCheque,
+  PDChequeDirection,
   PDChequeStatus,
   UpdatePDChequeStatusPayload,
 } from '../../types/erp';
@@ -10,9 +11,11 @@ import type {
 export interface PDChequeQueryParams {
   page?: number;
   page_size?: number;
+  direction?: PDChequeDirection | '';
   status?: PDChequeStatus | '';
   search?: string;
   due_from?: string;
+  due_date_from?: string;
   due_to?: string;
   ordering?: string;
 }
@@ -23,6 +26,7 @@ export async function getPDCheques(
   const cleanParams: Record<string, string | number> = {};
   if (params.page) cleanParams.page = params.page;
   if (params.page_size) cleanParams.page_size = params.page_size;
+  if (params.direction) cleanParams.direction = params.direction;
   if (params.status) cleanParams.status = params.status;
   if (params.search?.trim()) cleanParams.search = params.search.trim();
   if (params.due_from) cleanParams.due_from = params.due_from;

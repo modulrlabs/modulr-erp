@@ -205,6 +205,7 @@ export const SettingsPage: React.FC = () => {
       cashier_max_discount_pct: form.cashier_max_discount_pct,
       require_pos_shift: form.require_pos_shift,
       enable_pos_customer_phone: form.enable_pos_customer_phone,
+      whatsapp_supplier_alerts_enabled: Boolean(form.whatsapp_supplier_alerts_enabled),
       return_window_days: Number(form.return_window_days ?? 14),
       require_manager_approval_for_returns: Boolean(
         form.require_manager_approval_for_returns ?? true
@@ -607,6 +608,25 @@ export const SettingsPage: React.FC = () => {
                   </span>
                   <span className="block text-[11px] text-slate-500">
                     Allows cashiers to enter an optional Sri Lankan phone number during checkout to open WhatsApp directly to the customer&apos;s chat.
+                  </span>
+                </div>
+              </label>
+
+              <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 cursor-pointer hover:bg-slate-50">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.whatsapp_supplier_alerts_enabled)}
+                  onChange={(e) =>
+                    updateField('whatsapp_supplier_alerts_enabled', e.target.checked)
+                  }
+                  className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                />
+                <div className="space-y-0.5">
+                  <span className="block text-sm font-bold text-slate-900">
+                    Enable WhatsApp Alerts for Supplier PD Cheques Due Soon
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    Adds 1-click WhatsApp confirmation links next to upcoming outgoing supplier cheques inside Payables Aging reports.
                   </span>
                 </div>
               </label>

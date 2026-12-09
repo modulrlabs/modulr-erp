@@ -319,6 +319,10 @@ class ShopSettings(models.Model):
         default=True,
         help_text="If enabled, CASHIER users must supply active OWNER/MANAGER credentials or PIN to submit returns."
     )
+    whatsapp_supplier_alerts_enabled = models.BooleanField(
+        default=False,
+        help_text="Feature flag: Enables WhatsApp due-date reminder links on upcoming supplier PD cheques."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

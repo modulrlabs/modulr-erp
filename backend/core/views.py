@@ -762,6 +762,7 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             'enable_pos_customer_phone',
             'return_window_days',
             'require_manager_approval_for_returns',
+            'whatsapp_supplier_alerts_enabled',
         )
         before_state = {field: getattr(instance, field) for field in tracked_fields}
         updated = serializer.save()
