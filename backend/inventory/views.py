@@ -1,8 +1,10 @@
 import csv
 import io
+import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -75,6 +77,9 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
         'restore': 'inventory.manage_products',
         'adjust_stock': 'inventory.adjust_stock',
         'upload_csv': 'inventory.csv_import',
+        'generate_barcode': 'inventory.manage_products',
+        'generate_missing_barcodes': 'inventory.manage_products',
+        'mark_labels_printed': 'inventory.manage_products',
     }
 
     def get_queryset(self):
@@ -133,6 +138,10 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
         product = serializer.instance
 
         if old_cost != product.cost_price or old_selling != product.selling_price:
+            if old_selling != product.selling_price and not product.needs_label_reprint:
+                product.needs_label_reprint = True
+                product.save(update_fields=['needs_label_reprint', 'updated_at'])
+
             log_audit_event(
                 action='PRODUCT_PRICE_CHANGED',
                 target_model='Product',
@@ -351,13 +360,15 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
 
                 if product:
                     old_stock = product.stock_quantity
-                    # Update existing product
+                    old_selling_csv = product.selling_price
                     product.name = name
                     product.category = category_instance
                     product.cost_price = cost_price
                     product.selling_price = selling_price
                     product.stock_quantity = stock_quantity
                     product.reorder_level = reorder_level
+                    if old_selling_csv != selling_price:
+                        product.needs_label_reprint = True
                     product.save()
 
                     if old_stock != stock_quantity:
@@ -417,6 +428,134 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
             "updated": updated_count,
             "errors": errors,
         }, status=status.HTTP_200_OK if not errors else status.HTTP_207_MULTI_STATUS)
+
+    @action(
+        detail=True,
+        methods=['post'],
+        url_path='generate-barcode',
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
+    )
+    def generate_barcode(self, request, public_id=None):
+        """
+        Generates a shop-unique 13-digit in-store EAN-13 barcode ('20' prefix)
+        for a product if missing (or when `force=true` is passed).
+        """
+        product = self.get_object()
+        force = bool(request.data.get('force'))
+
+        with transaction.atomic():
+            locked = Product.objects.select_for_update().get(id=product.id, shop=request.user.shop)
+            old_barcode = locked.barcode
+            if not (locked.barcode or '').strip() or force:
+                locked.barcode = Product.generate_unique_barcode(
+                    shop_id=locked.shop_id,
+                    seed_seq=locked.pk,
+                    exclude_product_id=locked.pk,
+                )
+                locked.save(update_fields=['barcode', 'updated_at'])
+                log_audit_event(
+                    action='BARCODE_GENERATED',
+                    target_model='Product',
+                    target_id=str(locked.public_id),
+                    shop=request.user.shop,
+                    actor=request.user,
+                    before_state={'barcode': old_barcode},
+                    after_state={'barcode': locked.barcode},
+                )
+
+        return Response(self.get_serializer(locked).data, status=status.HTTP_200_OK)
+
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='generate-missing-barcodes',
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
+    )
+    def generate_missing_barcodes(self, request):
+        """
+        Assigns unique in-store EAN-13 barcodes to all active shop products with blank/null barcodes.
+        """
+        shop = request.user.shop
+        with transaction.atomic():
+            missing = list(
+                Product.objects.select_for_update()
+                .filter(shop=shop, is_deleted=False)
+                .filter(Q(barcode__isnull=True) | Q(barcode=''))
+                .order_by('id')
+            )
+            for prod in missing:
+                prod.barcode = Product.generate_unique_barcode(
+                    shop_id=shop.id,
+                    seed_seq=prod.pk,
+                    exclude_product_id=prod.pk,
+                )
+                prod.save(update_fields=['barcode', 'updated_at'])
+
+            if missing:
+                log_audit_event(
+                    action='BARCODES_BULK_GENERATED',
+                    target_model='Product',
+                    shop=shop,
+                    actor=request.user,
+                    after_state={'updated_count': len(missing)},
+                )
+
+        return Response(
+            {
+                'updated_count': len(missing),
+                'products': self.get_serializer(missing, many=True).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='mark-labels-printed',
+        permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
+    )
+    def mark_labels_printed(self, request):
+        """
+        Resets `needs_label_reprint = False` for selected shop products after printing labels.
+        Accepts integer `id`s or UUID `public_id`s in `product_ids`.
+        """
+        raw_ids = request.data.get('product_ids')
+        if not isinstance(raw_ids, list) or len(raw_ids) == 0:
+            return Response(
+                {'detail': "'product_ids' must be a non-empty list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        int_ids: list[int] = []
+        uuid_ids: list[uuid.UUID] = []
+        for item in raw_ids:
+            if isinstance(item, int) and not isinstance(item, bool):
+                int_ids.append(item)
+                continue
+            item_str = str(item).strip()
+            if item_str.isdigit():
+                int_ids.append(int(item_str))
+            else:
+                try:
+                    uuid_ids.append(uuid.UUID(item_str))
+                except ValueError:
+                    return Response(
+                        {'detail': f"Invalid product identifier: '{item}'."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+        id_filter = Q()
+        if int_ids:
+            id_filter |= Q(id__in=int_ids)
+        if uuid_ids:
+            id_filter |= Q(public_id__in=uuid_ids)
+
+        updated_count = (
+            Product.objects.filter(shop=request.user.shop, is_deleted=False)
+            .filter(id_filter)
+            .update(needs_label_reprint=False)
+        )
+        return Response({'updated_count': updated_count}, status=status.HTTP_200_OK)
 
 
 class ProductBatchViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet):

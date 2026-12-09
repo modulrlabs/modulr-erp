@@ -41,8 +41,55 @@ export async function getProductByBarcode(code: string): Promise<Product> {
   return response.data;
 }
 
+export interface UpdateProductPayload {
+  category?: number | null;
+  name?: string;
+  barcode?: string | null;
+  cost_price?: string;
+  selling_price?: string;
+  stock_quantity?: string;
+  reorder_level?: string;
+}
+
 export async function createProduct(payload: CreateProductPayload): Promise<Product> {
   const response = await apiClient.post<Product>('/inventory/products/', payload);
+  return response.data;
+}
+
+export async function updateProduct(
+  publicId: string,
+  payload: UpdateProductPayload
+): Promise<Product> {
+  const response = await apiClient.patch<Product>(`/inventory/products/${publicId}/`, payload);
+  return response.data;
+}
+
+export async function generateProductBarcode(publicId: string): Promise<Product> {
+  const response = await apiClient.post<Product>(
+    `/inventory/products/${publicId}/generate-barcode/`,
+    {}
+  );
+  return response.data;
+}
+
+export async function generateMissingBarcodes(): Promise<{
+  updated_count: number;
+  products: Product[];
+}> {
+  const response = await apiClient.post<{ updated_count: number; products: Product[] }>(
+    '/inventory/products/generate-missing-barcodes/',
+    {}
+  );
+  return response.data;
+}
+
+export async function markLabelsPrinted(
+  productIds: number[]
+): Promise<{ updated_count: number }> {
+  const response = await apiClient.post<{ updated_count: number }>(
+    '/inventory/products/mark-labels-printed/',
+    { product_ids: productIds }
+  );
   return response.data;
 }
 
