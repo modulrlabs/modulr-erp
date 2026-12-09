@@ -266,6 +266,12 @@ class Invoice(ShopAwareModel):
         default=0.00,
         help_text="Unpaid balance added to customer's credit ledger (if applicable)."
     )
+    exchange_credit_applied = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Credit value applied from a SalesReturn when issued as an exchange replacement invoice."
+    )
     notes = models.TextField(
         blank=True,
         help_text="Optional remarks or customer notes."
@@ -377,16 +383,28 @@ class InvoiceItem(ShopAwareModel):
 
 class SalesReturn(ShopAwareModel):
     """
-    Records a returned merchandise transaction and associated refund or debt reduction.
+    Records a returned merchandise transaction and associated refund, credit, or exchange.
 
     WHY:
     Retail compliance & accounting require an explicit return receipt (Credit Note)
     rather than silently overwriting original invoice numbers or line items.
     """
+    class RefundMethod(models.TextChoices):
+        CASH = 'CASH', 'Cash Refund'
+        CUSTOMER_CREDIT = 'CUSTOMER_CREDIT', 'Customer Credit'
+        EXCHANGE = 'EXCHANGE', 'Item Exchange'
+
     return_number = models.CharField(
         max_length=50,
         db_index=True,
         help_text="Sequential return / credit note identifier (unique per shop)."
+    )
+    credit_note_number = models.CharField(
+        max_length=50,
+        db_index=True,
+        blank=True,
+        default='',
+        help_text="Sequential credit note identifier (e.g., CN-00001)."
     )
     invoice = models.ForeignKey(
         Invoice,
@@ -394,14 +412,45 @@ class SalesReturn(ShopAwareModel):
         related_name='returns',
         help_text="The original sales invoice being returned."
     )
+    shift = models.ForeignKey(
+        RegisterShift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='returns',
+        help_text="Active cash register shift during which this return was processed."
+    )
+    refund_method = models.CharField(
+        max_length=20,
+        choices=RefundMethod.choices,
+        default=RefundMethod.CASH,
+        db_index=True,
+        help_text="How the return value was settled (CASH, CUSTOMER_CREDIT, EXCHANGE)."
+    )
+    exchange_invoice = models.OneToOneField(
+        Invoice,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='originating_return',
+        help_text="Replacement invoice linked when refund_method is EXCHANGE."
+    )
     reason = models.TextField(
+        blank=True,
+        default='',
         help_text="Explanation for the merchandise return (e.g. damaged goods, wrong item)."
     )
     total_refund_amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,
         default=Decimal('0.00'),
-        help_text="Total value of goods accepted for return."
+        help_text="Total net value of goods accepted for return."
+    )
+    total_cost_reversed = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Total wholesale COGS reversed by returned items."
     )
     credit_reversed = models.DecimalField(
         max_digits=12,
@@ -421,21 +470,43 @@ class SalesReturn(ShopAwareModel):
         related_name='processed_returns',
         help_text="Staff member who accepted the return."
     )
+    approved_by = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='approved_returns',
+        help_text="Owner/Manager who approved a cashier-initiated return or override."
+    )
 
     class Meta:
         verbose_name = 'Sales Return'
         verbose_name_plural = 'Sales Returns'
         ordering = ['-created_at']
         unique_together = ('shop', 'return_number')
+        indexes = [
+            models.Index(fields=['shop', 'created_at']),
+            models.Index(fields=['shop', 'processed_by', 'created_at']),
+        ]
 
     def __str__(self):
-        return f"{self.return_number} for {self.invoice.invoice_number} - Rs. {self.total_refund_amount}"
+        label = self.credit_note_number or self.return_number
+        return f"{label} for {self.invoice.invoice_number} - Rs. {self.total_refund_amount}"
+
+    def delete(self, *args, **kwargs):
+        raise ValueError(
+            "Sales returns and credit notes are immutable fiscal records and cannot be deleted."
+        )
 
 
 class SalesReturnItem(ShopAwareModel):
     """
     Line item for an individual product returned within a SalesReturn.
     """
+    class Condition(models.TextChoices):
+        RESTOCK = 'RESTOCK', 'Restock (Sellable)'
+        DAMAGED = 'DAMAGED', 'Damaged / Write-off'
+
     sales_return = models.ForeignKey(
         SalesReturn,
         on_delete=models.CASCADE,
@@ -452,12 +523,18 @@ class SalesReturnItem(ShopAwareModel):
         Product,
         on_delete=models.PROTECT,
         related_name='return_items',
-        help_text="Product restored to inventory."
+        help_text="Product returned."
     )
     quantity = models.DecimalField(
         max_digits=12,
         decimal_places=3,
         help_text="Quantity returned."
+    )
+    condition = models.CharField(
+        max_length=16,
+        choices=Condition.choices,
+        default=Condition.RESTOCK,
+        help_text="Restock back into sellable inventory or write off as damaged."
     )
     unit_price = models.DecimalField(
         max_digits=10,

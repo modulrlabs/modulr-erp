@@ -1,5 +1,6 @@
+import uuid
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, models, transaction
 from django.db.models import Count, F, Q, Sum
@@ -24,6 +25,7 @@ from .filters import (
     InvoiceFilter,
     PDChequeFilter,
     RegisterShiftFilter,
+    SalesReturnFilter,
     StoreExpenseFilter,
 )
 from .models import (
@@ -38,6 +40,11 @@ from .models import (
     StoreExpense,
 )
 from .permissions import IsCreditModuleEnabled
+from .returns_service import (
+    compute_net_refund_unit_and_line,
+    generate_credit_note_number,
+    process_sales_return,
+)
 from .serializers import (
     CreditPaymentSerializer,
     CustomerSerializer,
@@ -50,6 +57,7 @@ from .serializers import (
     RegisterShiftSerializer,
     SalesReturnCreateSerializer,
     SalesReturnSerializer,
+    Stage9SalesReturnCreateSerializer,
     StoreExpenseSerializer,
     annotate_register_shift_totals,
     compute_shift_totals,
@@ -375,23 +383,23 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
                 for p in Product.objects.select_for_update().filter(id__in=product_ids, shop=shop)
             }
 
-            # Calculate total refund value
+            # Calculate proportional net refund value and COGS reversal
             total_refund_amount = Decimal('0.00')
+            total_cost_reversed = Decimal('0.00')
             for r in resolved_returns:
                 inv_item = r['invoice_item']
                 qty = r['quantity']
-                line_total = (qty * inv_item.unit_price).quantize(Decimal('0.01'))
+                unit_refund_price, line_total = compute_net_refund_unit_and_line(
+                    locked_invoice, inv_item, qty
+                )
+                r['unit_refund_price'] = unit_refund_price
                 r['line_total'] = line_total
                 total_refund_amount += line_total
+                total_cost_reversed += (qty * inv_item.cost_price_at_sale).quantize(
+                    Decimal('0.01'), rounding=ROUND_HALF_UP
+                )
 
-            # Generate sequential return number: RET-<YYYYMMDD>-<0001>
-            local_today = timezone.localdate()
-            today_str = local_today.strftime('%Y%m%d')
-            daily_count = SalesReturn.objects.filter(
-                shop=shop,
-                created_at__date=local_today
-            ).count() + 1
-            return_number = f"RET-{today_str}-{daily_count:04d}"
+            cn_number = generate_credit_note_number(shop)
 
             # Calculate credit reversal vs cash refund
             already_reversed_credit = (
@@ -419,13 +427,16 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
             # Create SalesReturn record
             sales_return = SalesReturn.objects.create(
                 shop=shop,
-                return_number=return_number,
+                return_number=cn_number,
+                credit_note_number=cn_number,
                 invoice=locked_invoice,
                 reason=reason,
                 total_refund_amount=total_refund_amount,
+                total_cost_reversed=total_cost_reversed,
                 credit_reversed=credit_reversed,
                 cash_refunded=cash_refunded,
                 processed_by=request.user,
+                approved_by=request.user,
             )
 
             # Create return line items and restore inventory
@@ -443,7 +454,8 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
                     invoice_item=inv_item,
                     product=product,
                     quantity=qty,
-                    unit_price=inv_item.unit_price,
+                    condition=SalesReturnItem.Condition.RESTOCK,
+                    unit_price=r['unit_refund_price'],
                     cost_price_at_sale=inv_item.cost_price_at_sale,
                     line_total=r['line_total'],
                 )
@@ -498,6 +510,79 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
 
         response_serializer = SalesReturnSerializer(sales_return, context={'request': request})
         return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+
+class SalesReturnViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    Stage 9 Audit-Safe Sales Returns, Credit Notes & Exchanges (`/api/sales/returns/`).
+    - Scoped to `request.user.shop` via `ShopScopedViewSetMixin` (`lookup_field = 'public_id'`).
+    - CASHIER users require verified active OWNER/MANAGER approval (`approver_username` + password/PIN)
+      when `require_manager_approval_for_returns` is enabled or return window has expired.
+    - Immutable fiscal records: DELETE/PATCH/PUT are forbidden.
+    """
+    queryset = (
+        SalesReturn.objects.all()
+        .select_related('invoice', 'shift', 'exchange_invoice', 'processed_by', 'approved_by')
+        .prefetch_related('items__product')
+    )
+    serializer_class = SalesReturnSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
+    filterset_class = SalesReturnFilter
+    search_fields = ['return_number', 'credit_note_number', 'invoice__invoice_number', 'reason']
+    ordering_fields = ['created_at', 'total_refund_amount']
+    ordering = ['-created_at']
+    http_method_names = ['get', 'post', 'delete', 'head', 'options']
+    action_permissions = {
+        'list': ('sales.view_all_invoices', 'sales.view_own_invoices', 'sales.return_invoice'),
+        'retrieve': ('sales.view_all_invoices', 'sales.view_own_invoices', 'sales.return_invoice'),
+        'create': ('sales.return_invoice', 'sales.pos_checkout'),
+        'destroy': ('sales.return_invoice',),
+    }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        perms = get_request_permissions(self.request)
+        if 'sales.view_all_invoices' not in perms and 'sales.return_invoice' not in perms:
+            queryset = queryset.filter(processed_by=self.request.user)
+        return queryset
+
+    def create(self, request, *args, **kwargs):
+        user = getattr(request, 'user', None)
+        shop = getattr(user, 'shop', None)
+        if not shop or not shop.is_active:
+            raise PermissionDenied("Active shop membership required.")
+
+        input_serializer = Stage9SalesReturnCreateSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+        validated = input_serializer.validated_data
+
+        invoice_ref = validated['resolved_invoice_ref']
+        invoice = None
+        try:
+            inv_uuid = uuid.UUID(invoice_ref)
+            invoice = Invoice.objects.filter(shop=shop, public_id=inv_uuid).first()
+        except ValueError:
+            if invoice_ref.isdigit():
+                invoice = Invoice.objects.filter(shop=shop, id=int(invoice_ref)).first()
+
+        if invoice is None:
+            raise ValidationError({"original_invoice": "Invoice not found in your shop."})
+
+        sales_return = process_sales_return(
+            shop=shop,
+            actor=user,
+            invoice=invoice,
+            validated_data=validated,
+        )
+        refreshed = self.get_queryset().get(pk=sales_return.pk)
+        response_serializer = SalesReturnSerializer(refreshed, context={'request': request})
+        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+
+    def destroy(self, request, *args, **kwargs):
+        return Response(
+            {"detail": "Sales returns / credit notes are immutable fiscal records and cannot be deleted."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
 
 
 class CreditPaymentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
@@ -647,11 +732,13 @@ class DashboardAnalyticsView(APIView):
         # 1. Financial Aggregations from Invoices
         invoice_aggregations = period_invoices.aggregate(
             total_sales=Sum('total_amount'),
+            total_discount=Sum('discount'),
             cash_collected=Sum('amount_paid'),
             credit_issued=Sum('credit_amount'),
             invoice_count=Count('id')
         )
         total_sales_raw = invoice_aggregations['total_sales'] or Decimal('0.00')
+        total_discount = invoice_aggregations['total_discount'] or Decimal('0.00')
         cash_collected = invoice_aggregations['cash_collected'] or Decimal('0.00')
         credit_issued = invoice_aggregations['credit_issued'] or Decimal('0.00')
         invoice_count = invoice_aggregations['invoice_count'] or 0
@@ -679,7 +766,7 @@ class DashboardAnalyticsView(APIView):
         # Net sales reflecting returned revenue
         total_sales = max(Decimal('0.00'), total_sales_raw - returned_revenue)
 
-        # 3. Gross Profit Calculation using F() expressions across InvoiceItems minus returns
+        # 3. Gross Profit Calculation using F() expressions across InvoiceItems minus discounts & returns
         period_items = InvoiceItem.objects.filter(
             shop=shop,
             invoice__in=period_invoices
@@ -691,7 +778,7 @@ class DashboardAnalyticsView(APIView):
             )
         )
         gross_profit_raw = profit_agg['gross_profit'] or Decimal('0.00')
-        gross_profit = gross_profit_raw - returned_profit
+        gross_profit = gross_profit_raw - total_discount - returned_profit
 
         # 4. Total Outstanding Customer Debt across the entire shop
         total_debt_agg = Customer.objects.filter(shop=shop).aggregate(
@@ -811,6 +898,14 @@ class DashboardSummaryView(APIView):
             )
         )['profit'] or Decimal('0.00')
 
+        total_discount = invoices.aggregate(
+            total=Coalesce(
+                Sum('discount'),
+                Decimal('0.00'),
+                output_field=models.DecimalField(max_digits=14, decimal_places=2),
+            )
+        )['total']
+
         returns = SalesReturn.objects.filter(
             shop=shop,
             created_at__date__gte=start_date,
@@ -826,7 +921,7 @@ class DashboardSummaryView(APIView):
             )
         )['profit'] or Decimal('0.00')
 
-        return gross_raw - returned_profit
+        return gross_raw - total_discount - returned_profit
 
     @extend_schema(
         summary="Role-Specific Dashboard Summary",
@@ -1173,8 +1268,9 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
             totals = compute_shift_totals(locked_shift)
             cash_sales = Decimal(totals['cash_sales_total'])
             cash_expenses = Decimal(totals['cash_expenses_total'])
+            cash_refunds = Decimal(totals['cash_refunds_total'])
             expected_cash = (
-                locked_shift.opening_float + cash_sales - cash_expenses
+                locked_shift.opening_float + cash_sales - cash_expenses - cash_refunds
             ).quantize(Decimal('0.01'))
             variance = (closing_cash_actual - expected_cash).quantize(Decimal('0.01'))
 
@@ -1218,6 +1314,7 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
                     'counter_name': locked_shift.counter_name,
                     'cashier_name': locked_shift.cashier_name,
                     'cash_expenses_total': cash_expenses,
+                    'cash_refunds_total': cash_refunds,
                     'expected_cash': expected_cash,
                     'closing_cash_actual': closing_cash_actual,
                     'variance': variance,

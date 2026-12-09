@@ -2,6 +2,7 @@ import { apiClient } from '../../api/client';
 import type {
   ProfitReport,
   ReportExportType,
+  ReturnsByCashierReport,
   SalesSummaryReport,
 } from '../../types/erp';
 
@@ -37,6 +38,16 @@ export async function getProfitReport(
   const response = await apiClient.get<ProfitReport>('/sales/reports/profit/', {
     params,
   });
+  return response.data;
+}
+
+export async function getReturnsByCashierReport(
+  params: SummaryReportParams
+): Promise<ReturnsByCashierReport> {
+  const response = await apiClient.get<ReturnsByCashierReport>(
+    '/sales/reports/returns-by-cashier/',
+    { params }
+  );
   return response.data;
 }
 

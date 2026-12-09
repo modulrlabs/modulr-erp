@@ -8,6 +8,7 @@ from .views import (
     CurrentUserView,
     CustomTokenObtainPairView,
     LogoutView,
+    ManagerApprovalPinView,
     RegisterView,
 )
 
@@ -21,4 +22,5 @@ urlpatterns = [
     path('logout/', LogoutView.as_view(), name='auth_logout'),
     path('me/', CurrentUserView.as_view(), name='auth_me'),
     path('change-password/', ChangePasswordView.as_view(), name='auth_change_password'),
+    path('approval-pin/', ManagerApprovalPinView.as_view(), name='auth_approval_pin'),
 ]

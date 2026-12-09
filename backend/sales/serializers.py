@@ -6,7 +6,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db import transaction
 from django.db.models import Count, F, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce, Least
-from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
@@ -14,7 +13,7 @@ from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.models import ShopSettings, User
 from core.rbac import get_request_permissions
-from inventory.models import Product, ProductBatch, StockMovement
+from inventory.models import Product, StockMovement
 
 from .models import (
     CreditPayment,
@@ -26,6 +25,12 @@ from .models import (
     SalesReturn,
     SalesReturnItem,
     StoreExpense,
+)
+from .pos_helpers import (
+    compute_invoice_tax,
+    deduct_product_stock_and_batches,
+    generate_next_invoice_number,
+    resolve_active_open_shift,
 )
 
 
@@ -205,38 +210,13 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
         with transaction.atomic():
             shop_settings = ShopSettings.objects.filter(shop_id=shop.id).first()
 
-            shift = None
-            if raw_shift_id:
-                shift_qs = RegisterShift.objects.select_for_update().filter(
-                    shop=shop,
-                    status=RegisterShift.Status.OPEN,
-                )
-                try:
-                    shift_uuid = uuid.UUID(raw_shift_id)
-                    shift = shift_qs.filter(public_id=shift_uuid).first()
-                except ValueError:
-                    if raw_shift_id.isdigit():
-                        shift = shift_qs.filter(id=int(raw_shift_id)).first()
-                if shift is None:
-                    raise serializers.ValidationError(
-                        "Selected cash register shift is invalid or already closed."
-                    )
-            else:
-                shift = (
-                    RegisterShift.objects.select_for_update()
-                    .filter(
-                        shop=shop,
-                        opened_by=cashier,
-                        status=RegisterShift.Status.OPEN,
-                    )
-                    .order_by('-opened_at')
-                    .first()
-                )
-
-            if shift is None and shop_settings and shop_settings.require_pos_shift:
-                raise serializers.ValidationError(
-                    "An open cash register shift is required before billing."
-                )
+            shift = resolve_active_open_shift(
+                shop=shop,
+                user=cashier,
+                raw_shift_id=raw_shift_id,
+                required=bool(shop_settings and shop_settings.require_pos_shift),
+                required_message="An open cash register shift is required before billing.",
+            )
 
             # WHY select_for_update():
             # In a busy supermarket, two cashiers at register 1 and register 2 might
@@ -260,36 +240,7 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
 
             for product in products:
                 quantity = qty_map[product.id]
-
-                if product.stock_quantity < quantity:
-                    raise serializers.ValidationError(
-                        f"Insufficient stock for '{product.name}'. "
-                        f"Available: {product.stock_quantity}, Requested: {quantity}."
-                    )
-
-                # Deduct stock safely
-                product.stock_quantity -= quantity
-                product.save(update_fields=['stock_quantity', 'updated_at'])
-
-                # Deduct from active batches in FEFO order (earliest expiry first, nulls last)
-                active_batches = list(
-                    ProductBatch.objects.select_for_update()
-                    .filter(
-                        shop=shop,
-                        product=product,
-                        quantity_remaining__gt=Decimal('0.000'),
-                    )
-                    .order_by(F('expiry_date').asc(nulls_last=True), 'created_at', 'id')
-                )
-                if active_batches:
-                    remaining_to_deduct = quantity
-                    for batch in active_batches:
-                        if remaining_to_deduct <= Decimal('0.000'):
-                            break
-                        deduct = min(batch.quantity_remaining, remaining_to_deduct)
-                        batch.quantity_remaining -= deduct
-                        batch.save(update_fields=['quantity_remaining', 'updated_at'])
-                        remaining_to_deduct -= deduct
+                deduct_product_stock_and_batches(shop, product, quantity)
 
                 line_total = (product.selling_price * quantity).quantize(Decimal('0.01'))
                 subtotal += line_total
@@ -328,26 +279,9 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
 
             # Authoritative Tax Calculation (NONE / EXCLUSIVE / INCLUSIVE)
             taxable_base = subtotal - discount
-            tax_mode = shop_settings.tax_mode if shop_settings else 'NONE'
-            tax_rate_pct = shop_settings.tax_rate_pct if shop_settings else Decimal('0.00')
-            tax_label = shop_settings.tax_label if shop_settings else 'VAT'
-
-            if tax_mode == 'EXCLUSIVE':
-                tax_amount = (
-                    taxable_base * tax_rate_pct / Decimal('100.00')
-                ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-                total_amount = taxable_base + tax_amount
-            elif tax_mode == 'INCLUSIVE':
-                total_amount = taxable_base
-                net_amount = taxable_base / (
-                    Decimal('1.00') + (tax_rate_pct / Decimal('100.00'))
-                )
-                tax_amount = (taxable_base - net_amount).quantize(
-                    Decimal('0.01'), rounding=ROUND_HALF_UP
-                )
-            else:
-                tax_amount = Decimal('0.00')
-                total_amount = taxable_base
+            tax_mode, tax_rate_pct, tax_label, tax_amount, total_amount = compute_invoice_tax(
+                shop_settings, taxable_base
+            )
 
             # If amount_paid wasn't specified for CASH/CARD, assume fully paid
             is_cash_or_card = payment_method in (Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.CARD)
@@ -379,13 +313,7 @@ class InvoiceCheckoutSerializer(serializers.Serializer):
             # GENERATE SEQUENTIAL INVOICE NUMBER
             # Format: INV-<YYYYMMDD>-<0001>
             # ------------------------------------------------------------------
-            local_today = timezone.localdate()
-            today_str = local_today.strftime('%Y%m%d')
-            daily_count = Invoice.objects.filter(
-                shop=shop,
-                created_at__date=local_today
-            ).count() + 1
-            invoice_number = f"INV-{today_str}-{daily_count:04d}"
+            invoice_number = generate_next_invoice_number(shop)
 
             # Create Invoice Header
             invoice = Invoice.objects.create(
@@ -473,6 +401,19 @@ class SalesReturnItemSerializer(serializers.ModelSerializer):
     Serializer for line items in a SalesReturn transaction.
     """
     product_name = serializers.CharField(source='product.name', read_only=True)
+    condition_display = serializers.CharField(source='get_condition_display', read_only=True)
+    return_qty = serializers.DecimalField(
+        source='quantity', max_digits=12, decimal_places=3, read_only=True
+    )
+    unit_refund_price = serializers.DecimalField(
+        source='unit_price', max_digits=10, decimal_places=2, read_only=True
+    )
+    line_refund_amount = serializers.DecimalField(
+        source='line_total', max_digits=12, decimal_places=2, read_only=True
+    )
+    unit_cost_snapshot = serializers.DecimalField(
+        source='cost_price_at_sale', max_digits=10, decimal_places=2, read_only=True
+    )
 
     class Meta:
         model = SalesReturnItem
@@ -483,17 +424,25 @@ class SalesReturnItemSerializer(serializers.ModelSerializer):
             'product_name',
             'invoice_item',
             'quantity',
+            'return_qty',
+            'condition',
+            'condition_display',
             'unit_price',
+            'unit_refund_price',
             'cost_price_at_sale',
+            'unit_cost_snapshot',
             'line_total',
+            'line_refund_amount',
         )
         read_only_fields = fields
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
         request = self.context.get('request')
         if request and 'inventory.view_cost_price' not in get_request_permissions(request):
-            self.fields.pop('cost_price_at_sale', None)
+            data.pop('cost_price_at_sale', None)
+            data.pop('unit_cost_snapshot', None)
+        return data
 
 
 class SalesReturnSerializer(serializers.ModelSerializer):
@@ -502,7 +451,36 @@ class SalesReturnSerializer(serializers.ModelSerializer):
     """
     items = SalesReturnItemSerializer(many=True, read_only=True)
     processed_by_name = serializers.CharField(source='processed_by.username', read_only=True)
+    approved_by_name = serializers.CharField(
+        source='approved_by.username', read_only=True, default=None
+    )
     invoice_number = serializers.CharField(source='invoice.invoice_number', read_only=True)
+    original_invoice_public_id = serializers.UUIDField(source='invoice.public_id', read_only=True)
+    credit_note_number = serializers.SerializerMethodField()
+    refund_method_display = serializers.CharField(
+        source='get_refund_method_display', read_only=True
+    )
+    shift_public_id = serializers.UUIDField(source='shift.public_id', read_only=True, default=None)
+    exchange_invoice_public_id = serializers.UUIDField(
+        source='exchange_invoice.public_id', read_only=True, default=None
+    )
+    exchange_invoice_number = serializers.CharField(
+        source='exchange_invoice.invoice_number', read_only=True, default=None
+    )
+    exchange_invoice_total = serializers.DecimalField(
+        source='exchange_invoice.total_amount',
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+        default=None,
+    )
+    exchange_invoice_amount_paid = serializers.DecimalField(
+        source='exchange_invoice.amount_paid',
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+        default=None,
+    )
 
     class Meta:
         model = SalesReturn
@@ -510,18 +488,41 @@ class SalesReturnSerializer(serializers.ModelSerializer):
             'id',
             'public_id',
             'return_number',
+            'credit_note_number',
             'invoice',
+            'original_invoice_public_id',
             'invoice_number',
+            'shift_public_id',
+            'refund_method',
+            'refund_method_display',
+            'exchange_invoice',
+            'exchange_invoice_public_id',
+            'exchange_invoice_number',
+            'exchange_invoice_total',
+            'exchange_invoice_amount_paid',
             'reason',
             'total_refund_amount',
+            'total_cost_reversed',
             'credit_reversed',
             'cash_refunded',
             'processed_by',
             'processed_by_name',
+            'approved_by',
+            'approved_by_name',
             'items',
             'created_at',
         )
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and 'inventory.view_cost_price' not in get_request_permissions(request):
+            data.pop('total_cost_reversed', None)
+        return data
+
+    def get_credit_note_number(self, obj: SalesReturn) -> str:
+        return obj.credit_note_number or obj.return_number
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
@@ -563,6 +564,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'payment_method',
             'amount_paid',
             'credit_amount',
+            'exchange_credit_applied',
             'notes',
             'void_reason',
             'voided_at',
@@ -681,6 +683,89 @@ class SalesReturnCreateSerializer(serializers.Serializer):
         allow_empty=False,
         help_text="List of items and quantities being returned."
     )
+
+
+class Stage9SalesReturnItemInputSerializer(serializers.Serializer):
+    """
+    Input serializer for individual line items in POST /api/sales/returns/.
+    """
+    invoice_item_id = serializers.IntegerField(required=False)
+    product_id = serializers.IntegerField(required=False)
+    quantity = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        required=False,
+        min_value=Decimal('0.001'),
+    )
+    return_qty = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        required=False,
+        min_value=Decimal('0.001'),
+    )
+    condition = serializers.ChoiceField(
+        choices=SalesReturnItem.Condition.choices,
+        required=False,
+        default=SalesReturnItem.Condition.RESTOCK,
+    )
+
+    def validate(self, attrs):
+        if not attrs.get('invoice_item_id') and not attrs.get('product_id'):
+            raise serializers.ValidationError("Either 'invoice_item_id' or 'product_id' is required.")
+        if attrs.get('return_qty') is None and attrs.get('quantity') is None:
+            raise serializers.ValidationError("Either 'return_qty' or 'quantity' is required.")
+        return attrs
+
+
+class Stage9SalesReturnCreateSerializer(serializers.Serializer):
+    """
+    Input serializer for audit-safe returns, refunds, and exchanges: POST /api/sales/returns/.
+    """
+    original_invoice = serializers.CharField(required=False, allow_blank=True, default='')
+    invoice = serializers.CharField(required=False, allow_blank=True, default='')
+    refund_method = serializers.ChoiceField(
+        choices=SalesReturn.RefundMethod.choices,
+        required=False,
+        default=SalesReturn.RefundMethod.CASH,
+    )
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
+    items = Stage9SalesReturnItemInputSerializer(many=True, allow_empty=False)
+    shift_id = serializers.CharField(required=False, allow_blank=True, default='')
+    approver_username = serializers.CharField(required=False, allow_blank=True, default='')
+    approver_password = serializers.CharField(
+        required=False, allow_blank=True, default='', write_only=True
+    )
+    approver_pin = serializers.CharField(
+        required=False, allow_blank=True, default='', write_only=True
+    )
+    exchange_items = InvoiceItemInputSerializer(many=True, required=False, default=list)
+    exchange_payment_method = serializers.ChoiceField(
+        choices=[Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.CARD],
+        required=False,
+        default=Invoice.PaymentMethod.CASH,
+    )
+    exchange_amount_paid = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=Decimal('0.00'),
+        default=None,
+    )
+
+    def validate(self, attrs):
+        raw_inv = (attrs.get('original_invoice') or attrs.get('invoice') or '').strip()
+        if not raw_inv:
+            raise serializers.ValidationError({
+                'original_invoice': "Either 'original_invoice' or 'invoice' ID/UUID is required."
+            })
+        attrs['resolved_invoice_ref'] = raw_inv
+        if attrs.get('refund_method') == SalesReturn.RefundMethod.EXCHANGE:
+            if not attrs.get('exchange_items'):
+                raise serializers.ValidationError({
+                    'exchange_items': "Select at least one replacement item when refund_method is EXCHANGE."
+                })
+        return attrs
 
 
 class CreditPaymentSerializer(serializers.ModelSerializer):
@@ -813,7 +898,10 @@ def annotate_register_shift_totals(queryset):
     zero = Decimal('0.00')
     money_field = django_models.DecimalField(max_digits=14, decimal_places=2)
     active_filter = ~Q(invoices__status=Invoice.Status.VOIDED) & Q(invoices__isnull=False)
-    net_paid = Least(F('invoices__amount_paid'), F('invoices__total_amount'))
+    net_paid = Least(
+        F('invoices__amount_paid'),
+        F('invoices__total_amount') - F('invoices__exchange_credit_applied'),
+    )
 
     cash_expenses_subquery = (
         StoreExpense.objects.filter(
@@ -823,6 +911,15 @@ def annotate_register_shift_totals(queryset):
         )
         .values('shift')
         .annotate(total=Sum('amount', output_field=money_field))
+        .values('total')[:1]
+    )
+    cash_refunds_subquery = (
+        SalesReturn.objects.filter(
+            shift=OuterRef('pk'),
+            cash_refunded__gt=zero,
+        )
+        .values('shift')
+        .annotate(total=Sum('cash_refunded', output_field=money_field))
         .values('total')[:1]
     )
 
@@ -861,18 +958,26 @@ def annotate_register_shift_totals(queryset):
             zero,
             output_field=money_field,
         ),
+        cash_refunds_agg=Coalesce(
+            Subquery(cash_refunds_subquery, output_field=money_field),
+            zero,
+            output_field=money_field,
+        ),
     )
 
 
 def compute_shift_totals(shift: RegisterShift) -> dict[str, Decimal | int]:
     """
-    Compute live shift payment & cash drawer expense aggregations inside atomic lock or fallback paths.
+    Compute live shift payment, cash drawer expense, & cash refund aggregations inside atomic lock or fallback paths.
     """
     from django.db import models as django_models
 
     zero = Decimal('0.00')
     money_field = django_models.DecimalField(max_digits=14, decimal_places=2)
-    net_paid = Least(F('amount_paid'), F('total_amount'))
+    net_paid = Least(
+        F('amount_paid'),
+        F('total_amount') - F('exchange_credit_applied'),
+    )
 
     agg = (
         Invoice.objects.filter(shop=shift.shop, shift=shift)
@@ -912,12 +1017,23 @@ def compute_shift_totals(shift: RegisterShift) -> dict[str, Decimal | int]:
     ).aggregate(
         cash_expenses_total=Coalesce(Sum('amount', output_field=money_field), zero, output_field=money_field)
     )
+    refund_agg = SalesReturn.objects.filter(
+        shop=shift.shop,
+        shift=shift,
+    ).aggregate(
+        cash_refunds_total=Coalesce(
+            Sum('cash_refunded', output_field=money_field),
+            zero,
+            output_field=money_field,
+        )
+    )
     return {
         'invoice_count': int(agg['invoice_count'] or 0),
         'cash_sales_total': (agg['cash_sales_total'] or zero).quantize(Decimal('0.01')),
         'card_sales_total': (agg['card_sales_total'] or zero).quantize(Decimal('0.01')),
         'credit_sales_total': (agg['credit_sales_total'] or zero).quantize(Decimal('0.01')),
         'cash_expenses_total': (expense_agg['cash_expenses_total'] or zero).quantize(Decimal('0.01')),
+        'cash_refunds_total': (refund_agg['cash_refunds_total'] or zero).quantize(Decimal('0.01')),
     }
 
 
@@ -933,6 +1049,8 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
     card_sales_total = serializers.SerializerMethodField()
     credit_sales_total = serializers.SerializerMethodField()
     cash_expenses_total = serializers.SerializerMethodField()
+    cash_refunds_total = serializers.SerializerMethodField()
+    total_cash_refunds = serializers.SerializerMethodField()
     expected_cash = serializers.SerializerMethodField()
 
     class Meta:
@@ -960,6 +1078,8 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
             'card_sales_total',
             'credit_sales_total',
             'cash_expenses_total',
+            'cash_refunds_total',
+            'total_cash_refunds',
         )
         read_only_fields = fields
 
@@ -979,6 +1099,9 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
                 ).quantize(Decimal('0.01')),
                 'cash_expenses_total': Decimal(
                     getattr(obj, 'cash_expenses_agg', zero)
+                ).quantize(Decimal('0.01')),
+                'cash_refunds_total': Decimal(
+                    getattr(obj, 'cash_refunds_agg', zero)
                 ).quantize(Decimal('0.01')),
             }
         else:
@@ -1002,13 +1125,22 @@ class RegisterShiftSerializer(serializers.ModelSerializer):
     def get_cash_expenses_total(self, obj: RegisterShift) -> str:
         return f"{self._get_totals(obj)['cash_expenses_total']:.2f}"
 
+    def get_cash_refunds_total(self, obj: RegisterShift) -> str:
+        return f"{self._get_totals(obj)['cash_refunds_total']:.2f}"
+
+    def get_total_cash_refunds(self, obj: RegisterShift) -> str:
+        return f"{self._get_totals(obj)['cash_refunds_total']:.2f}"
+
     def get_expected_cash(self, obj: RegisterShift) -> str:
         if obj.status == RegisterShift.Status.CLOSED and obj.expected_cash is not None:
             return f"{obj.expected_cash:.2f}"
         totals = self._get_totals(obj)
         cash_sales = totals['cash_sales_total']
         cash_expenses = totals['cash_expenses_total']
-        expected = (obj.opening_float + cash_sales - cash_expenses).quantize(Decimal('0.01'))
+        cash_refunds = totals['cash_refunds_total']
+        expected = (
+            obj.opening_float + cash_sales - cash_expenses - cash_refunds
+        ).quantize(Decimal('0.01'))
         return f"{expected:.2f}"
 
 
