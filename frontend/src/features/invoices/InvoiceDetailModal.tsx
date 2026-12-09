@@ -1,6 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import axios from 'axios';
-import Decimal from 'decimal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -21,14 +20,11 @@ import {
   formatWhatsAppDisplayPhone,
   openWhatsAppShare,
 } from '../../lib/whatsapp';
-import {
-  formatLKR,
-  formatQuantityFixed,
-  parseQuantity,
-} from '../../lib/money';
+import { formatLKR } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
-import type { InvoiceResponse, InvoiceStatus } from '../../types/erp';
-import { getInvoiceDetail, returnInvoiceItems, voidInvoice } from './invoices.api';
+import type { InvoiceResponse, InvoiceStatus, SalesReturnResponse } from '../../types/erp';
+import { getInvoiceDetail, voidInvoice } from './invoices.api';
+import { ReturnExchangeModal } from './ReturnExchangeModal';
 
 interface InvoiceDetailModalProps {
   publicId: string | null;
@@ -60,9 +56,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [voidError, setVoidError] = useState<string | null>(null);
 
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
-  const [returnReason, setReturnReason] = useState('');
-  const [returnQuantities, setReturnQuantities] = useState<Record<number, string>>({});
-  const [returnError, setReturnError] = useState<string | null>(null);
+  const [selectedCreditNote, setSelectedCreditNote] = useState<SalesReturnResponse | null>(null);
   const [receiptWidth, setReceiptWidth] = useState<ReceiptWidth>(getStoredReceiptWidth);
 
   const { data: invoice, isLoading, isError } = useQuery<InvoiceResponse>({
@@ -70,19 +64,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     queryFn: () => getInvoiceDetail(publicId!),
     enabled: Boolean(publicId),
   });
-
-  // Compute already returned quantities per invoice_item_id using Decimal
-  const returnedByItemId = useMemo(() => {
-    const map: Record<number, Decimal> = {};
-    if (!invoice?.returns) return map;
-    for (const ret of invoice.returns) {
-      for (const retItem of ret.items) {
-        const prev = map[retItem.invoice_item] ?? new Decimal(0);
-        map[retItem.invoice_item] = prev.plus(parseQuantity(retItem.quantity));
-      }
-    }
-    return map;
-  }, [invoice]);
 
   const voidMutation = useMutation({
     mutationFn: (reason: string) => voidInvoice(publicId!, reason),
@@ -104,41 +85,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     },
   });
 
-  const returnMutation = useMutation({
-    mutationFn: (payload: { reason: string; items: { invoice_item_id: number; quantity: string }[] }) =>
-      returnInvoiceItems(publicId!, payload),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['products'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      setIsReturnModalOpen(false);
-      setReturnReason('');
-      setReturnQuantities({});
-      setReturnError(null);
-    },
-    onError: (err: unknown) => {
-      if (axios.isAxiosError(err)) {
-        const data = err.response?.data as { detail?: string; reason?: string[]; items?: string[] } | undefined;
-        setReturnError(
-          data?.detail || data?.reason?.[0] || data?.items?.[0] || 'Failed to process sales return.'
-        );
-      } else {
-        setReturnError('An unexpected error occurred while processing return.');
-      }
-    },
-  });
-
   if (!publicId) return null;
 
   const handleOpenReturnModal = () => {
-    if (!invoice) return;
-    const initial: Record<number, string> = {};
-    for (const item of invoice.items) {
-      initial[item.id] = '0.000';
-    }
-    setReturnQuantities(initial);
-    setReturnReason('');
-    setReturnError(null);
+    setSelectedCreditNote(null);
     setIsReturnModalOpen(true);
   };
 
@@ -153,57 +103,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     voidMutation.mutate(trimmed);
   };
 
-  const handleReturnSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setReturnError(null);
-    if (!invoice) return;
-
-    const trimmedReason = returnReason.trim();
-    if (trimmedReason.length < 3) {
-      setReturnError('Please enter a return reason (at least 3 characters).');
-      return;
-    }
-
-    const itemsPayload: { invoice_item_id: number; quantity: string }[] = [];
-
-    for (const item of invoice.items) {
-      const rawQty = returnQuantities[item.id] ?? '0';
-      const reqQty = parseQuantity(rawQty);
-      const returnedSoFar = returnedByItemId[item.id] ?? new Decimal(0);
-      const remainingQty = parseQuantity(item.quantity).minus(returnedSoFar);
-
-      if (reqQty.isNegative()) {
-        setReturnError(`Return quantity for "${item.product_name}" cannot be negative.`);
-        return;
-      }
-
-      if (reqQty.gt(remainingQty)) {
-        setReturnError(
-          `Return quantity for "${item.product_name}" exceeds remaining returnable quantity (${formatQuantityFixed(remainingQty)}).`
-        );
-        return;
-      }
-
-      if (reqQty.gt(0)) {
-        itemsPayload.push({
-          invoice_item_id: item.id,
-          quantity: formatQuantityFixed(reqQty),
-        });
-      }
-    }
-
-    if (itemsPayload.length === 0) {
-      setReturnError('Select a return quantity greater than 0 for at least one item.');
-      return;
-    }
-
-    returnMutation.mutate({
-      reason: trimmedReason,
-      items: itemsPayload,
-    });
-  };
-
   const canVoidOrReturn = invoice && invoice.status !== 'VOIDED';
+  const hideOuterOnPrint = isReturnModalOpen || Boolean(selectedCreditNote);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 print:static print:inset-auto print:block print:bg-transparent print:backdrop-blur-none print:p-0">
@@ -260,9 +161,13 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </div>
               )}
 
-              <div className="bg-slate-100/80 rounded-xl py-3 border border-slate-200/80 print:bg-white print:py-0 print:border-0 print:rounded-none">
-                <div className="shadow-sm print:shadow-none">
-                  <ThermalReceipt invoice={invoice} shop={shop} width={receiptWidth} />
+              <div className={hideOuterOnPrint ? 'print:hidden' : ''}>
+                <div className="bg-slate-100/80 rounded-xl py-3 border border-slate-200/80 print:bg-white print:py-0 print:border-0 print:rounded-none">
+                  <div className="shadow-sm print:shadow-none">
+                    {!hideOuterOnPrint && (
+                      <ThermalReceipt invoice={invoice} shop={shop} width={receiptWidth} />
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -275,13 +180,44 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   {invoice.returns.map((ret) => (
                     <div
                       key={ret.public_id}
-                      className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5 text-[11px] space-y-1"
+                      className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5 text-[11px] space-y-1.5"
                     >
-                      <div className="flex justify-between font-bold text-amber-900">
-                        <span>{ret.return_number}</span>
-                        <span>Refund: {formatLKR(ret.total_refund_amount)}</span>
+                      <div className="flex items-center justify-between gap-2 font-bold text-amber-900">
+                        <span>
+                          {ret.credit_note_number || ret.return_number} •{' '}
+                          <span className="font-semibold text-amber-700">
+                            {ret.refund_method_display || ret.refund_method || 'Cash'}
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span>Refund: {formatLKR(ret.total_refund_amount)}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCreditNote(ret);
+                              setIsReturnModalOpen(true);
+                            }}
+                            className="min-h-[32px] inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                          >
+                            <Printer className="h-3 w-3" />
+                            <span>Print CN</span>
+                          </button>
+                        </div>
                       </div>
-                      <p className="text-slate-600">Reason: {ret.reason}</p>
+                      {ret.approved_by_name && (
+                        <p className="text-[10px] text-slate-500">
+                          Processed by {ret.processed_by_name || 'Staff'} • Approved by{' '}
+                          <span className="font-semibold text-slate-700">
+                            {ret.approved_by_name}
+                          </span>
+                        </p>
+                      )}
+                      {ret.exchange_invoice_number && (
+                        <p className="text-[10px] font-semibold text-indigo-700">
+                          Replacement Invoice: {ret.exchange_invoice_number}
+                        </p>
+                      )}
+                      {ret.reason && <p className="text-slate-600">Reason: {ret.reason}</p>}
                     </div>
                   ))}
                 </div>
@@ -324,7 +260,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
               {canVoidOrReturn && (
                 <div className="grid grid-cols-2 gap-2">
-                  <Can permission="sales.return_invoice">
+                  <Can anyOf={['sales.return_invoice', 'sales.pos_checkout']}>
                     <button
                       type="button"
                       onClick={handleOpenReturnModal}
@@ -332,7 +268,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                       className="min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-40 cursor-pointer"
                     >
                       <RotateCcw className="h-4 w-4" />
-                      <span>Return Items</span>
+                      <span>Return / Exchange Items</span>
                     </button>
                   </Can>
 
@@ -423,106 +359,16 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         </div>
       )}
 
-      {/* Sales Return / Credit Note Modal */}
+      {/* Stage 9 Sales Return, Exchange & Credit Note Modal */}
       {isReturnModalOpen && invoice && (
-        <div className="print:hidden fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 max-h-[90vh] flex flex-col space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-base font-bold text-slate-900">
-                Sales Return — {invoice.invoice_number}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setIsReturnModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {returnError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{returnError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleReturnSubmit} className="flex-1 overflow-y-auto space-y-4">
-              <div className="space-y-2.5">
-                {invoice.items.map((item) => {
-                  const returnedSoFar = returnedByItemId[item.id] ?? new Decimal(0);
-                  const remainingQty = parseQuantity(item.quantity).minus(returnedSoFar);
-                  const disabled = remainingQty.lte(0);
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-slate-900 truncate">{item.product_name}</p>
-                        <p className="text-[11px] text-slate-500">
-                          Sold: {formatQuantityFixed(item.quantity)} • Returnable:{' '}
-                          <span className="font-semibold text-slate-700">
-                            {formatQuantityFixed(remainingQty)}
-                          </span>
-                        </p>
-                      </div>
-
-                      <input
-                        type="number"
-                        step="0.001"
-                        min="0"
-                        max={formatQuantityFixed(remainingQty)}
-                        disabled={disabled}
-                        value={returnQuantities[item.id] ?? '0.000'}
-                        onChange={(e) =>
-                          setReturnQuantities((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        className="w-24 min-h-[44px] rounded-lg border border-slate-300 px-2.5 py-2 text-right text-xs font-bold text-slate-900 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Return Reason *
-                </label>
-                <input
-                  type="text"
-                  required
-                  minLength={3}
-                  value={returnReason}
-                  onChange={(e) => setReturnReason(e.target.value)}
-                  placeholder="e.g. Damaged item or wrong size"
-                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsReturnModalOpen(false)}
-                  className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={returnMutation.isPending}
-                  className="min-h-[44px] rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {returnMutation.isPending ? 'Processing...' : 'Submit Return'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <ReturnExchangeModal
+          invoice={invoice}
+          initialCreditNote={selectedCreditNote}
+          onClose={() => {
+            setIsReturnModalOpen(false);
+            setSelectedCreditNote(null);
+          }}
+        />
       )}
     </div>
   );

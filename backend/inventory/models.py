@@ -200,6 +200,8 @@ class StockMovement(ShopAwareModel):
         SALE = 'SALE', 'Sale'
         VOID_RESTORE = 'VOID_RESTORE', 'Void Restoration'
         SALES_RETURN = 'SALES_RETURN', 'Sales Return'
+        RETURN_RESTOCK = 'RETURN_RESTOCK', 'Sales Return (Restocked)'
+        DAMAGED_WRITEOFF = 'DAMAGED_WRITEOFF', 'Damaged Return Write-off'
         PURCHASE = 'PURCHASE', 'Purchase (GRN)'
         CSV_IMPORT = 'CSV_IMPORT', 'CSV Import'
         INITIAL_STOCK = 'INITIAL_STOCK', 'Initial Stock'

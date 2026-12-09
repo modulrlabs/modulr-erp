@@ -34,9 +34,9 @@ class AuditLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool]:
+def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
     """
-    Safely resolves shop POS tax, shift, & customer phone configuration from ShopSettings.
+    Safely resolves shop POS tax, shift, return policy, & customer phone configuration from ShopSettings.
     """
     settings_obj = getattr(shop, 'settings', None) if shop else None
     if not settings_obj:
@@ -46,6 +46,8 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool]:
             'tax_label': 'VAT',
             'require_pos_shift': False,
             'enable_pos_customer_phone': True,
+            'return_window_days': 14,
+            'require_manager_approval_for_returns': True,
         }
     return {
         'tax_mode': settings_obj.tax_mode,
@@ -53,6 +55,8 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool]:
         'tax_label': settings_obj.tax_label,
         'require_pos_shift': bool(settings_obj.require_pos_shift),
         'enable_pos_customer_phone': bool(settings_obj.enable_pos_customer_phone),
+        'return_window_days': int(settings_obj.return_window_days),
+        'require_manager_approval_for_returns': bool(settings_obj.require_manager_approval_for_returns),
     }
 
 
@@ -89,6 +93,8 @@ class ShopSerializer(serializers.ModelSerializer):
     tax_label = serializers.SerializerMethodField()
     require_pos_shift = serializers.SerializerMethodField()
     enable_pos_customer_phone = serializers.SerializerMethodField()
+    return_window_days = serializers.SerializerMethodField()
+    require_manager_approval_for_returns = serializers.SerializerMethodField()
     days_remaining = serializers.SerializerMethodField()
     is_subscription_valid = serializers.SerializerMethodField()
     staff_count = serializers.SerializerMethodField()
@@ -124,6 +130,8 @@ class ShopSerializer(serializers.ModelSerializer):
             'tax_label',
             'require_pos_shift',
             'enable_pos_customer_phone',
+            'return_window_days',
+            'require_manager_approval_for_returns',
             'created_at',
             'updated_at',
         )
@@ -149,6 +157,8 @@ class ShopSerializer(serializers.ModelSerializer):
             'tax_label',
             'require_pos_shift',
             'enable_pos_customer_phone',
+            'return_window_days',
+            'require_manager_approval_for_returns',
             'created_at',
             'updated_at',
         )
@@ -180,6 +190,12 @@ class ShopSerializer(serializers.ModelSerializer):
     def get_enable_pos_customer_phone(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['enable_pos_customer_phone'])
 
+    def get_return_window_days(self, obj) -> int:
+        return int(_get_shop_tax_payload(obj)['return_window_days'])
+
+    def get_require_manager_approval_for_returns(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['require_manager_approval_for_returns'])
+
 
 class UserMeSerializer(serializers.ModelSerializer):
     """
@@ -188,6 +204,7 @@ class UserMeSerializer(serializers.ModelSerializer):
     """
     shop = ShopSerializer(read_only=True)
     permissions = serializers.SerializerMethodField()
+    has_manager_approval_pin = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = User
@@ -201,6 +218,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             'role',
             'is_superuser',
             'must_change_password',
+            'has_manager_approval_pin',
             'is_owner',
             'is_cashier',
             'shop',
@@ -212,6 +230,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             'role',
             'is_superuser',
             'must_change_password',
+            'has_manager_approval_pin',
             'is_owner',
             'is_cashier',
             'shop',
@@ -245,7 +264,16 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'tax_label',
             'require_pos_shift',
             'enable_pos_customer_phone',
+            'return_window_days',
+            'require_manager_approval_for_returns',
         )
+
+    def validate_return_window_days(self, value):
+        if value < 0 or value > 3650:
+            raise serializers.ValidationError(
+                "Return window days must be between 0 and 3650."
+            )
+        return value
 
     def validate_cashier_max_discount_pct(self, value):
         if value < Decimal('0.00') or value > Decimal('100.00'):
@@ -293,6 +321,27 @@ class ChangePasswordSerializer(serializers.Serializer):
         user = self.context['request'].user
         validate_password(value, user=user)
         return value
+
+
+class ManagerApprovalPinSerializer(serializers.Serializer):
+    """
+    Validates optional 4-8 digit manager/owner approval PIN for POS return overrides.
+    Passing blank string clears the existing PIN.
+    """
+    pin = serializers.CharField(
+        write_only=True,
+        required=True,
+        allow_blank=True,
+        trim_whitespace=True,
+    )
+
+    def validate_pin(self, value):
+        cleaned = (value or '').strip()
+        if cleaned and (not cleaned.isdigit() or not (4 <= len(cleaned) <= 8)):
+            raise serializers.ValidationError(
+                "Approval PIN must be 4 to 8 numeric digits (or empty to clear)."
+            )
+        return cleaned
 
 
 class StaffSerializer(serializers.ModelSerializer):

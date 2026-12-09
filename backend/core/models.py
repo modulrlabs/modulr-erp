@@ -3,6 +3,7 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.utils import timezone
@@ -310,6 +311,14 @@ class ShopSettings(models.Model):
         default=True,
         help_text="If enabled, POS shows an optional Customer Phone input for WhatsApp receipt handoff."
     )
+    return_window_days = models.PositiveIntegerField(
+        default=14,
+        help_text="Maximum number of days after invoice creation within which standard returns are allowed."
+    )
+    require_manager_approval_for_returns = models.BooleanField(
+        default=True,
+        help_text="If enabled, CASHIER users must supply active OWNER/MANAGER credentials or PIN to submit returns."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -369,6 +378,12 @@ class User(AbstractUser):
         default=False,
         help_text="Forces user to change password on next login (e.g., after owner reset or invite)."
     )
+    manager_approval_pin = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        help_text="Hashed 4-8 digit approval PIN used by OWNER/MANAGER to authorize cashier returns."
+    )
 
     @property
     def is_owner(self) -> bool:
@@ -387,6 +402,25 @@ class User(AbstractUser):
     def __str__(self):
         shop_name = self.shop.name if self.shop else "Platform Admin"
         return f"{self.username} ({self.get_role_display()}) - {shop_name}"
+
+    @property
+    def has_manager_approval_pin(self) -> bool:
+        return bool(self.manager_approval_pin)
+
+    def set_manager_approval_pin(self, raw_pin: str) -> None:
+        cleaned = (raw_pin or '').strip()
+        if not cleaned:
+            self.manager_approval_pin = ''
+            return
+        if not cleaned.isdigit() or not (4 <= len(cleaned) <= 8):
+            raise ValueError("Manager approval PIN must be 4 to 8 digits.")
+        self.manager_approval_pin = make_password(cleaned)
+
+    def check_manager_approval_pin(self, raw_pin: str) -> bool:
+        cleaned = (raw_pin or '').strip()
+        if not cleaned or not self.manager_approval_pin:
+            return False
+        return check_password(cleaned, self.manager_approval_pin)
 
 
 class ShopAwareModel(models.Model):

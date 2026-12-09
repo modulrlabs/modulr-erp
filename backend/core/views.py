@@ -33,6 +33,7 @@ from .serializers import (
     ChangePasswordSerializer,
     CustomTokenObtainPairSerializer,
     LoginResponseSerializer,
+    ManagerApprovalPinSerializer,
     PlatformShopSerializer,
     PlatformShopSubscriptionUpdateSerializer,
     ShopRegisterSerializer,
@@ -432,6 +433,51 @@ class ChangePasswordView(APIView):
         )
 
 
+class ManagerApprovalPinView(APIView):
+    """
+    Sets or clears a 4-8 digit Manager/Owner POS return approval PIN (`POST /api/auth/approval-pin/`).
+    """
+    permission_classes = [permissions.IsAuthenticated, EnforcePasswordChange]
+
+    @extend_schema(
+        request=ManagerApprovalPinSerializer,
+        responses={200: dict},
+        summary="Set or clear manager approval PIN for cashier returns",
+    )
+    def post(self, request, *args, **kwargs):
+        user = request.user
+        if user.role not in (User.Role.OWNER, User.Role.MANAGER):
+            raise PermissionDenied("Only Owners and Managers can configure an approval PIN.")
+
+        serializer = ManagerApprovalPinSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        pin = serializer.validated_data['pin']
+        user.set_manager_approval_pin(pin)
+        user.save(update_fields=['manager_approval_pin'])
+
+        log_audit_event(
+            action='MANAGER_APPROVAL_PIN_UPDATED',
+            target_model='User',
+            target_id=str(getattr(user, 'public_id', user.pk)),
+            shop=getattr(user, 'shop', None),
+            actor=user,
+            actor_username=user.username,
+            after_state={'has_manager_approval_pin': user.has_manager_approval_pin},
+        )
+
+        return Response(
+            {
+                'has_manager_approval_pin': user.has_manager_approval_pin,
+                'message': (
+                    'Approval PIN updated successfully.'
+                    if user.has_manager_approval_pin
+                    else 'Approval PIN cleared.'
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class StaffViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     """
     RBAC v2 Staff Management ViewSet at `/api/staff/`.
@@ -714,6 +760,8 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             'tax_label',
             'require_pos_shift',
             'enable_pos_customer_phone',
+            'return_window_days',
+            'require_manager_approval_for_returns',
         )
         before_state = {field: getattr(instance, field) for field in tracked_fields}
         updated = serializer.save()

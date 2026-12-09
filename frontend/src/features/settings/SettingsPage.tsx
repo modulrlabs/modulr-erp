@@ -11,6 +11,7 @@ import {
   ChevronUp,
   ClipboardList,
   CreditCard,
+  KeyRound,
   Percent,
   Save,
   ShieldCheck,
@@ -23,7 +24,12 @@ import { getPlanDisplayName } from '../../lib/pricing';
 import { useAuthStore } from '../../stores/authStore';
 import type { ShopSettings, TaxMode } from '../../types/erp';
 import { UpgradePlanModal } from '../marketing/UpgradePlanModal';
-import { getAuditLogs, getShopSettings, updateShopSettings } from './settings.api';
+import {
+  getAuditLogs,
+  getShopSettings,
+  setManagerApprovalPin,
+  updateShopSettings,
+} from './settings.api';
 
 type SettingsTab = 'tax' | 'managers' | 'audit';
 
@@ -84,6 +90,9 @@ export const SettingsPage: React.FC = () => {
   const [draft, setDraft] = useState<ShopSettings | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [approvalPinInput, setApprovalPinInput] = useState('');
+  const [pinFeedback, setPinFeedback] = useState<string | null>(null);
+  const [pinError, setPinError] = useState<string | null>(null);
 
   // Audit Log state
   const [auditPage, setAuditPage] = useState(1);
@@ -165,6 +174,26 @@ export const SettingsPage: React.FC = () => {
     setDraft({ ...form, [key]: value });
   };
 
+  const pinMutation = useMutation({
+    mutationFn: (pin: string) => setManagerApprovalPin(pin),
+    onSuccess: (data) => {
+      void syncAuthMe();
+      setApprovalPinInput('');
+      setPinError(null);
+      setPinFeedback(data.message);
+      setTimeout(() => setPinFeedback(null), 3500);
+    },
+    onError: (err: unknown) => {
+      setPinFeedback(null);
+      if (axios.isAxiosError(err)) {
+        const resp = err.response?.data as { pin?: string[]; detail?: string } | undefined;
+        setPinError(resp?.pin?.[0] || resp?.detail || 'Failed to update approval PIN.');
+      } else {
+        setPinError('Failed to update approval PIN.');
+      }
+    },
+  });
+
   const handleSaveTaxSettings = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
@@ -176,6 +205,10 @@ export const SettingsPage: React.FC = () => {
       cashier_max_discount_pct: form.cashier_max_discount_pct,
       require_pos_shift: form.require_pos_shift,
       enable_pos_customer_phone: form.enable_pos_customer_phone,
+      return_window_days: Number(form.return_window_days ?? 14),
+      require_manager_approval_for_returns: Boolean(
+        form.require_manager_approval_for_returns ?? true
+      ),
     });
   };
 
@@ -334,6 +367,73 @@ export const SettingsPage: React.FC = () => {
         isOpen={isUpgradeModalOpen}
         onClose={() => setIsUpgradeModalOpen(false)}
       />
+
+      {/* Return Approval PIN Card (OWNER & MANAGER) */}
+      {(user?.role === 'OWNER' || user?.role === 'MANAGER') && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm max-w-2xl space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Your POS Return Approval PIN
+              </h2>
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                user.has_manager_approval_pin
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-200 bg-slate-100 text-slate-600'
+              }`}
+            >
+              {user.has_manager_approval_pin ? 'PIN Configured' : 'Not Set'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">
+            Set a fast 4–8 digit PIN to authorize cashier returns on the spot without typing your full account password.
+          </p>
+
+          {pinFeedback && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs font-semibold text-emerald-800">
+              {pinFeedback}
+            </div>
+          )}
+          {pinError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs font-semibold text-red-700">
+              {pinError}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={8}
+              value={approvalPinInput}
+              onChange={(e) => setApprovalPinInput(e.target.value)}
+              placeholder="Enter 4–8 digit PIN"
+              className="flex-1 min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:border-indigo-600 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={pinMutation.isPending || approvalPinInput.trim().length < 4}
+              onClick={() => pinMutation.mutate(approvalPinInput.trim())}
+              className="min-h-[44px] rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+            >
+              {pinMutation.isPending ? 'Saving...' : 'Save PIN'}
+            </button>
+            {user.has_manager_approval_pin && (
+              <button
+                type="button"
+                disabled={pinMutation.isPending}
+                onClick={() => pinMutation.mutate('')}
+                className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Clear PIN
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
@@ -510,6 +610,50 @@ export const SettingsPage: React.FC = () => {
                   </span>
                 </div>
               </label>
+
+              <div className="rounded-xl border border-amber-200/80 bg-amber-50/30 p-4 space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                  Sales Return &amp; Exchange Rules
+                </h3>
+
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    Return Window (Days)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="3650"
+                    value={form.return_window_days ?? 14}
+                    onChange={(e) =>
+                      updateField('return_window_days', Math.max(0, Number(e.target.value) || 0))
+                    }
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Maximum days after invoice date for standard returns (Owner/Manager approval overrides expired windows).
+                  </p>
+                </div>
+
+                <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 cursor-pointer hover:bg-slate-50">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.require_manager_approval_for_returns ?? true)}
+                    onChange={(e) =>
+                      updateField('require_manager_approval_for_returns', e.target.checked)
+                    }
+                    className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="block text-sm font-bold text-slate-900">
+                      Require Owner/Manager Approval for Cashier Returns
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Protects against fake refund fraud by requiring a live Owner/Manager password or PIN on all cashier-initiated returns.
+                    </span>
+                  </div>
+                </label>
+              </div>
 
               <div className="pt-2">
                 <button
