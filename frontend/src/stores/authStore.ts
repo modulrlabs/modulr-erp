@@ -95,6 +95,7 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
     enable_pos_customer_phone: raw.enable_pos_customer_phone ?? true,
     return_window_days: raw.return_window_days ?? 14,
     require_manager_approval_for_returns: raw.require_manager_approval_for_returns ?? true,
+    whatsapp_supplier_alerts_enabled: Boolean(raw.whatsapp_supplier_alerts_enabled),
     features: raw.features || {
       enable_credit_module: Boolean(raw.enable_credit_module),
       enable_whatsapp_alerts: Boolean(raw.enable_whatsapp_alerts),

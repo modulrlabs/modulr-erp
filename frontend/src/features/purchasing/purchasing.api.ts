@@ -3,10 +3,18 @@ import type {
   CreateGRNPayload,
   CreateSupplierPayload,
   CreateSupplierPaymentPayload,
+  CreateSupplierReturnPayload,
   GRN,
   PaginatedResponse,
+  PayablesAgingReport,
   Supplier,
+  SupplierLedgerEntry,
+  SupplierLedgerEntryType,
+  SupplierLedgerResponse,
   SupplierPayment,
+  SupplierPaymentMethod,
+  SupplierPaymentStatus,
+  SupplierReturn,
   UpdateSupplierPayload,
 } from '../../types/erp';
 
@@ -32,10 +40,31 @@ export interface SupplierPaymentQueryParams {
   page?: number;
   page_size?: number;
   supplier?: string; // supplier public_id UUID
+  status?: SupplierPaymentStatus | '';
+  payment_method?: SupplierPaymentMethod | '';
   date_from?: string;
   date_to?: string;
   search?: string;
   ordering?: string;
+}
+
+export interface SupplierReturnQueryParams {
+  page?: number;
+  page_size?: number;
+  supplier?: string;
+  grn?: string;
+  date_from?: string;
+  date_to?: string;
+  search?: string;
+}
+
+export interface SupplierLedgerQueryParams {
+  page?: number;
+  page_size?: number;
+  supplier?: string;
+  entry_type?: SupplierLedgerEntryType | '';
+  date_from?: string;
+  date_to?: string;
 }
 
 export async function getSuppliers(
@@ -109,6 +138,8 @@ export async function getSupplierPayments(
   if (params.page) cleanParams.page = params.page;
   if (params.page_size) cleanParams.page_size = params.page_size;
   if (params.supplier) cleanParams.supplier = params.supplier;
+  if (params.status) cleanParams.status = params.status;
+  if (params.payment_method) cleanParams.payment_method = params.payment_method;
   if (params.date_from) cleanParams.date_from = params.date_from;
   if (params.date_to) cleanParams.date_to = params.date_to;
   if (params.search?.trim()) cleanParams.search = params.search.trim();
@@ -125,5 +156,81 @@ export async function createSupplierPayment(
   payload: CreateSupplierPaymentPayload
 ): Promise<SupplierPayment> {
   const response = await apiClient.post<SupplierPayment>('/purchasing/payments/', payload);
+  return response.data;
+}
+
+export async function reverseSupplierPayment(
+  publicId: string,
+  reason: string
+): Promise<SupplierPayment> {
+  const response = await apiClient.post<SupplierPayment>(
+    `/purchasing/payments/${publicId}/reverse/`,
+    { reason }
+  );
+  return response.data;
+}
+
+export async function getSupplierLedger(
+  publicId: string,
+  params?: { date_from?: string; date_to?: string }
+): Promise<SupplierLedgerResponse> {
+  const cleanParams: Record<string, string> = {};
+  if (params?.date_from) cleanParams.date_from = params.date_from;
+  if (params?.date_to) cleanParams.date_to = params.date_to;
+  const response = await apiClient.get<SupplierLedgerResponse>(
+    `/purchasing/suppliers/${publicId}/ledger/`,
+    { params: cleanParams }
+  );
+  return response.data;
+}
+
+export async function getSupplierReturns(
+  params: SupplierReturnQueryParams = {}
+): Promise<PaginatedResponse<SupplierReturn>> {
+  const cleanParams: Record<string, string | number> = {};
+  if (params.page) cleanParams.page = params.page;
+  if (params.page_size) cleanParams.page_size = params.page_size;
+  if (params.supplier) cleanParams.supplier = params.supplier;
+  if (params.grn) cleanParams.grn = params.grn;
+  if (params.date_from) cleanParams.date_from = params.date_from;
+  if (params.date_to) cleanParams.date_to = params.date_to;
+  if (params.search?.trim()) cleanParams.search = params.search.trim();
+
+  const response = await apiClient.get<PaginatedResponse<SupplierReturn>>(
+    '/purchasing/returns/',
+    { params: cleanParams }
+  );
+  return response.data;
+}
+
+export async function createSupplierReturn(
+  payload: CreateSupplierReturnPayload
+): Promise<SupplierReturn> {
+  const response = await apiClient.post<SupplierReturn>('/purchasing/returns/', payload);
+  return response.data;
+}
+
+export async function getSupplierLedgerEntries(
+  params: SupplierLedgerQueryParams = {}
+): Promise<PaginatedResponse<SupplierLedgerEntry>> {
+  const cleanParams: Record<string, string | number> = {};
+  if (params.page) cleanParams.page = params.page;
+  if (params.page_size) cleanParams.page_size = params.page_size;
+  if (params.supplier) cleanParams.supplier = params.supplier;
+  if (params.entry_type) cleanParams.entry_type = params.entry_type;
+  if (params.date_from) cleanParams.date_from = params.date_from;
+  if (params.date_to) cleanParams.date_to = params.date_to;
+
+  const response = await apiClient.get<PaginatedResponse<SupplierLedgerEntry>>(
+    '/purchasing/ledger/',
+    { params: cleanParams }
+  );
+  return response.data;
+}
+
+export async function getPayablesAgingReport(): Promise<PayablesAgingReport> {
+  const response = await apiClient.get<PayablesAgingReport>(
+    '/purchasing/reports/payables-aging/'
+  );
   return response.data;
 }

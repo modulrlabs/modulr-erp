@@ -31,13 +31,14 @@ class CustomerFilter(django_filters.FilterSet):
 
 
 class PDChequeFilter(django_filters.FilterSet):
+    direction = django_filters.CharFilter(field_name='direction', lookup_expr='iexact')
     status = django_filters.CharFilter(field_name='status', lookup_expr='iexact')
     due_from = django_filters.DateFilter(field_name='due_date', lookup_expr='gte')
     due_to = django_filters.DateFilter(field_name='due_date', lookup_expr='lte')
 
     class Meta:
         model = PDCheque
-        fields = ['status', 'due_from', 'due_to']
+        fields = ['direction', 'status', 'due_from', 'due_to']
 
 
 class RegisterShiftFilter(django_filters.FilterSet):

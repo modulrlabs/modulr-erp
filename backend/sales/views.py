@@ -617,11 +617,11 @@ class PDChequeViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     ViewSet for managing Post-Dated Cheques.
     Guarded by 'enable_credit_module', RBAC v2 permissions, and scoped to active shop tenant.
     """
-    queryset = PDCheque.objects.all().select_related('customer')
+    queryset = PDCheque.objects.all().select_related('customer', 'supplier')
     serializer_class = PDChequeSerializer
     permission_classes = [permissions.IsAuthenticated, IsCreditModuleEnabled, HasPermission, HasActiveSubscription]
     filterset_class = PDChequeFilter
-    search_fields = ['cheque_number', 'bank_name', 'customer__name']
+    search_fields = ['cheque_number', 'bank_name', 'customer__name', 'supplier__name']
     ordering_fields = ['due_date', 'amount', 'created_at']
     ordering = ['due_date']
     action_permissions = {
