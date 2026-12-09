@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import AuditLog, Shop, User
+from .models import AuditLog, PosDevice, Shop, User
 
 
 @admin.register(AuditLog)
@@ -75,3 +75,19 @@ class UserAdmin(BaseUserAdmin):
     add_fieldsets = BaseUserAdmin.add_fieldsets + (
         ('Shop & SaaS Role', {'fields': ('shop', 'role')}),
     )
+
+
+@admin.register(PosDevice)
+class PosDeviceAdmin(admin.ModelAdmin):
+    list_display = (
+        'device_code',
+        'device_name',
+        'shop',
+        'is_active',
+        'last_sequence_number',
+        'offline_grant_expires_at',
+        'last_seen_at',
+    )
+    list_filter = ('is_active', 'shop')
+    search_fields = ('device_code', 'device_name', 'client_device_uuid')
+    ordering = ('shop', 'device_code')

@@ -47,6 +47,7 @@ class CustomerSerializer(serializers.ModelSerializer):
             'phone',
             'address',
             'total_credit_balance',
+            'credit_limit',
             'created_at',
             'updated_at',
         )
@@ -536,6 +537,20 @@ class InvoiceSerializer(serializers.ModelSerializer):
     cashier_name = serializers.CharField(source='cashier.username', read_only=True)
     shift_public_id = serializers.UUIDField(source='shift.public_id', read_only=True, default=None)
     shift_counter_name = serializers.CharField(source='shift.counter_name', read_only=True, default=None)
+    offline_device_code = serializers.CharField(
+        source='offline_device.device_code',
+        read_only=True,
+        default=None,
+    )
+    sync_review_status_display = serializers.CharField(
+        source='get_sync_review_status_display',
+        read_only=True,
+    )
+    sync_resolved_by_name = serializers.CharField(
+        source='sync_resolved_by.username',
+        read_only=True,
+        default=None,
+    )
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     whatsapp_share_url = serializers.SerializerMethodField()
 
@@ -570,6 +585,22 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'voided_at',
             'voided_by',
             'idempotency_key',
+            'client_uuid',
+            'is_offline_synced',
+            'offline_device',
+            'offline_device_code',
+            'offline_sequence_no',
+            'offline_bill_number',
+            'offline_payload_hash',
+            'client_created_at',
+            'sync_review_status',
+            'sync_review_status_display',
+            'sync_flags',
+            'sync_flag_details',
+            'sync_resolved_by',
+            'sync_resolved_by_name',
+            'sync_resolved_at',
+            'sync_resolution_notes',
             'items',
             'returns',
             'whatsapp_share_url',

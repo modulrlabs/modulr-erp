@@ -82,12 +82,25 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
         </div>
       )}
 
+      {/* Offline Provisional Banner */}
+      {invoice.is_provisional_offline && (
+        <div className="my-2 border-2 border-black py-1 px-1 text-center font-bold uppercase tracking-wider">
+          OFFLINE / PROVISIONAL — {invoice.offline_bill_number || invoice.invoice_number}
+        </div>
+      )}
+
       {/* Invoice Meta */}
       <div className="py-2 border-b border-dashed border-black space-y-0.5">
         <div className="flex justify-between gap-2">
-          <span>Invoice:</span>
+          <span>{invoice.is_provisional_offline ? 'Offline Bill:' : 'Invoice:'}</span>
           <span className="font-bold">{invoice.invoice_number}</span>
         </div>
+        {!invoice.is_provisional_offline && invoice.offline_bill_number && (
+          <div className="flex justify-between gap-2">
+            <span>Offline Ref:</span>
+            <span>{invoice.offline_bill_number}</span>
+          </div>
+        )}
         <div className="flex justify-between gap-2">
           <span>Date:</span>
           <span className="text-right">
@@ -325,9 +338,20 @@ export const PrintReceiptModal: React.FC<PrintReceiptModalProps> = ({
               <Printer className="h-5 w-5 text-indigo-600 shrink-0" />
             )}
             <div className="min-w-0">
-              <h3 className="text-sm font-bold text-slate-900 truncate">
-                {isCheckoutSuccess ? 'Sale Completed' : `Receipt — ${invoice.invoice_number}`}
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  {isCheckoutSuccess
+                    ? invoice.is_provisional_offline
+                      ? 'Queued Offline (Provisional Receipt)'
+                      : 'Sale Completed'
+                    : `Receipt — ${invoice.invoice_number}`}
+                </h3>
+                {invoice.is_provisional_offline && (
+                  <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    Offline Queue
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-500">
                 Press <kbd className="rounded bg-slate-100 px-1 font-mono font-bold">P</kbd> or{' '}
                 <kbd className="rounded bg-slate-100 px-1 font-mono font-bold">Enter</kbd> to print

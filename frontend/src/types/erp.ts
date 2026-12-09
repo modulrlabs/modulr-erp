@@ -70,6 +70,8 @@ export interface ShopProfile {
   return_window_days?: number;
   require_manager_approval_for_returns?: boolean;
   whatsapp_supplier_alerts_enabled?: boolean;
+  offline_mode_enabled?: boolean;
+  allow_offline_credit_sales?: boolean;
   features: ShopFeatures;
 }
 
@@ -90,6 +92,8 @@ export interface ShopSettings {
   return_window_days?: number;
   require_manager_approval_for_returns?: boolean;
   whatsapp_supplier_alerts_enabled?: boolean;
+  offline_mode_enabled?: boolean;
+  allow_offline_credit_sales?: boolean;
 }
 
 export interface Category {
@@ -124,6 +128,7 @@ export interface Customer {
   phone: string;
   address?: string;
   total_credit_balance: string;
+  credit_limit?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -259,6 +264,13 @@ export interface SalesReturnResponse {
   created_at: string;
 }
 
+export type SyncReviewStatus =
+  | 'NONE'
+  | 'PENDING_REVIEW'
+  | 'FLAGGED'
+  | 'STOCK_CONFLICT'
+  | 'RESOLVED';
+
 export interface InvoiceResponse {
   id: number;
   public_id: string;
@@ -287,11 +299,94 @@ export interface InvoiceResponse {
   void_reason?: string | null;
   voided_at?: string | null;
   voided_by?: number | null;
+  is_offline_synced?: boolean;
+  offline_device_code?: string | null;
+  offline_sequence_no?: number | null;
+  offline_bill_number?: string;
+  client_created_at?: string | null;
+  sync_review_status?: SyncReviewStatus;
+  sync_review_status_display?: string;
+  sync_flags?: string[];
+  sync_flag_details?: string;
+  sync_resolved_by_name?: string | null;
+  sync_resolved_at?: string | null;
+  sync_resolution_notes?: string;
+  is_provisional_offline?: boolean;
   items: InvoiceItemResponse[];
   returns?: SalesReturnResponse[];
   whatsapp_share_url: string;
   created_at: string;
   updated_at?: string;
+}
+
+export interface PosDevice {
+  id: number;
+  public_id: string;
+  device_code: string;
+  client_device_uuid: string;
+  device_name: string;
+  registered_by: number;
+  registered_by_name: string;
+  is_active: boolean;
+  revoked_by: number | null;
+  revoked_by_name: string | null;
+  revoked_at: string | null;
+  offline_grant_expires_at: string | null;
+  last_seen_at: string;
+  last_sequence_number: number;
+  last_bill_hash: string;
+  created_at: string;
+  server_time?: string;
+}
+
+export interface OfflineSyncBillItemPayload {
+  product_id: number;
+  quantity: string;
+  unit_price: string;
+}
+
+export interface OfflineSyncBillPayload {
+  client_uuid: string;
+  device_uuid: string;
+  sequence_number: number;
+  offline_bill_number: string;
+  payload_hash: string;
+  client_created_at: string;
+  payment_method: PaymentMethod | 'CHEQUE';
+  discount: string;
+  amount_paid: string;
+  client_reported_total: string;
+  customer_id: number | null;
+  customer_phone?: string;
+  shift_id?: string | null;
+  notes?: string;
+  items: OfflineSyncBillItemPayload[];
+}
+
+export interface OfflineBillSyncResult {
+  client_uuid: string | null;
+  status: 'OK' | 'DUPLICATE' | 'FLAGGED' | 'PENDING_REVIEW' | 'STOCK_CONFLICT' | 'REJECTED';
+  public_id?: string;
+  invoice_number?: string;
+  offline_bill_number?: string;
+  total_amount?: string;
+  sync_review_status?: SyncReviewStatus;
+  sync_flags?: string[];
+  sync_flag_details?: string;
+  detail?: string;
+}
+
+export interface OfflineSyncBatchResponse {
+  summary: {
+    total: number;
+    synced: number;
+    duplicate: number;
+    flagged: number;
+    pending_review: number;
+    stock_conflict: number;
+    rejected: number;
+  };
+  results: OfflineBillSyncResult[];
 }
 
 export interface SalesReturnCreatePayload {

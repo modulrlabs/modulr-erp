@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -9,11 +10,15 @@ import {
   FileText,
   RefreshCw,
   Search,
+  ShieldAlert,
 } from 'lucide-react';
+import { getOfflineReviewQueue } from '../../api/offline';
 import { useAnyPermission } from '../../hooks/usePermission';
 import { formatLKR } from '../../lib/money';
+import { useAuthStore } from '../../stores/authStore';
 import type { InvoiceStatus, PaymentMethod } from '../../types/erp';
 import { InvoiceDetailModal } from './InvoiceDetailModal';
+import { OfflineSyncReviewTab } from './OfflineSyncReviewTab';
 import { RegisterShiftsTab } from './RegisterShiftsTab';
 import { getInvoices } from './invoices.api';
 
@@ -31,12 +36,21 @@ function getStatusBadgeClass(status: InvoiceStatus): string {
 }
 
 export const InvoicesPage: React.FC = () => {
+  const user = useAuthStore((s) => s.user);
   const canViewShifts = useAnyPermission([
     'shifts.manage_own',
     'shifts.manage_all',
     'sales.view_all_invoices',
   ]);
-  const [activeTab, setActiveTab] = useState<'invoices' | 'shifts'>('invoices');
+  const canReviewOfflineSync = user?.role === 'OWNER' || user?.role === 'MANAGER';
+  const [activeTab, setActiveTab] = useState<'invoices' | 'shifts' | 'offline_review'>('invoices');
+
+  const offlineQueueSummaryQuery = useQuery({
+    queryKey: ['offline-review-queue', { page: 1, status: '' }],
+    queryFn: () => getOfflineReviewQueue({ page: 1, page_size: 25 }),
+    enabled: canReviewOfflineSync,
+  });
+  const unresolvedOfflineCount = offlineQueueSummaryQuery.data?.count ?? 0;
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -110,7 +124,7 @@ export const InvoicesPage: React.FC = () => {
         </div>
 
         {/* Section Tabs */}
-        {canViewShifts && (
+        {(canViewShifts || canReviewOfflineSync) && (
           <div className="border-b border-slate-200">
             <nav aria-label="Sales sections" className="flex gap-1 overflow-x-auto pb-px">
               <button
@@ -125,26 +139,76 @@ export const InvoicesPage: React.FC = () => {
                 <FileText className="h-4 w-4" />
                 <span>Invoices</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('shifts')}
-                className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
-                  activeTab === 'shifts'
-                    ? 'border-indigo-600 text-indigo-600'
-                    : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
-                }`}
-              >
-                <Clock className="h-4 w-4" />
-                <span>Register Shifts</span>
-              </button>
+              {canViewShifts && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('shifts')}
+                  className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'shifts'
+                      ? 'border-indigo-600 text-indigo-600'
+                      : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock className="h-4 w-4" />
+                  <span>Register Shifts</span>
+                </button>
+              )}
+              {canReviewOfflineSync && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('offline_review')}
+                  className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'offline_review'
+                      ? 'border-amber-600 text-amber-700'
+                      : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                  }`}
+                >
+                  <ShieldAlert className="h-4 w-4" />
+                  <span>Offline Sync Review</span>
+                  {unresolvedOfflineCount > 0 && (
+                    <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-black text-white">
+                      {unresolvedOfflineCount}
+                    </span>
+                  )}
+                </button>
+              )}
             </nav>
           </div>
         )}
       </div>
 
+      {/* Offline Sync Reconciliation Alert Banner */}
+      {canReviewOfflineSync &&
+        unresolvedOfflineCount > 0 &&
+        activeTab !== 'offline_review' && (
+          <div
+            role="alert"
+            className="print:hidden mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                <strong>{unresolvedOfflineCount}</strong> synced offline bill
+                {unresolvedOfflineCount === 1 ? '' : 's'} flagged for Owner/Manager reconciliation.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('offline_review')}
+              className="min-h-[40px] rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 cursor-pointer"
+            >
+              Review Queue
+            </button>
+          </div>
+        )}
+
       {activeTab === 'shifts' && canViewShifts ? (
         <div className="mt-5">
           <RegisterShiftsTab />
+        </div>
+      ) : activeTab === 'offline_review' && canReviewOfflineSync ? (
+        <div className="print:hidden mt-5">
+          <OfflineSyncReviewTab onInspectInvoice={(pubId) => setSelectedPublicId(pubId)} />
         </div>
       ) : (
         <>
@@ -382,14 +446,14 @@ export const InvoicesPage: React.FC = () => {
         </div>
       </div>
       </div>
+        </>
+      )}
 
-      {/* Invoice Detail / Reprint / Void / Return Modal */}
+      {/* Invoice Detail / Reprint / Void / Return Modal (shared across all tabs) */}
       <InvoiceDetailModal
         publicId={selectedPublicId}
         onClose={() => setSelectedPublicId(null)}
       />
-        </>
-      )}
     </>
   );
 };
