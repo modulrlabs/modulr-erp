@@ -34,6 +34,31 @@ dialog.help-dialog::backdrop {
   background: rgba(15, 23, 42, 0.45);
 }
 
+progress.billing-progress {
+  appearance: none;
+  border: 0 solid;
+  border-radius: 1e5px;
+  overflow: clip;
+  background: #e2e8f0;
+  block-size: 0.625rem;
+}
+
+progress.billing-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.billing-progress::-webkit-progress-value {
+  background: var(--billing-progress-fill, #4f46e5);
+  border-radius: 1e5px;
+  transition: inline-size 0.3s;
+}
+
+progress.billing-progress::-moz-progress-bar {
+  background: var(--billing-progress-fill, #4f46e5);
+  border-radius: 1e5px;
+  transition: inline-size 0.3s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -63,8 +88,23 @@ dialog.help-dialog::backdrop {
   }
 
   #printable-receipt,
-  #printable-receipt * {
+  #printable-receipt *,
+  #printable-subscription-invoice,
+  #printable-subscription-invoice * {
     visibility: visible !important;
+  }
+
+  #printable-subscription-invoice {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 12mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
 
   #printable-receipt {

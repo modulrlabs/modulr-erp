@@ -1,4 +1,5 @@
 import math
+import secrets
 import uuid
 from decimal import Decimal
 
@@ -172,6 +173,19 @@ class Shop(models.Model):
         default=5,
         help_text="Maximum number of active staff accounts permitted for this shop.",
     )
+    referral_code = models.CharField(
+        max_length=16,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Unique referral code assigned to this shop for referral rewards.",
+    )
+    is_demo = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Marks demo/internal shops excluded from SaaS MRR & conversion analytics.",
+    )
 
     # Audit timestamps
     created_at = models.DateTimeField(
@@ -193,6 +207,13 @@ class Shop(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not self.referral_code:
+            self.referral_code = self.generate_referral_code()
+        else:
+            self.referral_code = self.referral_code.strip().upper()
+        super().save(*args, **kwargs)
 
     @property
     def is_subscription_valid(self) -> bool:
@@ -241,6 +262,15 @@ class Shop(models.Model):
         if delta_seconds <= 0:
             return 0
         return math.ceil(delta_seconds / 86400)
+
+    @staticmethod
+    def generate_referral_code() -> str:
+        alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+        for _ in range(25):
+            candidate = 'ML' + ''.join(secrets.choice(alphabet) for _ in range(6))
+            if not Shop.objects.filter(referral_code=candidate).exists():
+                return candidate
+        return f"ML{uuid.uuid4().hex[:6].upper()}"
 
 
 class ShopSettings(models.Model):

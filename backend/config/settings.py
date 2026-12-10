@@ -79,6 +79,7 @@ INSTALLED_APPS = [
     'inventory',
     'sales',
     'purchasing',
+    'billing',
 ]
 
 # Custom User Model for SaaS Multi-tenancy
@@ -195,6 +196,28 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
+# Uploaded billing transfer slips are written under MEDIA_ROOT and served ONLY via
+# authenticated shop-scoped / SuperAdmin API endpoints (never raw public static routes).
+MEDIA_URL = 'media/'
+MEDIA_ROOT = BASE_DIR / 'media'
+MAX_UPLOAD_SLIP_BYTES = 5 * 1024 * 1024  # 5 MB
+
+# ------------------------------------------------------------------------------
+# Subscription Billing, Bank Transfer & PayHere Configuration (Stage 14)
+# ------------------------------------------------------------------------------
+BILLING_BANK_NAME = os.environ.get('BILLING_BANK_NAME', 'Commercial Bank of Ceylon PLC')
+BILLING_BANK_BRANCH = os.environ.get('BILLING_BANK_BRANCH', 'Colombo Head Office')
+BILLING_BANK_ACCOUNT_NAME = os.environ.get('BILLING_BANK_ACCOUNT_NAME', 'Modulrlabs (Pvt) Ltd')
+BILLING_BANK_ACCOUNT_NUMBER = os.environ.get('BILLING_BANK_ACCOUNT_NUMBER', '8001234567')
+BILLING_WHATSAPP_INTL = os.environ.get('BILLING_WHATSAPP_INTL', '94742084292')
+BILLING_WHATSAPP_DISPLAY = os.environ.get('BILLING_WHATSAPP_DISPLAY', '074 208 4292')
+PLATFORM_BASE_URL = os.environ.get('PLATFORM_BASE_URL', 'https://app.modulrlabs.com')
+
+PAYHERE_ENABLED = env_bool('PAYHERE_ENABLED', False)
+PAYHERE_SANDBOX = env_bool('PAYHERE_SANDBOX', True)
+PAYHERE_MERCHANT_ID = os.environ.get('PAYHERE_MERCHANT_ID', '')
+PAYHERE_MERCHANT_SECRET = os.environ.get('PAYHERE_MERCHANT_SECRET', '')
+
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
@@ -234,6 +257,7 @@ REST_FRAMEWORK = {
         'register': os.environ.get('THROTTLE_REGISTER_RATE', '5/hour'),
         'offline_sync': os.environ.get('THROTTLE_OFFLINE_SYNC_RATE', '30/min'),
         'bulk_import': os.environ.get('THROTTLE_BULK_IMPORT_RATE', '20/min'),
+        'billing_webhook': os.environ.get('THROTTLE_BILLING_WEBHOOK_RATE', '120/min'),
     },
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }

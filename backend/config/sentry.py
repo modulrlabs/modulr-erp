@@ -47,6 +47,8 @@ SENSITIVE_FIELD_SUBSTRINGS = (
     'mobile',
     'contact_number',
     'email',
+    'md5sig',
+    'merchant_secret',
 )
 
 # Matches Sri Lankan phone formats (+94 77 123 4567, 94771234567, 0771234567, 011-234-5678)
@@ -61,6 +63,7 @@ BEARER_PATTERN = re.compile(r'Bearer\s+[A-Za-z0-9\-_\.=]+', re.IGNORECASE)
 REDACTED_BODY_PATH_PREFIXES = (
     '/api/auth/',
     '/api/sales/offline-sync',
+    '/api/billing/webhooks/',
 )
 
 logger = logging.getLogger(__name__)

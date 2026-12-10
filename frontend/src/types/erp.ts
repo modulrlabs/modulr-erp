@@ -77,12 +77,15 @@ export interface ShopProfile {
   discount_ends_at?: string | null;
   payment_reference?: string;
   subscription_status?: SubscriptionStatus;
+  effective_subscription_status?: SubscriptionStatus;
   trial_ends_at?: string | null;
   subscription_ends_at?: string | null;
   days_remaining?: number | null;
+  days_until_expiry?: number | null;
   is_subscription_valid?: boolean;
   max_staff?: number;
   staff_count?: number;
+  referral_code?: string;
   tax_mode?: TaxMode;
   tax_rate_pct?: string;
   tax_label?: string;
@@ -571,6 +574,7 @@ export interface RegisterShopPayload {
   selected_plan?: PlanTier;
   billing_cycle?: BillingCycle;
   coupon_code?: string;
+  referral_code?: string;
 }
 
 export interface PromoStatusResponse {
@@ -1212,6 +1216,8 @@ export interface PlatformShop {
   require_pos_shift: boolean;
   staff_count: number;
   invoice_count: number;
+  referral_code?: string;
+  is_demo?: boolean;
   created_at: string;
 }
 
@@ -1231,6 +1237,7 @@ export interface PlatformSubscriptionUpdatePayload {
   max_staff?: number;
   has_credit_module?: boolean;
   require_pos_shift?: boolean;
+  is_demo?: boolean;
   clear_payment_request?: boolean;
 }
 
@@ -1298,4 +1305,193 @@ export interface BulkImportResponse {
   rows: BulkImportRowResult[];
   error_report_csv: string;
   detail?: string;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 14: Subscription Billing Automation, Referrals & Revenue Analytics
+// -----------------------------------------------------------------------------
+
+export interface BankTransferDetails {
+  bank_name: string;
+  branch: string;
+  account_name: string;
+  account_number: string;
+  whatsapp_intl: string;
+  whatsapp_display: string;
+}
+
+export interface SubscriptionPlanItem {
+  code: PlanTier;
+  name: string;
+  tagline: string;
+  monthly_price_lkr: string;
+  annual_price_lkr: string;
+  max_staff: number;
+  features_json: {
+    flags?: Record<string, boolean>;
+    highlights?: string[];
+  };
+  is_trial: boolean;
+  is_active: boolean;
+  sort_order: number;
+}
+
+export interface BillingPlansConfigResponse {
+  plans: SubscriptionPlanItem[];
+  bank_details: BankTransferDetails;
+  payhere_enabled: boolean;
+}
+
+export interface BillingQuoteResponse {
+  plan: SubscriptionPlanItem;
+  billing_period: BillingCycle;
+  subtotal_lkr: string;
+  discount_percent: number;
+  discount_lkr: string;
+  amount_lkr: string;
+  coupon_code: string;
+}
+
+export type BillingPaymentMethod = 'BANK_TRANSFER' | 'PAYHERE' | 'CASH_AGENT' | 'COMPLIMENTARY';
+export type BillingPaymentStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'REFUNDED';
+
+export interface SubscriptionPaymentRecord {
+  public_id: string;
+  shop_public_id: string;
+  shop_name: string;
+  shop_phone: string;
+  owner_name: string;
+  plan_code: PlanTier;
+  plan_name: string;
+  billing_period: BillingCycle;
+  subtotal_lkr: string;
+  discount_lkr: string;
+  amount_lkr: string;
+  method: BillingPaymentMethod;
+  status: BillingPaymentStatus;
+  reference_code: string;
+  bank_reference: string;
+  has_slip_image: boolean;
+  slip_image_url: string | null;
+  submitted_by_name: string;
+  reviewed_by_name: string;
+  reviewed_at: string | null;
+  review_note: string;
+  coupon_code: string;
+  period_start: string | null;
+  period_end: string | null;
+  provider_txn_id: string;
+  invoice_public_id: string | null;
+  invoice_number: string | null;
+  created_at: string;
+}
+
+export interface SubscriptionPaymentCheckout {
+  provider: BillingPaymentMethod;
+  mode: 'MANUAL_BANK_TRANSFER' | 'GATEWAY_FORM' | 'DISABLED';
+  payment_public_id: string;
+  reference_code: string;
+  amount_lkr: string;
+  currency: string;
+  instructions: {
+    bank_details?: BankTransferDetails;
+    transfer_remark?: string;
+    whatsapp_url?: string;
+    checkout_url?: string;
+    message?: string;
+  };
+  redirect_url?: string | null;
+  form_fields?: Record<string, string> | null;
+}
+
+export interface SubscriptionPaymentCreateResponse {
+  payment: SubscriptionPaymentRecord;
+  checkout: SubscriptionPaymentCheckout;
+}
+
+export interface SubscriptionInvoiceRecord {
+  public_id: string;
+  invoice_number: string;
+  shop_public_id: string;
+  payment_public_id: string;
+  shop_name: string;
+  shop_address: string;
+  shop_phone: string;
+  plan_code: PlanTier;
+  plan_name: string;
+  billing_period: BillingCycle;
+  period_start: string;
+  period_end: string;
+  subtotal_lkr: string;
+  discount_lkr: string;
+  total_lkr: string;
+  coupon_code: string;
+  payment_method: BillingPaymentMethod;
+  reference_code: string;
+  issued_at: string;
+  pdf_url: string;
+}
+
+export interface ReferralRecord {
+  public_id: string;
+  referrer_shop_name: string;
+  referred_shop_name: string;
+  code: string;
+  status: 'PENDING' | 'QUALIFIED' | 'REWARDED';
+  reward_days: number;
+  reward_applied_at: string | null;
+  is_flagged_abuse: boolean;
+  flagged_reason: string;
+  created_at: string;
+}
+
+export interface OwnerReferralSummaryResponse {
+  referral_code: string;
+  share_url: string;
+  whatsapp_share_url: string;
+  share_message: string;
+  stats: {
+    total_referred: number;
+    pending_count: number;
+    rewarded_count: number;
+    total_reward_days_earned: number;
+  };
+  referrals: ReferralRecord[];
+}
+
+export interface PlatformRevenueMonthlyPoint {
+  month: string;
+  label: string;
+  revenue_lkr: string;
+  payment_count: number;
+}
+
+export interface PlatformRevenueMetrics {
+  mrr_lkr: string;
+  arr_estimate_lkr: string;
+  total_revenue_lkr: string;
+  total_shops: number;
+  active_paid_shops: number;
+  trial_shops: number;
+  expired_shops: number;
+  ever_paid_shops: number;
+  conversion_rate_30d_pct: number;
+  conversion_rate_90d_pct: number;
+  churn_count_30d: number;
+  churn_total_count: number;
+  churn_rate_pct: number;
+  pending_payments_count: number;
+  founder50_redeemed: number;
+  founder50_max: number;
+  referral_total: number;
+  referral_rewarded: number;
+  referral_flagged_count: number;
+  revenue_by_month: PlatformRevenueMonthlyPoint[];
+  bank_details: BankTransferDetails;
+}
+
+export interface PlatformRevenueResponse {
+  metrics: PlatformRevenueMetrics;
+  flagged_referrals: ReferralRecord[];
+  reminders_logged_total: number;
 }

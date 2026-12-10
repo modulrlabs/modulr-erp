@@ -39,7 +39,8 @@ import type {
   ShopProfile,
   UserProfile,
 } from '../../types/erp';
-import { getPromoStatus, submitSubscriptionPayment } from '../marketing/promo.api';
+import { getPromoStatus } from '../marketing/promo.api';
+import { createOwnerPayment } from '../../api/billing';
 
 function parsePlanParam(raw: string | null): PlanTier {
   const upper = (raw || '').toUpperCase();
@@ -59,6 +60,7 @@ export const RegisterShopPage: React.FC = () => {
   const initialPlan = parsePlanParam(searchParams.get('plan'));
   const initialCycle = parseCycleParam(searchParams.get('cycle'));
   const initialCoupon = (searchParams.get('coupon') || '').trim().toUpperCase();
+  const initialReferral = (searchParams.get('ref') || '').trim().toUpperCase();
 
   const { user, shop, permissions, setAuth } = useAuthStore();
   const navigate = useNavigate();
@@ -79,6 +81,7 @@ export const RegisterShopPage: React.FC = () => {
     password: '',
     first_name: '',
     last_name: '',
+    referral_code: initialReferral,
   });
 
   const [isLoading, setIsLoading] = useState(false);
@@ -196,6 +199,7 @@ export const RegisterShopPage: React.FC = () => {
         selected_plan: selectedPlan,
         billing_cycle: billingCycle,
         coupon_code: appliedDiscountPct > 0 ? couponCode.trim().toUpperCase() : '',
+        referral_code: (formData.referral_code || '').trim().toUpperCase() || undefined,
       };
 
       const response = await apiClient.post<{
@@ -240,18 +244,20 @@ export const RegisterShopPage: React.FC = () => {
     const activeDiscount = registeredShop.discount_percent ?? 0;
     const activationTotals = calculatePlanTotals(activationPlan, billingCycle, activeDiscount);
 
+    let trackingCode = '';
     if (paymentRef.trim()) {
       try {
         setIsSubmittingPayment(true);
-        await submitSubscriptionPayment({
-          requested_plan: activationPlan,
-          billing_cycle: billingCycle,
-          payment_reference: paymentRef.trim(),
+        const created = await createOwnerPayment({
+          plan_code: activationPlan,
+          billing_period: billingCycle,
+          bank_reference: paymentRef.trim(),
           coupon_code: activeCoupon || undefined,
         });
+        trackingCode = created.payment.reference_code;
         await syncAuthMe();
         setPaymentSavedMsg(
-          'Bank reference saved! Opening WhatsApp so our team can activate your paid plan.'
+          `Payment request ${trackingCode} saved! Opening WhatsApp so our team can activate your paid plan.`
         );
       } catch (err: unknown) {
         setPaymentError(extractFriendlyApiError(err, 'Failed to save payment reference.'));
@@ -265,6 +271,7 @@ export const RegisterShopPage: React.FC = () => {
     const msg = [
       `Hi Modulrlabs, I just registered on BiznezzERP and want to activate my plan:`,
       `Shop: ${registeredShop.name}`,
+      trackingCode ? `Tracking Ref: ${trackingCode}` : null,
       `Requested Plan: ${getPlanDisplayName(activationPlan)} (${billingCycle === 'ANNUAL' ? 'Annual' : 'Monthly'})`,
       activeCoupon ? `Coupon: ${activeCoupon} (${activeDiscount}% OFF first 6 months)` : null,
       `Amount Payable: ${formatPlanLkr(activationTotals.discountedTotal)}`,
@@ -618,6 +625,26 @@ export const RegisterShopPage: React.FC = () => {
                         className="block w-full min-h-[44px] rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
                       />
                     </div>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                      Referral Code (Optional — Both Shops Earn +30 Free Days)
+                    </label>
+                    <input
+                      name="referral_code"
+                      type="text"
+                      maxLength={16}
+                      value={formData.referral_code || ''}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          referral_code: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      placeholder="e.g. ML8K4P2Q"
+                      className="block w-full min-h-[44px] rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm uppercase text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+                    />
                   </div>
                 </div>
               </div>

@@ -312,5 +312,31 @@
     "subscriptionExpired": "Your free trial or plan has expired. Renew your plan to create new records.",
     "validation": "Please check the highlighted fields and try again.",
     "generic": "Something went wrong. Please try again."
+  },
+  "billing": {
+    "tabTitle": "Billing & Plan",
+    "bannerWarning": "Plan expires in {{days}} day(s). Renew now to keep uninterrupted POS billing.",
+    "bannerUrgent": "Urgent: Only {{days}} day(s) left before read-only mode! Renew your plan now.",
+    "bannerExpired": "Subscription Expired — Read-only mode active (your data & sales history are completely safe).",
+    "renewNow": "Renew Now",
+    "currentPlanTitle": "Current Subscription Plan",
+    "daysRemainingProgress": "{{days}} day(s) remaining",
+    "referralTitle": "Refer a Shop & Both Get 30 Free Days",
+    "referralSubtitle": "Share your unique code with fellow shop owners. Once their first paid plan is approved, both shops get +30 days!",
+    "yourReferralCode": "Your Referral Code",
+    "copyCode": "Copy Code",
+    "copyLink": "Copy Invite Link",
+    "shareWhatsApp": "Share on WhatsApp",
+    "copied": "Copied!",
+    "totalReferred": "Referred Shops",
+    "rewardedCount": "Rewarded",
+    "bonusDaysEarned": "Free Days Earned",
+    "upgradeTitle": "Upgrade or Renew Subscription",
+    "paymentHistoryTitle": "Payment Submissions",
+    "invoicesTitle": "Subscription Invoices & Receipts",
+    "noPaymentsYet": "No payment submissions yet.",
+    "noInvoicesYet": "Invoices appear automatically once a payment is approved.",
+    "downloadPdf": "Download PDF",
+    "printReceipt": "View / Print"
   }
 }
