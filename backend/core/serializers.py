@@ -82,6 +82,11 @@ def _get_shop_subscription_payload(shop: Shop | None) -> dict[str, object]:
     """
     if not shop:
         return {}
+    effective_status = (
+        Shop.SubscriptionStatus.EXPIRED
+        if not shop.is_subscription_valid and shop.subscription_status != Shop.SubscriptionStatus.SUSPENDED
+        else shop.subscription_status
+    )
     return {
         'plan_tier': shop.plan_tier,
         'billing_cycle': shop.billing_cycle,
@@ -91,12 +96,15 @@ def _get_shop_subscription_payload(shop: Shop | None) -> dict[str, object]:
         'discount_ends_at': shop.discount_ends_at,
         'payment_reference': shop.payment_reference,
         'subscription_status': shop.subscription_status,
+        'effective_subscription_status': effective_status,
         'trial_ends_at': shop.trial_ends_at,
         'subscription_ends_at': shop.subscription_ends_at,
         'days_remaining': shop.days_remaining,
+        'days_until_expiry': shop.days_remaining,
         'is_subscription_valid': shop.is_subscription_valid,
         'max_staff': shop.max_staff,
         'staff_count': shop.users.filter(is_active=True).count(),
+        'referral_code': shop.referral_code or '',
     }
 
 
@@ -120,6 +128,8 @@ class ShopSerializer(serializers.ModelSerializer):
     enable_batch_expiry = serializers.SerializerMethodField()
     receipt_footer = serializers.SerializerMethodField()
     days_remaining = serializers.SerializerMethodField()
+    days_until_expiry = serializers.SerializerMethodField()
+    effective_subscription_status = serializers.SerializerMethodField()
     is_subscription_valid = serializers.SerializerMethodField()
     staff_count = serializers.SerializerMethodField()
     applied_coupon = serializers.SerializerMethodField()
@@ -143,12 +153,15 @@ class ShopSerializer(serializers.ModelSerializer):
             'discount_ends_at',
             'payment_reference',
             'subscription_status',
+            'effective_subscription_status',
             'trial_ends_at',
             'subscription_ends_at',
             'days_remaining',
+            'days_until_expiry',
             'is_subscription_valid',
             'max_staff',
             'staff_count',
+            'referral_code',
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
@@ -178,12 +191,15 @@ class ShopSerializer(serializers.ModelSerializer):
             'discount_ends_at',
             'payment_reference',
             'subscription_status',
+            'effective_subscription_status',
             'trial_ends_at',
             'subscription_ends_at',
             'days_remaining',
+            'days_until_expiry',
             'is_subscription_valid',
             'max_staff',
             'staff_count',
+            'referral_code',
             'tax_mode',
             'tax_rate_pct',
             'tax_label',
@@ -208,6 +224,14 @@ class ShopSerializer(serializers.ModelSerializer):
 
     def get_days_remaining(self, obj) -> int | None:
         return obj.days_remaining
+
+    def get_days_until_expiry(self, obj) -> int | None:
+        return obj.days_remaining
+
+    def get_effective_subscription_status(self, obj) -> str:
+        if not obj.is_subscription_valid and obj.subscription_status != Shop.SubscriptionStatus.SUSPENDED:
+            return Shop.SubscriptionStatus.EXPIRED
+        return obj.subscription_status
 
     def get_is_subscription_valid(self, obj) -> bool:
         return obj.is_subscription_valid
@@ -539,6 +563,12 @@ class ShopRegisterSerializer(serializers.Serializer):
         allow_blank=True,
         default="",
     )
+    referral_code = serializers.CharField(
+        max_length=16,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
 
     def validate_username(self, value):
         """
@@ -576,6 +606,7 @@ class ShopRegisterSerializer(serializers.Serializer):
         selected_plan = validated_data.get('selected_plan', Shop.PlanTier.TRIAL)
         billing_cycle = validated_data.get('billing_cycle', Shop.BillingCycle.MONTHLY)
         coupon_code = (validated_data.get('coupon_code') or '').strip().upper()
+        referral_code = (validated_data.get('referral_code') or '').strip().upper()
 
         with transaction.atomic():
             applied_coupon = None
@@ -634,6 +665,15 @@ class ShopRegisterSerializer(serializers.Serializer):
                 shop=shop,
                 role=User.Role.OWNER,
             )
+
+            if referral_code:
+                from billing.services import attach_referral_on_registration
+
+                attach_referral_on_registration(
+                    referred_shop=shop,
+                    owner_user=user,
+                    referral_code=referral_code,
+                )
 
             return user
 
@@ -786,6 +826,8 @@ class PlatformShopSerializer(serializers.ModelSerializer):
             'require_pos_shift',
             'staff_count',
             'invoice_count',
+            'referral_code',
+            'is_demo',
             'created_at',
         )
         read_only_fields = fields
@@ -813,6 +855,14 @@ class PlatformShopSerializer(serializers.ModelSerializer):
     def get_days_remaining(self, obj) -> int | None:
         return obj.days_remaining
 
+    def get_days_until_expiry(self, obj) -> int | None:
+        return obj.days_remaining
+
+    def get_effective_subscription_status(self, obj) -> str:
+        if not obj.is_subscription_valid and obj.subscription_status != Shop.SubscriptionStatus.SUSPENDED:
+            return Shop.SubscriptionStatus.EXPIRED
+        return obj.subscription_status
+
     def get_is_subscription_valid(self, obj) -> bool:
         return obj.is_subscription_valid
 
@@ -838,6 +888,7 @@ class PlatformShopSubscriptionUpdateSerializer(serializers.Serializer):
     max_staff = serializers.IntegerField(min_value=1, max_value=1000, required=False)
     has_credit_module = serializers.BooleanField(required=False)
     require_pos_shift = serializers.BooleanField(required=False)
+    is_demo = serializers.BooleanField(required=False)
     clear_payment_request = serializers.BooleanField(required=False, default=False)
 
 
