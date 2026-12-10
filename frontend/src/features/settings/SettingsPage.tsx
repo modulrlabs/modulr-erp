@@ -32,7 +32,7 @@ import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { getPlanDisplayName } from '../../lib/pricing';
 import { useAuthStore } from '../../stores/authStore';
-import type { BusinessType, ShopSettings, TaxMode, UIMode } from '../../types/erp';
+import type { BelowCostPolicy, BusinessType, ShopSettings, TaxMode, UIMode } from '../../types/erp';
 import { UpgradePlanModal } from '../marketing/UpgradePlanModal';
 import {
   getAuditLogs,
@@ -300,6 +300,13 @@ export const SettingsPage: React.FC = () => {
       require_manager_approval_for_returns: Boolean(
         form.require_manager_approval_for_returns ?? true
       ),
+      multi_unit_enabled: Boolean(form.multi_unit_enabled),
+      price_lists_enabled: Boolean(form.price_lists_enabled),
+      qr_payments_enabled: form.qr_payments_enabled ?? true,
+      require_qr_reference: form.require_qr_reference ?? true,
+      ...(isOwner
+        ? { block_sale_below_cost: (form.block_sale_below_cost ?? 'OFF') as BelowCostPolicy }
+        : {}),
     });
   };
 
@@ -1003,6 +1010,111 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 </label>
               </div>
+
+              {isOwner && (
+                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-950">
+                      {t('settings.sellingOptions.title')}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {t('settings.sellingOptions.subtitle')}
+                    </p>
+                  </div>
+
+                  <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.multi_unit_enabled)}
+                      onChange={(e) => updateField('multi_unit_enabled', e.target.checked)}
+                      className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                    />
+                    <div className="space-y-0.5">
+                      <span className="block text-sm font-bold text-slate-900">
+                        {t('settings.sellingOptions.multiUnitTitle')}
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {t('settings.sellingOptions.multiUnitDesc')}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.price_lists_enabled)}
+                      onChange={(e) => updateField('price_lists_enabled', e.target.checked)}
+                      className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                    />
+                    <div className="space-y-0.5">
+                      <span className="block text-sm font-bold text-slate-900">
+                        {t('settings.sellingOptions.priceListsTitle')}
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {t('settings.sellingOptions.priceListsDesc')}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={form.qr_payments_enabled ?? true}
+                      onChange={(e) => updateField('qr_payments_enabled', e.target.checked)}
+                      className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                    />
+                    <div className="space-y-0.5">
+                      <span className="block text-sm font-bold text-slate-900">
+                        {t('settings.sellingOptions.qrPaymentsTitle')}
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {t('settings.sellingOptions.qrPaymentsDesc')}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex min-h-[44px] items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 ${
+                      (form.qr_payments_enabled ?? true) ? 'cursor-pointer hover:bg-slate-50' : 'opacity-50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={!(form.qr_payments_enabled ?? true)}
+                      checked={form.require_qr_reference ?? true}
+                      onChange={(e) => updateField('require_qr_reference', e.target.checked)}
+                      className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                    />
+                    <div className="space-y-0.5">
+                      <span className="block text-sm font-bold text-slate-900">
+                        {t('settings.sellingOptions.requireQrRefTitle')}
+                      </span>
+                      <span className="block text-[11px] text-slate-500">
+                        {t('settings.sellingOptions.requireQrRefDesc')}
+                      </span>
+                    </div>
+                  </label>
+
+                  {(form.ui_mode ?? shop?.ui_mode ?? 'SIMPLE') === 'ADVANCED' && (
+                    <div className="pt-1">
+                      <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                        {t('settings.sellingOptions.belowCostLabel')}
+                      </label>
+                      <select
+                        value={form.block_sale_below_cost ?? 'OFF'}
+                        onChange={(e) =>
+                          updateField('block_sale_below_cost', e.target.value as BelowCostPolicy)
+                        }
+                        className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
+                      >
+                        <option value="OFF">{t('settings.sellingOptions.belowCostOff')}</option>
+                        <option value="WARN">{t('settings.sellingOptions.belowCostWarn')}</option>
+                        <option value="BLOCK">{t('settings.sellingOptions.belowCostBlock')}</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="pt-2">
                 <button

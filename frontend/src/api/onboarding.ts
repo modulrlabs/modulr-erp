@@ -27,6 +27,8 @@ function getImportBasePath(moduleType: ImportModuleType): string {
       return '/sales/customers/import';
     case 'suppliers':
       return '/purchasing/suppliers/import';
+    case 'price_list_items':
+      return '/sales/price-lists/import';
   }
 }
 

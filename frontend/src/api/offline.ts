@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type {
   InvoiceResponse,
+  OfflineCatalogResponse,
   OfflineSyncBatchResponse,
   OfflineSyncBillPayload,
   PaginatedResponse,
@@ -67,6 +68,39 @@ export async function resolveOfflineInvoice(
 ): Promise<InvoiceResponse> {
   const response = await apiClient.post<InvoiceResponse>(
     `/sales/offline-sync/${publicId}/resolve/`,
+    { notes }
+  );
+  return response.data;
+}
+
+export async function getOfflineCatalog(): Promise<OfflineCatalogResponse> {
+  const response = await apiClient.get<OfflineCatalogResponse>('/sales/offline-catalog/');
+  return response.data;
+}
+
+export async function getQrReuseAlerts(params: {
+  page?: number;
+  page_size?: number;
+  status?: 'FLAGGED' | 'RESOLVED' | 'ALL';
+} = {}): Promise<PaginatedResponse<InvoiceResponse>> {
+  const cleanParams: Record<string, string | number> = {};
+  if (params.page) cleanParams.page = params.page;
+  if (params.page_size) cleanParams.page_size = params.page_size;
+  if (params.status) cleanParams.status = params.status;
+
+  const response = await apiClient.get<PaginatedResponse<InvoiceResponse>>(
+    '/sales/qr-reuse-alerts/',
+    { params: cleanParams }
+  );
+  return response.data;
+}
+
+export async function resolveQrReuseAlert(
+  publicId: string,
+  notes: string
+): Promise<InvoiceResponse> {
+  const response = await apiClient.post<InvoiceResponse>(
+    `/sales/qr-reuse-alerts/${publicId}/resolve/`,
     { notes }
   );
   return response.data;

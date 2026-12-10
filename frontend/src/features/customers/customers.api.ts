@@ -5,6 +5,7 @@ import type {
   CreditPaymentResponse,
   Customer,
   PaginatedResponse,
+  UpdateCustomerPayload,
 } from '../../types/erp';
 
 export interface CustomerQueryParams {
@@ -33,6 +34,14 @@ export async function getCustomers(
 
 export async function createCustomer(payload: CreateCustomerPayload): Promise<Customer> {
   const response = await apiClient.post<Customer>('/sales/customers/', payload);
+  return response.data;
+}
+
+export async function updateCustomer(
+  publicId: string,
+  payload: UpdateCustomerPayload
+): Promise<Customer> {
+  const response = await apiClient.patch<Customer>(`/sales/customers/${publicId}/`, payload);
   return response.data;
 }
 

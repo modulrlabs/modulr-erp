@@ -33,9 +33,9 @@ from rest_framework.views import APIView
 
 from core.audit import log_audit_event
 from core.permissions import EnforcePasswordChange, HasActiveSubscription
-from inventory.models import Category, Product, StockAdjustment, StockMovement, UnitOfMeasure
+from inventory.models import Category, Product, ProductUnit, StockAdjustment, StockMovement, UnitOfMeasure
 from purchasing.models import Supplier
-from sales.models import Customer
+from sales.models import Customer, PriceList, PriceListItem
 
 MAX_IMPORT_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_IMPORT_ROWS = 5000
@@ -796,6 +796,193 @@ def _commit_supplier_rows(*, shop, user, valid_rows: list[dict], **kwargs) -> in
     return created_count
 
 
+PRICE_LIST_ITEM_COLUMNS = [
+    'price_list_name',
+    'product_sku',
+    'product_barcode',
+    'product_name',
+    'unit_name',
+    'min_qty',
+    'price',
+]
+PRICE_LIST_ITEM_ALIASES = {
+    'price_list_name': 'price_list_name',
+    'price_list': 'price_list_name',
+    'pricelist': 'price_list_name',
+    'list_name': 'price_list_name',
+    'product_sku': 'product_sku',
+    'sku': 'product_sku',
+    'product_barcode': 'product_barcode',
+    'barcode': 'product_barcode',
+    'product_name': 'product_name',
+    'product': 'product_name',
+    'item_name': 'product_name',
+    'unit_name': 'unit_name',
+    'unit': 'unit_name',
+    'min_qty': 'min_qty',
+    'min_quantity': 'min_qty',
+    'price': 'price',
+    'selling_price': 'price',
+    'unit_price': 'price',
+}
+PRICE_LIST_ITEM_SAMPLE_ROWS = [
+    ['Wholesale Tier', 'SKU-001', '', 'Samba Rice 1kg', '', '1.000', '225.00'],
+    ['Wholesale Tier', 'SKU-001', '', 'Samba Rice 1kg', '25kg Bag', '5.000', '5400.00'],
+]
+
+
+def _validate_price_list_item_rows(*, shop, parsed_rows: list[tuple[int, dict[str, str]]], **kwargs) -> list[dict]:
+    lists_by_lower = {
+        pl.name.strip().lower(): pl
+        for pl in PriceList.objects.filter(shop=shop, is_active=True)
+    }
+    products = list(Product.objects.filter(shop=shop, is_deleted=False))
+    by_barcode = {p.barcode: p for p in products if p.barcode}
+    by_sku = {p.sku.strip().lower(): p for p in products if p.sku and p.sku.strip()}
+    by_name = {p.name.strip().lower(): p for p in products if p.name}
+
+    units_by_prod: dict[int, dict[str, ProductUnit]] = {}
+    for u in ProductUnit.objects.filter(shop=shop, is_active=True):
+        units_by_prod.setdefault(u.product_id, {})[u.name.strip().lower()] = u
+
+    seen_keys: set[tuple[int, int, int | None, Decimal]] = set()
+    results: list[dict] = []
+
+    for row_num, raw in parsed_rows:
+        errors: list[str] = []
+
+        raw_pl = sanitize_imported_text(raw.get('price_list_name', ''), max_length=100)
+        raw_sku = sanitize_imported_text(raw.get('product_sku', ''), max_length=64)
+        raw_barcode = sanitize_imported_text(raw.get('product_barcode', ''), max_length=100)
+        raw_name = sanitize_imported_text(raw.get('product_name', ''), max_length=255)
+        raw_unit = sanitize_imported_text(raw.get('unit_name', ''), max_length=60)
+
+        pl_obj = lists_by_lower.get(raw_pl.strip().lower()) if raw_pl else None
+        if not raw_pl:
+            errors.append('price_list_name is required.')
+        elif pl_obj is None:
+            errors.append(f"Price list '{raw_pl}' does not exist in your shop.")
+
+        product_obj = None
+        if raw_barcode:
+            product_obj = by_barcode.get(raw_barcode.strip())
+        if product_obj is None and raw_sku:
+            product_obj = by_sku.get(raw_sku.strip().lower())
+        if product_obj is None and raw_name:
+            product_obj = by_name.get(raw_name.strip().lower())
+
+        if product_obj is None:
+            errors.append('Matching active product not found in your shop by barcode, SKU, or name.')
+
+        unit_obj = None
+        if product_obj is not None and raw_unit:
+            cleaned_unit = raw_unit.strip().lower()
+            base_sym = (product_obj.unit_of_measure or 'pcs').strip().lower()
+            if cleaned_unit not in ('', 'base', base_sym):
+                unit_obj = units_by_prod.get(product_obj.id, {}).get(cleaned_unit)
+                if unit_obj is None:
+                    errors.append(
+                        f"Packaging unit '{raw_unit}' was not found on product '{product_obj.name}'."
+                    )
+
+        min_qty = Decimal('1.000')
+        try:
+            parsed_min = _parse_non_negative_decimal(
+                raw.get('min_qty', ''),
+                field_label='min_qty',
+                required=False,
+                default=Decimal('1.000'),
+                places='0.001',
+            )
+            if parsed_min is None or parsed_min <= Decimal('0.000'):
+                errors.append('min_qty must be greater than zero.')
+            else:
+                min_qty = parsed_min
+        except ValueError as exc:
+            errors.append(str(exc))
+
+        price = Decimal('0.00')
+        try:
+            parsed_price = _parse_non_negative_decimal(
+                raw.get('price', ''),
+                field_label='price',
+                required=True,
+                places='0.01',
+            )
+            price = parsed_price if parsed_price is not None else Decimal('0.00')
+        except ValueError as exc:
+            errors.append(str(exc))
+
+        if pl_obj is not None and product_obj is not None and not errors:
+            dup_key = (pl_obj.id, product_obj.id, unit_obj.id if unit_obj else None, min_qty)
+            if dup_key in seen_keys:
+                errors.append('Duplicate (price_list, product, unit, min_qty) row inside upload.')
+            seen_keys.add(dup_key)
+
+        results.append({
+            'row_number': row_num,
+            'status': 'ERROR' if errors else 'OK',
+            'message': ' '.join(errors) if errors else 'Ready to import.',
+            'raw': raw,
+            'clean': {
+                'price_list_id': pl_obj.id if pl_obj else None,
+                'price_list_name': pl_obj.name if pl_obj else raw_pl,
+                'product_id': product_obj.id if product_obj else None,
+                'product_name': product_obj.name if product_obj else raw_name,
+                'unit_id': unit_obj.id if unit_obj else None,
+                'unit_name': unit_obj.name if unit_obj else (product_obj.unit_of_measure if product_obj else ''),
+                'min_qty': f'{min_qty:.3f}',
+                'price': f'{price:.2f}',
+            },
+        })
+
+    return results
+
+
+def _commit_price_list_item_rows(*, shop, user, valid_rows: list[dict], **kwargs) -> int:
+    imported_count = 0
+    for item in valid_rows:
+        clean = item['clean']
+        min_qty = Decimal(clean['min_qty'])
+        price = Decimal(clean['price'])
+        unit_id = clean['unit_id']
+
+        lookup = {
+            'shop': shop,
+            'price_list_id': clean['price_list_id'],
+            'product_id': clean['product_id'],
+            'min_qty': min_qty,
+        }
+        if unit_id is None:
+            existing = PriceListItem.objects.filter(**lookup, unit__isnull=True).first()
+        else:
+            existing = PriceListItem.objects.filter(**lookup, unit_id=unit_id).first()
+
+        if existing:
+            existing.price = price
+            existing.save(update_fields=['price', 'updated_at'])
+        else:
+            PriceListItem.objects.create(
+                shop=shop,
+                price_list_id=clean['price_list_id'],
+                product_id=clean['product_id'],
+                unit_id=unit_id,
+                min_qty=min_qty,
+                price=price,
+            )
+        imported_count += 1
+
+    log_audit_event(
+        action='BULK_IMPORT_PRICE_LIST_ITEMS',
+        target_model='PriceListItem',
+        target_id=str(shop.public_id),
+        shop=shop,
+        actor=user,
+        after_state={'imported_count': imported_count},
+    )
+    return imported_count
+
+
 IMPORT_MODULE_SPECS: dict[str, dict] = {
     'products': {
         'columns': PRODUCT_COLUMNS,
@@ -826,6 +1013,16 @@ IMPORT_MODULE_SPECS: dict[str, dict] = {
         'allowed_roles': frozenset({'OWNER', 'MANAGER'}),
         'validator': _validate_supplier_rows,
         'committer': _commit_supplier_rows,
+    },
+    'price_list_items': {
+        'columns': PRICE_LIST_ITEM_COLUMNS,
+        'aliases': PRICE_LIST_ITEM_ALIASES,
+        'samples': PRICE_LIST_ITEM_SAMPLE_ROWS,
+        'filename_base': 'price_list_items_import_template',
+        'sheet_title': 'PriceListItems',
+        'allowed_roles': frozenset({'OWNER', 'MANAGER'}),
+        'validator': _validate_price_list_item_rows,
+        'committer': _commit_price_list_item_rows,
     },
 }
 

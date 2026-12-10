@@ -1,6 +1,14 @@
 import django_filters
 
-from .models import Customer, Invoice, PDCheque, RegisterShift, SalesReturn, StoreExpense
+from .models import (
+    Customer,
+    Invoice,
+    PDCheque,
+    PriceListItem,
+    RegisterShift,
+    SalesReturn,
+    StoreExpense,
+)
 
 
 class InvoiceFilter(django_filters.FilterSet):
@@ -88,3 +96,14 @@ class SalesReturnFilter(django_filters.FilterSet):
     class Meta:
         model = SalesReturn
         fields = ['refund_method', 'processed_by', 'invoice', 'date_from', 'date_to']
+
+
+class PriceListItemFilter(django_filters.FilterSet):
+    price_list = django_filters.NumberFilter(field_name='price_list_id')
+    price_list_public_id = django_filters.UUIDFilter(field_name='price_list__public_id')
+    product = django_filters.NumberFilter(field_name='product_id')
+    unit = django_filters.NumberFilter(field_name='unit_id')
+
+    class Meta:
+        model = PriceListItem
+        fields = ['price_list', 'price_list_public_id', 'product', 'unit']

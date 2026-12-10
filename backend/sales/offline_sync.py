@@ -19,18 +19,27 @@ from core.models import PosDevice, ShopSettings, User
 from core.pagination import StandardResultsSetPagination
 from core.permissions import HasActiveSubscription, HasPermission, IsShopOwnerOrManager
 from core.rbac import get_request_permissions
-from inventory.models import Product, ProductBatch, StockMovement
+from inventory.models import Product, ProductBatch, ProductUnit, StockMovement
 
-from .models import Customer, Invoice, InvoiceItem, SalesReturn
+from .models import Customer, Invoice, InvoiceItem, PriceList, PriceListItem, SalesReturn
 from .pos_helpers import (
     compute_invoice_tax,
     generate_next_invoice_number,
     resolve_active_open_shift,
 )
+from .pricing_service import (
+    check_qr_reference_reused_48h,
+    evaluate_below_cost_lines,
+    resolve_explicit_price_list,
+    resolve_line_price,
+    resolve_line_unit_and_qty,
+    resolve_payment_splits_and_qr,
+)
 
 MAX_OFFLINE_SYNC_BATCH_SIZE = 50
 CLOCK_SKEW_TOLERANCE_SECONDS = 72 * 3600
 PRICE_MISMATCH_TOLERANCE = Decimal('0.05')
+OFFLINE_BILL_PAYLOAD_VERSION = 2
 
 TAMPER_OR_POLICY_FLAGS = frozenset({
     'PRICE_MISMATCH',
@@ -39,6 +48,9 @@ TAMPER_OR_POLICY_FLAGS = frozenset({
     'CLOCK_SKEW',
     'CREDIT_LIMIT_EXCEEDED',
     'OFFLINE_CREDIT_DISABLED',
+    'QR_REFERENCE_REUSED',
+    'QR_REFERENCE_MISSING',
+    'BELOW_COST_SALE',
 })
 
 
@@ -67,13 +79,66 @@ def build_canonical_offline_payload(
     client_total: Decimal,
     customer_id: int | None,
     items: list[dict],
+    payload_version: int = 1,
+    price_list_id: str | int | None = None,
+    payment_reference: str = '',
+    qr_provider: str = '',
+    split_payments: dict | None = None,
 ) -> str:
     """
     Construct a deterministic canonical payload string matching the frontend
     Web Crypto SHA-256 input character-for-character.
+    Supports both v1 (legacy) and v2 (units + price list + QR + splits).
     """
+    if int(payload_version) >= 2:
+        sorted_items = sorted(
+            items,
+            key=lambda x: (
+                int(x['product_id']),
+                str(x.get('unit_id') or x.get('unit') or ''),
+            ),
+        )
+        formatted_items: list[str] = []
+        for item in sorted_items:
+            unit_part = str(item.get('unit_id') or item.get('unit') or '').strip()
+            qty_str = str(Decimal(item['quantity']).quantize(Decimal('0.001')))
+            raw_price = item['unit_price'] if item.get('unit_price') is not None else '0.00'
+            price_str = f"{Decimal(raw_price).quantize(Decimal('0.01')):.2f}"
+            formatted_items.append(
+                f"{int(item['product_id'])}:{unit_part}:{qty_str}:{price_str}"
+            )
+        items_part = ','.join(formatted_items)
+        customer_part = str(customer_id) if customer_id is not None else ''
+        price_list_part = str(price_list_id).strip() if price_list_id is not None else ''
+        pay_ref_part = (payment_reference or '').strip()
+        qr_prov_part = (qr_provider or '').strip().upper()
+        sp = split_payments if isinstance(split_payments, dict) else {}
+        split_part = ':'.join([
+            f"{Decimal(str(sp.get('cash') or '0.00')).quantize(Decimal('0.01')):.2f}",
+            f"{Decimal(str(sp.get('card') or '0.00')).quantize(Decimal('0.01')):.2f}",
+            f"{Decimal(str(sp.get('qr') or '0.00')).quantize(Decimal('0.01')):.2f}",
+        ])
+        return '|'.join([
+            'v2',
+            str(device_uuid).lower(),
+            device_code,
+            str(int(sequence_number)),
+            str(client_uuid).lower(),
+            client_created_at_iso,
+            payment_method,
+            f"{Decimal(discount).quantize(Decimal('0.01')):.2f}",
+            f"{Decimal(amount_paid).quantize(Decimal('0.01')):.2f}",
+            f"{Decimal(client_total).quantize(Decimal('0.01')):.2f}",
+            customer_part,
+            price_list_part,
+            pay_ref_part,
+            qr_prov_part,
+            split_part,
+            items_part,
+        ])
+
     sorted_items = sorted(items, key=lambda x: int(x['product_id']))
-    formatted_items: list[str] = []
+    formatted_items = []
     for item in sorted_items:
         qty_str = str(Decimal(item['quantity']).quantize(Decimal('0.001')))
         raw_price = item['unit_price'] if item.get('unit_price') is not None else '0.00'
@@ -137,6 +202,8 @@ def _deduct_stock_allowing_negative(shop, product: Product, quantity: Decimal) -
 
 class OfflineBillItemInputSerializer(serializers.Serializer):
     product_id = serializers.IntegerField(min_value=1, required=True)
+    unit_id = serializers.CharField(required=False, allow_null=True, allow_blank=True, default=None)
+    unit = serializers.CharField(required=False, allow_null=True, allow_blank=True, default=None)
     quantity = serializers.DecimalField(
         max_digits=12,
         decimal_places=3,
@@ -153,6 +220,7 @@ class OfflineBillItemInputSerializer(serializers.Serializer):
 
 
 class OfflineBillInputSerializer(serializers.Serializer):
+    payload_version = serializers.IntegerField(required=False, default=1, min_value=1, max_value=2)
     client_uuid = serializers.UUIDField(required=True)
     device_uuid = serializers.UUIDField(required=False, allow_null=True, default=None)
     sequence_number = serializers.IntegerField(min_value=1, required=True)
@@ -170,8 +238,27 @@ class OfflineBillInputSerializer(serializers.Serializer):
     )
     client_created_at = serializers.DateTimeField(required=True)
     payment_method = serializers.ChoiceField(
-        choices=['CASH', 'CARD', 'CREDIT', 'MIXED', 'CHEQUE'],
+        choices=['CASH', 'CARD', 'QR', 'CREDIT', 'MIXED', 'CHEQUE'],
         default='CASH',
+    )
+    payment_reference = serializers.CharField(max_length=40, required=False, allow_blank=True, default='')
+    qr_provider = serializers.CharField(max_length=16, required=False, allow_blank=True, default='')
+    confirmed_by_cashier = serializers.BooleanField(required=False, default=True)
+    price_list_id = serializers.CharField(required=False, allow_null=True, allow_blank=True, default=None)
+    split_payments = serializers.DictField(
+        child=serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0.00')),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    cash_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True, default=None, min_value=Decimal('0.00')
+    )
+    card_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True, default=None, min_value=Decimal('0.00')
+    )
+    qr_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True, default=None, min_value=Decimal('0.00')
     )
     discount = serializers.DecimalField(
         max_digits=12,
@@ -428,12 +515,7 @@ class OfflineSyncView(APIView):
                         }
 
                 # 3. Validate Products & Lock Inventory Rows
-                qty_by_product: dict[int, Decimal] = {}
-                for item in items_data:
-                    pid = item['product_id']
-                    qty_by_product[pid] = qty_by_product.get(pid, Decimal('0.000')) + item['quantity']
-
-                unique_pids = list(qty_by_product.keys())
+                unique_pids = list({item['product_id'] for item in items_data})
                 products = list(
                     Product.objects.select_for_update()
                     .filter(id__in=unique_pids, shop=shop, is_deleted=False)
@@ -445,6 +527,16 @@ class OfflineSyncView(APIView):
                         'detail': 'One or more products were not found in your shop.',
                     }
                 product_map = {p.id: p for p in products}
+
+                split_payments = data.get('split_payments')
+                if split_payments is None and any(
+                    data.get(k) is not None for k in ('cash_amount', 'card_amount', 'qr_amount')
+                ):
+                    split_payments = {
+                        'cash': data.get('cash_amount'),
+                        'card': data.get('card_amount'),
+                        'qr': data.get('qr_amount'),
+                    }
 
                 # 4. Quarantine Check: Offline Grant Expiration / Unauthorized Discount
                 if (
@@ -488,6 +580,8 @@ class OfflineSyncView(APIView):
                         },
                     )
 
+                payload_version = int(data.get('payload_version') or 1)
+                raw_price_list_id = data.get('price_list_id')
                 canonical_str = build_canonical_offline_payload(
                     device_uuid=str(resolved_device_uuid),
                     device_code=device_locked.device_code,
@@ -504,6 +598,11 @@ class OfflineSyncView(APIView):
                     ),
                     customer_id=customer.id if customer else None,
                     items=items_data,
+                    payload_version=payload_version,
+                    price_list_id=raw_price_list_id,
+                    payment_reference=data.get('payment_reference', ''),
+                    qr_provider=data.get('qr_provider', ''),
+                    split_payments=split_payments,
                 )
                 expected_hash = compute_chained_bill_hash(
                     device_locked.last_bill_hash,
@@ -525,30 +624,111 @@ class OfflineSyncView(APIView):
                     update_fields=['last_sequence_number', 'last_bill_hash', 'last_seen_at', 'updated_at']
                 )
 
-                # 7. Server-Side Authoritative Price, Discount & Tax Recalculation
+                # Resolve optional explicit price list safely (cashier cannot pick non-default without approval)
+                authorized_price_list = None
+                if raw_price_list_id is not None and str(raw_price_list_id).strip():
+                    try:
+                        candidate_pl, _ = resolve_explicit_price_list(
+                            shop=shop,
+                            actor=cashier,
+                            raw_price_list_ref=raw_price_list_id,
+                            shop_settings=shop_settings,
+                            strict_role=False,
+                        )
+                        if candidate_pl is not None:
+                            if (
+                                not candidate_pl.is_default
+                                and cashier.role not in (User.Role.OWNER, User.Role.MANAGER)
+                            ):
+                                flags.append('PRICE_MISMATCH')
+                                flag_details.append(
+                                    f"Cashier '{cashier.username}' selected non-default price list "
+                                    f"'{candidate_pl.name}' offline; ignored by server."
+                                )
+                            else:
+                                authorized_price_list = candidate_pl
+                    except ValidationError as exc:
+                        flags.append('PRICE_MISMATCH')
+                        flag_details.append(f'Invalid offline price list reference: {exc.detail}')
+
+                # 7. Server-Side Unit Conversion, Authoritative Pricing, Discount & Tax Recalculation
                 subtotal = Decimal('0.00')
+                base_qty_by_product: dict[int, Decimal] = {}
                 line_items_prepared = []
-                for product_id, qty in qty_by_product.items():
+                matched_price_lists: list[PriceList] = []
+
+                try:
+                    for item in items_data:
+                        product = product_map[item['product_id']]
+                        unit_info = resolve_line_unit_and_qty(
+                            shop,
+                            product,
+                            raw_unit_ref=item.get('unit_id') or item.get('unit'),
+                            qty=item['quantity'],
+                        )
+                        unit = unit_info['unit']
+                        qty_in_unit = unit_info['qty_in_unit']
+                        base_qty = unit_info['base_qty']
+                        base_qty_by_product[product.id] = (
+                            base_qty_by_product.get(product.id, Decimal('0.000')) + base_qty
+                        )
+
+                        price_res = resolve_line_price(
+                            shop,
+                            product,
+                            unit,
+                            qty_in_unit,
+                            customer,
+                            explicit_price_list=authorized_price_list,
+                        )
+                        server_unit_price = price_res['unit_price']
+                        if price_res['price_list'] is not None:
+                            matched_price_lists.append(price_res['price_list'])
+
+                        client_unit_price = item.get('unit_price')
+                        if (
+                            client_unit_price is not None
+                            and abs(Decimal(client_unit_price) - server_unit_price) > Decimal('0.01')
+                        ):
+                            flags.append('PRICE_MISMATCH')
+                            flag_details.append(
+                                f"Client unit price Rs. {client_unit_price:.2f} for '{product.name}' "
+                                f"differs from server Rs. {server_unit_price:.2f}."
+                            )
+
+                        line_total = (qty_in_unit * server_unit_price).quantize(
+                            Decimal('0.01'),
+                            rounding=ROUND_HALF_UP,
+                        )
+                        subtotal += line_total
+                        line_items_prepared.append({
+                            'product': product,
+                            'unit': unit,
+                            'unit_name_snapshot': unit_info['unit_name'],
+                            'unit_factor_snapshot': unit_info['factor'],
+                            'qty_in_unit': qty_in_unit,
+                            'quantity': base_qty,
+                            'base_qty': base_qty,
+                            'unit_price': server_unit_price,
+                            'cost_price_at_sale': product.cost_price,
+                            'line_total': line_total,
+                        })
+                except ValidationError as exc:
+                    return {
+                        'client_uuid': str(client_uuid),
+                        'status': 'REJECTED',
+                        'detail': 'Invalid packaging unit or integer-base quantity conversion.',
+                        'errors': exc.detail,
+                    }
+
+                for product_id, total_base_qty in base_qty_by_product.items():
                     product = product_map[product_id]
-                    went_negative = _deduct_stock_allowing_negative(shop, product, qty)
+                    went_negative = _deduct_stock_allowing_negative(shop, product, total_base_qty)
                     if went_negative:
                         flags.append('STOCK_CONFLICT')
                         flag_details.append(
                             f"'{product.name}' went negative ({product.stock_quantity}) during offline sale."
                         )
-
-                    line_total = (product.selling_price * qty).quantize(
-                        Decimal('0.01'),
-                        rounding=ROUND_HALF_UP,
-                    )
-                    subtotal += line_total
-                    line_items_prepared.append({
-                        'product': product,
-                        'quantity': qty,
-                        'unit_price': product.selling_price,
-                        'cost_price_at_sale': product.cost_price,
-                        'line_total': line_total,
-                    })
 
                 effective_discount = min(client_discount, subtotal)
                 if effective_discount > Decimal('0.00') and 'sales.apply_discount' not in user_perms:
@@ -566,6 +746,29 @@ class OfflineSyncView(APIView):
                         )
                         effective_discount = max_allowed_discount
 
+                below_cost_policy = (
+                    shop_settings.block_sale_below_cost
+                    if shop_settings
+                    else ShopSettings.BelowCostPolicy.OFF
+                )
+                below_cost_findings = evaluate_below_cost_lines(
+                    line_items=line_items_prepared,
+                    subtotal=subtotal,
+                    discount=effective_discount,
+                    include_cost_values='inventory.view_cost_price' in user_perms,
+                )
+                below_cost_warning = False
+                if below_cost_findings:
+                    if below_cost_policy == ShopSettings.BelowCostPolicy.WARN:
+                        below_cost_warning = True
+                    elif below_cost_policy == ShopSettings.BelowCostPolicy.BLOCK:
+                        below_cost_warning = True
+                        if cashier.role not in (User.Role.OWNER, User.Role.MANAGER):
+                            flags.append('BELOW_COST_SALE')
+                            flag_details.append(
+                                'Offline bill sold item(s) below cost while BLOCK policy is active.'
+                            )
+
                 taxable_base = max(Decimal('0.00'), subtotal - effective_discount)
                 tax_mode, tax_rate_pct, tax_label, tax_amount, server_total = compute_invoice_tax(
                     shop_settings,
@@ -582,20 +785,54 @@ class OfflineSyncView(APIView):
                         f'server total Rs. {server_total:.2f}.'
                     )
 
-                # 8. Payment, Credit & PD Cheque Settlement Rules
+                # 8. Payment, QR, Split & Credit Settlement Rules
                 saved_payment_method = (
                     Invoice.PaymentMethod.CREDIT
                     if raw_payment_method == 'CHEQUE'
                     else raw_payment_method
                 )
-                amount_paid = client_amount_paid
+                effective_amount_paid = client_amount_paid
                 if (
-                    raw_payment_method in (Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.CARD)
-                    and amount_paid == Decimal('0.00')
+                    raw_payment_method in (
+                        Invoice.PaymentMethod.CASH,
+                        Invoice.PaymentMethod.CARD,
+                        Invoice.PaymentMethod.QR,
+                    )
+                    and effective_amount_paid == Decimal('0.00')
                     and server_total > Decimal('0.00')
                     and client_reported_total is None
                 ):
-                    amount_paid = server_total
+                    effective_amount_paid = server_total
+
+                payment_info = resolve_payment_splits_and_qr(
+                    shop_settings=shop_settings,
+                    payment_method=saved_payment_method,
+                    amount_paid=effective_amount_paid,
+                    total_amount=server_total,
+                    exchange_credit_applied=Decimal('0.00'),
+                    split_payments=split_payments,
+                    payment_reference=data.get('payment_reference', ''),
+                    qr_provider=data.get('qr_provider', ''),
+                    confirmed_by_cashier=data.get('confirmed_by_cashier', True),
+                    strict=False,
+                )
+                amount_paid = payment_info['amount_paid']
+                flags.extend(payment_info['flags'])
+                flag_details.extend(payment_info['flag_details'])
+
+                qr_reused_match = None
+                if payment_info['uses_qr'] and payment_info['payment_reference']:
+                    qr_reused_match = check_qr_reference_reused_48h(
+                        shop,
+                        payment_info['payment_reference'],
+                        reference_time=server_now,
+                    )
+                    if qr_reused_match is not None:
+                        flags.append('QR_REFERENCE_REUSED')
+                        flag_details.append(
+                            f"Offline QR reference '{payment_info['payment_reference']}' was already used on "
+                            f"invoice {qr_reused_match.invoice_number} within 48 hours."
+                        )
 
                 credit_amount = max(Decimal('0.00'), server_total - amount_paid)
                 is_credit_sale = raw_payment_method in ('CREDIT', 'CHEQUE') or credit_amount > Decimal('0.00')
@@ -652,6 +889,11 @@ class OfflineSyncView(APIView):
                 if raw_payment_method == 'CHEQUE':
                     notes = f"[Offline Payment: CHEQUE] {notes}".strip()
 
+                resolved_header_pl = (
+                    authorized_price_list
+                    or (matched_price_lists[0] if matched_price_lists else None)
+                )
+
                 invoice_number = generate_next_invoice_number(shop)
                 invoice = Invoice.objects.create(
                     shop=shop,
@@ -669,7 +911,15 @@ class OfflineSyncView(APIView):
                     total_amount=server_total,
                     payment_method=saved_payment_method,
                     amount_paid=amount_paid,
+                    cash_paid_amount=payment_info['cash_paid_amount'],
+                    card_paid_amount=payment_info['card_paid_amount'],
+                    qr_paid_amount=payment_info['qr_paid_amount'],
+                    payment_reference=payment_info['payment_reference'],
+                    qr_provider=payment_info['qr_provider'],
+                    confirmed_by_cashier=payment_info['confirmed_by_cashier'],
                     credit_amount=credit_amount,
+                    price_list_used=resolved_header_pl,
+                    below_cost_warning=below_cost_warning,
                     notes=notes,
                     idempotency_key=str(client_uuid),
                     client_uuid=client_uuid,
@@ -684,11 +934,30 @@ class OfflineSyncView(APIView):
                     sync_flag_details='\n'.join(flag_details),
                 )
 
+                if qr_reused_match is not None:
+                    log_audit_event(
+                        action='QR_REFERENCE_REUSED',
+                        target_model='Invoice',
+                        target_id=str(invoice.public_id),
+                        shop=shop,
+                        actor=cashier,
+                        after_state={
+                            'invoice_number': invoice.invoice_number,
+                            'payment_reference': payment_info['payment_reference'],
+                            'previous_invoice_number': qr_reused_match.invoice_number,
+                            'is_offline_synced': True,
+                        },
+                    )
+
                 for line in line_items_prepared:
                     InvoiceItem.objects.create(
                         shop=shop,
                         invoice=invoice,
                         product=line['product'],
+                        unit=line['unit'],
+                        unit_name_snapshot=line['unit_name_snapshot'],
+                        unit_factor_snapshot=line['unit_factor_snapshot'],
+                        qty_in_unit=line['qty_in_unit'],
                         quantity=line['quantity'],
                         unit_price=line['unit_price'],
                         cost_price_at_sale=line['cost_price_at_sale'],
@@ -780,9 +1049,11 @@ class OfflineSyncReviewQueueView(APIView):
                 'offline_device',
                 'sync_resolved_by',
                 'voided_by',
+                'price_list_used',
+                'price_override_approved_by',
             )
             .prefetch_related(
-                'items__product',
+                Prefetch('items', queryset=InvoiceItem.objects.select_related('product', 'unit')),
                 Prefetch(
                     'returns',
                     queryset=SalesReturn.objects.select_related(
@@ -865,5 +1136,174 @@ class OfflineSyncResolveView(APIView):
 
         return Response(
             InvoiceSerializer(invoice, context={'request': request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class OfflineCatalogView(APIView):
+    """
+    Lightweight Offline POS Catalog Sync Endpoint (`GET /api/sales/offline-catalog/`).
+    - Includes products with active packaging units & unit barcodes (for scanner lookup offline).
+    - NEVER exposes `cost_price`.
+    - Includes shop default PriceList and customer-assigned PriceLists ONLY when `price_lists_enabled=True`.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, HasPermission]
+    required_permission = 'sales.pos_checkout'
+
+    def get(self, request):
+        shop = request.user.shop
+        shop_settings = ShopSettings.objects.filter(shop_id=shop.id).first()
+        price_lists_enabled = bool(shop_settings and shop_settings.price_lists_enabled)
+        multi_unit_enabled = bool(shop_settings and shop_settings.multi_unit_enabled)
+        qr_payments_enabled = bool(shop_settings.qr_payments_enabled) if shop_settings else True
+        require_qr_reference = bool(shop_settings.require_qr_reference) if shop_settings else True
+        allow_offline_credit = bool(shop_settings and shop_settings.allow_offline_credit_sales)
+
+        products_qs = (
+            Product.objects.filter(shop=shop, is_deleted=False)
+            .select_related('category')
+            .prefetch_related(
+                Prefetch(
+                    'units',
+                    queryset=ProductUnit.objects.filter(is_active=True).order_by('sort_order', 'name', 'id'),
+                )
+            )
+            .order_by('name')
+        )
+
+        products_payload = []
+        for p in products_qs:
+            unit_rows = []
+            unit_barcodes = []
+            for u in p.units.all():
+                if u.barcode:
+                    unit_barcodes.append(u.barcode)
+                unit_rows.append({
+                    'id': u.id,
+                    'public_id': str(u.public_id),
+                    'name': u.name,
+                    'conversion_factor': f'{u.conversion_factor:.3f}',
+                    'barcode': u.barcode,
+                    'selling_price': f'{u.selling_price:.2f}' if u.selling_price is not None else None,
+                    'effective_selling_price': f'{u.effective_selling_price:.2f}',
+                    'sort_order': u.sort_order,
+                })
+            products_payload.append({
+                'id': p.id,
+                'public_id': str(p.public_id),
+                'name': p.name,
+                'barcode': p.barcode,
+                'sku': p.sku or '',
+                'unit_of_measure': p.unit_of_measure or 'pcs',
+                'selling_price': f'{p.selling_price:.2f}',
+                'stock_quantity': f'{p.stock_quantity:.3f}',
+                'category': p.category_id,
+                'category_name': p.category.name if p.category else None,
+                'units': unit_rows,
+                'unit_barcodes': unit_barcodes,
+            })
+
+        default_price_list_payload = None
+        customer_price_lists_payload = []
+        customers_payload = []
+
+        if price_lists_enabled:
+            default_pl = (
+                PriceList.objects.filter(shop=shop, is_active=True, is_default=True)
+                .prefetch_related(
+                    Prefetch(
+                        'items',
+                        queryset=PriceListItem.objects.select_related('product', 'unit').filter(
+                            product__is_deleted=False
+                        ),
+                    )
+                )
+                .first()
+            )
+            if default_pl is not None:
+                default_price_list_payload = {
+                    'id': default_pl.id,
+                    'public_id': str(default_pl.public_id),
+                    'name': default_pl.name,
+                    'kind': default_pl.kind,
+                    'items': [
+                        {
+                            'product_id': it.product_id,
+                            'unit_id': it.unit_id,
+                            'min_qty': f'{it.min_qty:.3f}',
+                            'price': f'{it.price:.2f}',
+                        }
+                        for it in default_pl.items.all()
+                    ],
+                }
+
+            customer_pl_ids = set(
+                Customer.objects.filter(
+                    shop=shop,
+                    is_deleted=False,
+                    price_list__isnull=False,
+                    price_list__is_active=True,
+                ).values_list('price_list_id', flat=True)
+            )
+            if customer_pl_ids:
+                cust_pls = PriceList.objects.filter(
+                    shop=shop,
+                    is_active=True,
+                    id__in=customer_pl_ids,
+                ).prefetch_related(
+                    Prefetch(
+                        'items',
+                        queryset=PriceListItem.objects.select_related('product', 'unit').filter(
+                            product__is_deleted=False
+                        ),
+                    )
+                )
+                for pl in cust_pls:
+                    customer_price_lists_payload.append({
+                        'id': pl.id,
+                        'public_id': str(pl.public_id),
+                        'name': pl.name,
+                        'kind': pl.kind,
+                        'items': [
+                            {
+                                'product_id': it.product_id,
+                                'unit_id': it.unit_id,
+                                'min_qty': f'{it.min_qty:.3f}',
+                                'price': f'{it.price:.2f}',
+                            }
+                            for it in pl.items.all()
+                        ],
+                    })
+
+        if (shop.enable_credit_module and allow_offline_credit) or price_lists_enabled:
+            cust_qs = Customer.objects.filter(shop=shop, is_deleted=False).order_by('name')
+            for c in cust_qs:
+                entry = {
+                    'id': c.id,
+                    'public_id': str(c.public_id),
+                    'name': c.name,
+                    'phone': c.phone or '',
+                    'price_list_id': c.price_list_id if price_lists_enabled else None,
+                }
+                if shop.enable_credit_module and allow_offline_credit:
+                    entry['total_credit_balance'] = f'{c.total_credit_balance:.2f}'
+                    entry['credit_limit'] = f'{c.credit_limit:.2f}' if c.credit_limit is not None else None
+                customers_payload.append(entry)
+
+        return Response(
+            {
+                'shop_public_id': str(shop.public_id),
+                'catalog_version': 2,
+                'payload_version': OFFLINE_BILL_PAYLOAD_VERSION,
+                'multi_unit_enabled': multi_unit_enabled,
+                'price_lists_enabled': price_lists_enabled,
+                'qr_payments_enabled': qr_payments_enabled,
+                'require_qr_reference': require_qr_reference,
+                'products': products_payload,
+                'default_price_list': default_price_list_payload,
+                'customer_price_lists': customer_price_lists_payload,
+                'customers': customers_payload,
+            },
             status=status.HTTP_200_OK,
         )

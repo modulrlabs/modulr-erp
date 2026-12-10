@@ -14,6 +14,7 @@ import {
   Minus,
   Plus,
   Printer,
+  QrCode,
   RotateCcw,
   Search,
   Trash2,
@@ -103,6 +104,8 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
     return init;
   });
   const [refundMethod, setRefundMethod] = useState<ReturnMethod>('CASH');
+  const [qrReference, setQrReference] = useState('');
+  const [returnInBaseMode, setReturnInBaseMode] = useState<Record<number, boolean>>({});
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -117,7 +120,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
   const [exchangeResults, setExchangeResults] = useState<Product[]>([]);
   const [isSearchingExchange, setIsSearchingExchange] = useState(false);
   const [exchangeCart, setExchangeCart] = useState<ExchangeCartLine[]>([]);
-  const [exchangePayMethod, setExchangePayMethod] = useState<'CASH' | 'CARD'>('CASH');
+  const [exchangePayMethod, setExchangePayMethod] = useState<'CASH' | 'CARD' | 'QR'>('CASH');
 
   useEffect(() => {
     if (refundMethod !== 'EXCHANGE' || !exchangeSearch.trim()) {
@@ -165,18 +168,24 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
     for (const item of invoice.items) {
       const reqQty = parseQuantity(quantities[item.id] ?? '0');
       if (reqQty.gt(0)) {
-        const soldQty = parseQuantity(item.quantity);
-        if (soldQty.gt(0)) {
+        const useBase = Boolean(returnInBaseMode[item.id]);
+        const factor =
+          !useBase && item.unit && item.unit_factor_snapshot
+            ? parseQuantity(item.unit_factor_snapshot)
+            : new Decimal(1);
+        const reqBaseQty = reqQty.times(factor);
+        const soldBaseQty = parseQuantity(item.quantity);
+        if (soldBaseQty.gt(0)) {
           const lineRefund = parseMoney(item.line_total)
             .times(discountRatio)
-            .times(reqQty.div(soldQty))
+            .times(reqBaseQty.div(soldBaseQty))
             .toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
           total = total.plus(lineRefund);
         }
       }
     }
-    return total;
-  }, [invoice.items, quantities, discountRatio]);
+    return total.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  }, [invoice.items, quantities, returnInBaseMode, discountRatio]);
 
   const exchangeTotalDec = useMemo(() => {
     let subtotal = new Decimal(0);
@@ -261,21 +270,31 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
     for (const item of invoice.items) {
       const reqQty = parseQuantity(quantities[item.id] ?? '0');
       const returnedSoFar = returnedByItemId[item.id] ?? new Decimal(0);
-      const remainingQty = parseQuantity(item.quantity).minus(returnedSoFar);
+      const remainingBaseQty = parseQuantity(item.quantity).minus(returnedSoFar);
+      const useBase = Boolean(returnInBaseMode[item.id]);
+      const factor =
+        !useBase && item.unit && item.unit_factor_snapshot
+          ? parseQuantity(item.unit_factor_snapshot)
+          : new Decimal(1);
+      const reqBaseQty = reqQty.times(factor);
 
       if (reqQty.isNegative()) {
         setFormError(`Return quantity for "${item.product_name}" cannot be negative.`);
         return;
       }
-      if (reqQty.gt(remainingQty)) {
+      if (reqBaseQty.gt(remainingBaseQty)) {
+        const maxInChosenUnit = factor.gt(0)
+          ? remainingBaseQty.div(factor).toDecimalPlaces(3, Decimal.ROUND_DOWN)
+          : remainingBaseQty;
         setFormError(
-          `Return quantity for "${item.product_name}" exceeds remaining returnable quantity (${formatQuantityFixed(remainingQty)}).`
+          `Return quantity for "${item.product_name}" exceeds remaining returnable quantity (${formatQuantityFixed(maxInChosenUnit)}).`
         );
         return;
       }
       if (reqQty.gt(0)) {
         itemsPayload.push({
           invoice_item_id: item.id,
+          ...(!useBase && item.unit ? { unit_id: item.unit } : {}),
           return_qty: formatQuantityFixed(reqQty),
           condition: conditions[item.id] ?? 'RESTOCK',
         });
@@ -324,6 +343,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
     const payload: Stage9SalesReturnPayload = {
       original_invoice: invoice.public_id,
       refund_method: refundMethod,
+      ...(refundMethod === 'QR' && qrReference.trim() ? { qr_reference: qrReference.trim() } : {}),
       reason: reason.trim(),
       items: itemsPayload,
       ...(needsApproval
@@ -459,10 +479,24 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
             </h4>
             {invoice.items.map((item) => {
               const returnedSoFar = returnedByItemId[item.id] ?? new Decimal(0);
-              const remainingQty = parseQuantity(item.quantity).minus(returnedSoFar);
-              const disabled = remainingQty.lte(0);
+              const remainingBaseQty = parseQuantity(item.quantity).minus(returnedSoFar);
+              const disabled = remainingBaseQty.lte(0);
               const cond = conditions[item.id] ?? 'RESTOCK';
-              const netUnitRefund = parseMoney(item.unit_price).times(discountRatio);
+              const hasPackUnit = Boolean(item.unit && item.unit_factor_snapshot && parseQuantity(item.unit_factor_snapshot).gt(1));
+              const useBase = Boolean(returnInBaseMode[item.id]);
+              const factor = hasPackUnit && !useBase
+                ? parseQuantity(item.unit_factor_snapshot!)
+                : new Decimal(1);
+              const remainingInUnit = factor.gt(0)
+                ? remainingBaseQty.div(factor).toDecimalPlaces(3, Decimal.ROUND_DOWN)
+                : remainingBaseQty;
+              const soldInUnitDisplay = hasPackUnit && item.qty_in_unit
+                ? `${formatQuantityFixed(item.qty_in_unit)} ${item.unit_name_snapshot}`
+                : formatQuantityFixed(item.quantity);
+              const baseNetUnitRefund = parseMoney(item.line_total)
+                .times(discountRatio)
+                .div(parseQuantity(item.quantity).gt(0) ? parseQuantity(item.quantity) : 1);
+              const unitNetRefund = baseNetUnitRefund.times(factor).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 
               return (
                 <div
@@ -473,15 +507,41 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                     <div className="min-w-0">
                       <p className="font-bold text-slate-900 truncate">{item.product_name}</p>
                       <p className="text-[11px] text-slate-500">
-                        Sold: {formatQuantityFixed(item.quantity)} • Returnable:{' '}
+                        Sold: {soldInUnitDisplay} • Returnable:{' '}
                         <span className="font-bold text-slate-700">
-                          {formatQuantityFixed(remainingQty)}
+                          {formatQuantityFixed(remainingInUnit)} {hasPackUnit && !useBase ? item.unit_name_snapshot : 'base'}
                         </span>{' '}
                         • Net Refund Unit:{' '}
                         <span className="font-semibold text-indigo-700">
-                          {formatLKR(netUnitRefund)}
+                          {formatLKR(unitNetRefund)}
                         </span>
                       </p>
+                      {hasPackUnit && !disabled && (
+                        <div className="mt-1.5 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[10px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReturnInBaseMode((prev) => ({ ...prev, [item.id]: false }))
+                            }
+                            className={`px-2 py-1 rounded-md cursor-pointer ${
+                              !useBase ? 'bg-indigo-600 text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            In {item.unit_name_snapshot}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReturnInBaseMode((prev) => ({ ...prev, [item.id]: true }))
+                            }
+                            className={`px-2 py-1 rounded-md cursor-pointer ${
+                              useBase ? 'bg-indigo-600 text-white' : 'text-slate-600'
+                            }`}
+                          >
+                            Loose Base Units
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -491,7 +551,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                         onClick={() =>
                           setQuantities((prev) => ({
                             ...prev,
-                            [item.id]: formatQuantityFixed(remainingQty),
+                            [item.id]: formatQuantityFixed(remainingInUnit),
                           }))
                         }
                         className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
@@ -502,7 +562,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                         type="number"
                         step="0.001"
                         min="0"
-                        max={formatQuantityFixed(remainingQty)}
+                        max={formatQuantityFixed(remainingInUnit)}
                         disabled={disabled}
                         aria-label={`Return quantity for ${item.product_name}`}
                         value={quantities[item.id] ?? '0.000'}
@@ -555,7 +615,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
               2. Refund / Exchange Method
             </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button
                 type="button"
                 onClick={() => setRefundMethod('CASH')}
@@ -568,6 +628,21 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                 <Banknote className="h-4 w-4" />
                 <span>Cash Refund</span>
               </button>
+
+              {(shop?.qr_payments_enabled ?? true) && (
+                <button
+                  type="button"
+                  onClick={() => setRefundMethod('QR')}
+                  className={`min-h-[44px] flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
+                    refundMethod === 'QR'
+                      ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>QR / Bank</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -601,6 +676,21 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                 <span>Item Exchange</span>
               </button>
             </div>
+            {refundMethod === 'QR' && (
+              <div className="pt-1">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  QR Refund Transfer Reference (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={qrReference}
+                  onChange={(e) => setQrReference(e.target.value)}
+                  placeholder="Bank transfer or QR reversal reference"
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
+                />
+              </div>
+            )}
           </div>
 
           {/* 3. Item Exchange Replacement Picker */}
@@ -738,7 +828,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                 {netExchangeDiff.gt(0) && (
                   <div className="pt-2 flex items-center gap-2">
                     <span className="text-[11px] font-semibold text-slate-600">Collect via:</span>
-                    {(['CASH', 'CARD'] as const).map((pm) => (
+                    {(['CASH', 'CARD', 'QR'] as const).map((pm) => (
                       <button
                         key={pm}
                         type="button"

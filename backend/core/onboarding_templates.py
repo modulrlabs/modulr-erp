@@ -98,7 +98,13 @@ BUSINESS_TEMPLATES: dict[str, dict] = {
             "enable_credit_module": True,
             "enable_batch_expiry": True,
             "require_pos_shift": True,
+            "multi_unit_enabled": True,
         },
+        "sample_packaging_units": [
+            {"sku": "SMP-GR-001", "name": "100g", "conversion_factor": "0.100"},
+            {"sku": "SMP-GR-001", "name": "25kg Bag", "conversion_factor": "25.000"},
+            {"sku": "SMP-GR-005", "name": "Dozen", "conversion_factor": "12.000"},
+        ],
         "receipt_footer": DEFAULT_RECEIPT_FOOTER,
         "sample_products": [
             _p("Samba Rice (Bulk)", "Rice & Grains", "kg", "SMP-GR-001", "215.00", "245.00", "25.000", "100.000"),
@@ -179,7 +185,13 @@ BUSINESS_TEMPLATES: dict[str, dict] = {
             "enable_credit_module": False,
             "enable_batch_expiry": True,
             "require_pos_shift": True,
+            "multi_unit_enabled": True,
         },
+        "sample_packaging_units": [
+            {"sku": "SMP-FV-001", "name": "100g", "conversion_factor": "0.100"},
+            {"sku": "SMP-FV-002", "name": "Box", "conversion_factor": "10.000"},
+            {"sku": "SMP-FV-006", "name": "Dozen", "conversion_factor": "12.000"},
+        ],
         "receipt_footer": "නැවුම් පළතුරු සහ එළවළු • ස්තූතියි! / Fresh Produce — Thank you!",
         "sample_products": [
             _p(
@@ -756,7 +768,13 @@ BUSINESS_TEMPLATES: dict[str, dict] = {
             "enable_credit_module": True,
             "enable_batch_expiry": False,
             "require_pos_shift": True,
+            "multi_unit_enabled": True,
+            "price_lists_enabled": True,
         },
+        "sample_packaging_units": [
+            {"sku": "SMP-HW-003", "name": "50kg Bag", "conversion_factor": "50.000"},
+            {"sku": "SMP-HW-004", "name": "Box", "conversion_factor": "12.000"},
+        ],
         "receipt_footer": DEFAULT_RECEIPT_FOOTER,
         "sample_products": [
             _p(
@@ -847,7 +865,13 @@ BUSINESS_TEMPLATES: dict[str, dict] = {
             "enable_credit_module": True,
             "enable_batch_expiry": False,
             "require_pos_shift": True,
+            "multi_unit_enabled": True,
+            "price_lists_enabled": True,
         },
+        "sample_packaging_units": [
+            {"sku": "SMP-SP-001", "name": "Box", "conversion_factor": "12.000"},
+            {"sku": "SMP-SP-004", "name": "Dozen", "conversion_factor": "12.000"},
+        ],
         "receipt_footer": "මෝටර් රථ අමතර කොටස් • ස්තූතියි! / Genuine Auto Spares — Thank you!",
         "sample_products": [
             _p(
@@ -921,7 +945,13 @@ BUSINESS_TEMPLATES: dict[str, dict] = {
             "enable_credit_module": True,
             "enable_batch_expiry": True,
             "require_pos_shift": False,
+            "multi_unit_enabled": True,
+            "price_lists_enabled": True,
         },
+        "sample_packaging_units": [
+            {"sku": "SMP-AG-001", "name": "50kg Bag", "conversion_factor": "10.000"},
+            {"sku": "SMP-AG-002", "name": "Box", "conversion_factor": "12.000"},
+        ],
         "receipt_footer": DEFAULT_RECEIPT_FOOTER,
         "sample_products": [
             _p(

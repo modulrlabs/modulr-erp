@@ -27,6 +27,7 @@ ACTIVE_PERMISSION_DESCRIPTIONS: dict[str, str] = {
     'sales.view_own_invoices': 'View only invoices created by the current user',
     'sales.void_invoice': 'Void finalized invoices and restore stock/credit',
     'sales.return_invoice': 'Process partial or full sales returns / credit notes',
+    'sales.manage_price_lists': 'Create, edit, import, and delete store price lists',
     # Inventory
     'inventory.view_products': 'View products, categories, and selling prices',
     'inventory.manage_products': 'Create, edit, and delete products and categories',
@@ -119,6 +120,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         'sales.view_all_invoices',
         'sales.void_invoice',
         'sales.return_invoice',
+        'sales.manage_price_lists',
         'inventory.view_products',
         'inventory.adjust_stock',
         'credit.lookup_customers',

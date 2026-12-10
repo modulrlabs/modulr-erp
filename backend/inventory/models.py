@@ -1,10 +1,54 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models
 
 from core.models import ShopAwareModel, SoftDeleteModelMixin, User
 
 from .utils import format_internal_ean13
+
+INTEGER_ONLY_UOM_SYMBOLS: frozenset[str] = frozenset({
+    'pcs',
+    'piece',
+    'pieces',
+    'unit',
+    'units',
+    'bottle',
+    'pack',
+    'box',
+    'bag',
+    'set',
+    'pair',
+    'bundle',
+    'carton',
+    'dozen',
+    'can',
+    'tin',
+    'jar',
+})
+
+
+def is_base_unit_integer_only(product: 'Product') -> bool:
+    """
+    Returns True if the product's base unit of measure forbids fractional quantities
+    (e.g., pcs, bottle, pack). Checks shop UnitOfMeasure records first, falling back
+    to known integer-only UoM symbols.
+    """
+    symbol = (getattr(product, 'unit_of_measure', '') or 'pcs').strip()
+    if not symbol:
+        return True
+    uom = (
+        UnitOfMeasure.objects.filter(
+            shop_id=product.shop_id,
+            is_deleted=False,
+            symbol__iexact=symbol,
+        )
+        .only('allow_decimal')
+        .first()
+    )
+    if uom is not None:
+        return not bool(uom.allow_decimal)
+    return symbol.lower() in INTEGER_ONLY_UOM_SYMBOLS
 
 
 class UnitOfMeasure(SoftDeleteModelMixin, ShopAwareModel):
@@ -179,7 +223,8 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         exclude_product_id: int | None = None,
     ) -> str:
         """
-        Generates a shop-unique 13-digit internal EAN-13 barcode ('20' prefix).
+        Generates a shop-unique 13-digit internal EAN-13 barcode ('20' prefix),
+        checking both active Product rows and active ProductUnit rows.
         """
         seq = max(1, int(seed_seq))
         for offset in range(1000):
@@ -187,7 +232,12 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
             qs = cls.objects.filter(shop_id=shop_id, is_deleted=False, barcode=candidate)
             if exclude_product_id is not None:
                 qs = qs.exclude(pk=exclude_product_id)
-            if not qs.exists():
+            unit_exists = ProductUnit.objects.filter(
+                shop_id=shop_id,
+                is_active=True,
+                barcode=candidate,
+            ).exists()
+            if not qs.exists() and not unit_exists:
                 return candidate
         raise RuntimeError("Unable to allocate a unique internal EAN-13 barcode.")
 
@@ -198,6 +248,16 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         if should_check_barcode:
             cleaned = (self.barcode or '').strip()
             self.barcode = cleaned or None
+
+            if self.barcode is not None and not self.is_deleted and self.shop_id:
+                if ProductUnit.objects.filter(
+                    shop_id=self.shop_id,
+                    is_active=True,
+                    barcode=self.barcode,
+                ).exists():
+                    raise DjangoValidationError(
+                        {'barcode': f"Barcode '{self.barcode}' is already assigned to a product packaging unit."}
+                    )
 
             if self.barcode is None:
                 if self.pk is None:
@@ -219,6 +279,174 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
                 )
 
         super().save(*args, **kwargs)
+
+    def clean(self):
+        super().clean()
+        cleaned_barcode = (self.barcode or '').strip() or None
+        if cleaned_barcode and not self.is_deleted and self.shop_id:
+            if ProductUnit.objects.filter(
+                shop_id=self.shop_id,
+                is_active=True,
+                barcode=cleaned_barcode,
+            ).exists():
+                raise DjangoValidationError(
+                    {'barcode': f"Barcode '{cleaned_barcode}' is already assigned to a product packaging unit."}
+                )
+
+
+class ProductUnit(ShopAwareModel):
+    """
+    Alternative selling/receiving packaging unit over a Product's BASE unit_of_measure
+    (e.g. Box = 12 pcs, Dozen = 12 pcs, 100g = 0.100 kg, 50kg Bag = 50 kg).
+    Inventory stock & cost_price are ALWAYS tracked in the product's BASE unit.
+    """
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name='units',
+        help_text="Base product this packaging unit sells or receives.",
+    )
+    name = models.CharField(
+        max_length=60,
+        help_text="Display packaging unit name (e.g. Box, Dozen, Carton, 50kg Bag, 100g).",
+    )
+    conversion_factor = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        help_text="Number of product BASE units contained in 1 of this unit (must be > 0).",
+    )
+    # null=True allows multiple barcode-less packaging units without colliding on shop+barcode
+    barcode = models.CharField(  # noqa: DJ001
+        max_length=100,
+        blank=True,
+        null=True,
+        db_index=True,
+        help_text="Optional unit-specific barcode; unique across products and units within the shop.",
+    )
+    selling_price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Optional explicit unit selling price; if blank, derived as base selling_price * conversion_factor.",
+    )
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = 'Product Unit'
+        verbose_name_plural = 'Product Units'
+        ordering = ['sort_order', 'name', 'id']
+        indexes = [
+            models.Index(
+                fields=['shop', 'product', 'is_active', 'sort_order'],
+                name='inv_unit_shop_prod_act_idx',
+            ),
+            models.Index(
+                fields=['shop', 'is_active', 'barcode'],
+                name='inv_unit_shop_act_barc_idx',
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'product', 'name'],
+                name='uniq_shop_product_unit_name',
+            ),
+            models.UniqueConstraint(
+                fields=['shop', 'barcode'],
+                condition=models.Q(is_active=True, barcode__isnull=False),
+                name='uniq_active_product_unit_barcode_per_shop',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.product.name} - {self.name} (x{self.conversion_factor})"
+
+    def save(self, *args, **kwargs):
+        if not self.shop_id and self.product_id:
+            self.shop_id = self.product.shop_id
+        self.clean()
+        super().save(*args, **kwargs)
+
+    def clean(self):
+        super().clean()
+        self.name = (self.name or '').strip()
+        if not self.name:
+            raise DjangoValidationError({'name': 'Unit name is required.'})
+
+        cleaned_barcode = (self.barcode or '').strip()
+        self.barcode = cleaned_barcode or None
+
+        if self.conversion_factor is None or self.conversion_factor <= Decimal('0.000'):
+            raise DjangoValidationError(
+                {'conversion_factor': 'Conversion factor must be greater than zero.'}
+            )
+
+        if self.selling_price is not None and self.selling_price < Decimal('0.00'):
+            raise DjangoValidationError({'selling_price': 'Selling price cannot be negative.'})
+
+        if self.product_id:
+            if not self.shop_id:
+                self.shop_id = self.product.shop_id
+            elif self.shop_id != self.product.shop_id:
+                raise DjangoValidationError({'product': 'Product belongs to a different shop.'})
+
+            if is_base_unit_integer_only(self.product) and (
+                self.conversion_factor % Decimal('1') != Decimal('0')
+            ):
+                raise DjangoValidationError({
+                    'conversion_factor': (
+                        f"Conversion factor ({self.conversion_factor}) would produce fractional base "
+                        f"quantities for integer-only unit '{self.product.unit_of_measure}'."
+                    )
+                })
+
+            dup_name = (
+                ProductUnit.objects.filter(
+                    shop_id=self.shop_id,
+                    product_id=self.product_id,
+                    name__iexact=self.name,
+                )
+                .exclude(pk=self.pk)
+                .exists()
+            )
+            if dup_name:
+                raise DjangoValidationError({
+                    'name': f"Unit '{self.name}' already exists for this product."
+                })
+
+        if self.barcode and self.is_active and self.shop_id:
+            if Product.objects.filter(
+                shop_id=self.shop_id,
+                is_deleted=False,
+                barcode=self.barcode,
+            ).exists():
+                raise DjangoValidationError({
+                    'barcode': f"Barcode '{self.barcode}' is already assigned to a product in your shop."
+                })
+            if (
+                ProductUnit.objects.filter(
+                    shop_id=self.shop_id,
+                    is_active=True,
+                    barcode=self.barcode,
+                )
+                .exclude(pk=self.pk)
+                .exists()
+            ):
+                raise DjangoValidationError({
+                    'barcode': f"Barcode '{self.barcode}' is already assigned to another packaging unit."
+                })
+
+    @property
+    def effective_selling_price(self) -> Decimal:
+        """
+        Returns explicit unit selling_price if configured; otherwise computes base price * conversion_factor.
+        """
+        if self.selling_price is not None:
+            return self.selling_price.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        base_price = self.product.selling_price if self.product_id else Decimal('0.00')
+        return (base_price * self.conversion_factor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
 class StockMovementQuerySet(models.QuerySet):

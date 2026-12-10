@@ -135,7 +135,22 @@ def build_sales_summary_data(shop, date_from: date, date_to: date) -> dict:
         gross_sales=Coalesce(Sum('total_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
         total_discount=Coalesce(Sum('discount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
         total_tax=Coalesce(Sum('tax_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
-        total_cash_collected=Coalesce(Sum('amount_paid'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+        total_collected=Coalesce(Sum('amount_paid'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+        total_cash_collected=Coalesce(
+            Sum('cash_paid_amount', filter=~Q(payment_method=Invoice.PaymentMethod.QR)),
+            ZERO_MONEY,
+            output_field=MONEY_OUTPUT,
+        ),
+        total_card_collected=Coalesce(
+            Sum('card_paid_amount'),
+            ZERO_MONEY,
+            output_field=MONEY_OUTPUT,
+        ),
+        total_qr_collected=Coalesce(
+            Sum('qr_paid_amount'),
+            ZERO_MONEY,
+            output_field=MONEY_OUTPUT,
+        ),
         total_credit_issued=Coalesce(Sum('credit_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
     )
 
@@ -149,13 +164,39 @@ def build_sales_summary_data(shop, date_from: date, date_to: date) -> dict:
         created_at__date__gte=date_from,
         created_at__date__lte=date_to,
     )
-    total_returns = returns_qs.aggregate(
+    returns_agg = returns_qs.aggregate(
         total=Coalesce(Sum('total_refund_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
-    )['total']
+        cash_refunded=Coalesce(Sum('cash_refunded'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+        qr_refunded=Coalesce(Sum('qr_refunded'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+    )
+    total_returns = returns_agg['total']
 
     gross_sales = _quantize_money(active_agg['gross_sales'])
     total_returns = _quantize_money(total_returns)
     net_sales = _quantize_money(gross_sales - total_returns)
+
+    # Preserve legacy fallback if older seeded CASH/CARD/MIXED rows have 0.00 in split columns
+    legacy_cash = active_invoices.filter(
+        payment_method__in=[Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.MIXED],
+        cash_paid_amount=ZERO_MONEY,
+        card_paid_amount=ZERO_MONEY,
+        qr_paid_amount=ZERO_MONEY,
+        amount_paid__gt=ZERO_MONEY,
+    ).aggregate(total=Coalesce(Sum('amount_paid'), ZERO_MONEY, output_field=MONEY_OUTPUT))['total']
+    legacy_card = active_invoices.filter(
+        payment_method=Invoice.PaymentMethod.CARD,
+        card_paid_amount=ZERO_MONEY,
+        amount_paid__gt=ZERO_MONEY,
+    ).aggregate(total=Coalesce(Sum('amount_paid'), ZERO_MONEY, output_field=MONEY_OUTPUT))['total']
+    legacy_qr = active_invoices.filter(
+        payment_method=Invoice.PaymentMethod.QR,
+        qr_paid_amount=ZERO_MONEY,
+        amount_paid__gt=ZERO_MONEY,
+    ).aggregate(total=Coalesce(Sum('amount_paid'), ZERO_MONEY, output_field=MONEY_OUTPUT))['total']
+
+    cash_collected = _quantize_money(active_agg['total_cash_collected'] + legacy_cash)
+    card_collected = _quantize_money(active_agg['total_card_collected'] + legacy_card)
+    qr_collected = _quantize_money(active_agg['total_qr_collected'] + legacy_qr)
 
     payment_rows = list(
         active_invoices.values('payment_method')
@@ -163,6 +204,9 @@ def build_sales_summary_data(shop, date_from: date, date_to: date) -> dict:
             invoice_count=Count('id'),
             total_amount=Coalesce(Sum('total_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
             amount_paid=Coalesce(Sum('amount_paid'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+            cash_paid_amount=Coalesce(Sum('cash_paid_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+            card_paid_amount=Coalesce(Sum('card_paid_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
+            qr_paid_amount=Coalesce(Sum('qr_paid_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
             credit_amount=Coalesce(Sum('credit_amount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
         )
         .order_by('payment_method')
@@ -170,9 +214,17 @@ def build_sales_summary_data(shop, date_from: date, date_to: date) -> dict:
     payment_breakdown = [
         {
             'payment_method': row['payment_method'],
+            'label': (
+                'Paid by QR (confirmed by cashier)'
+                if row['payment_method'] == Invoice.PaymentMethod.QR
+                else row['payment_method']
+            ),
             'invoice_count': row['invoice_count'],
             'total_amount': _quantize_money(row['total_amount']),
             'amount_paid': _quantize_money(row['amount_paid']),
+            'cash_paid_amount': _quantize_money(row['cash_paid_amount']),
+            'card_paid_amount': _quantize_money(row['card_paid_amount']),
+            'qr_paid_amount': _quantize_money(row['qr_paid_amount']),
             'credit_amount': _quantize_money(row['credit_amount']),
         }
         for row in payment_rows
@@ -224,7 +276,12 @@ def build_sales_summary_data(shop, date_from: date, date_to: date) -> dict:
         'net_sales': net_sales,
         'voided_count': voided_agg['voided_count'],
         'voided_amount': _quantize_money(voided_agg['voided_amount']),
-        'total_cash_collected': _quantize_money(active_agg['total_cash_collected']),
+        'total_cash_collected': cash_collected,
+        'total_card_collected': card_collected,
+        'total_qr_collected': qr_collected,
+        'total_collected': _quantize_money(active_agg['total_collected']),
+        'cash_refunded': _quantize_money(returns_agg['cash_refunded']),
+        'qr_refunded': _quantize_money(returns_agg['qr_refunded']),
         'total_credit_issued': _quantize_money(active_agg['total_credit_issued']),
         'payment_breakdown': payment_breakdown,
         'daily_trend': daily_trend,
@@ -513,12 +570,22 @@ class ReportExportView(APIView):
             writer.writerow(['Summary', 'Voided Count', summary['voided_count']])
             writer.writerow(['Summary', 'Voided Amount', summary['voided_amount']])
             writer.writerow(['Summary', 'Total Cash Collected', summary['total_cash_collected']])
+            writer.writerow(['Summary', 'Total Card Collected', summary['total_card_collected']])
+            writer.writerow(['Summary', 'Total QR Collected', summary['total_qr_collected']])
             writer.writerow(['Summary', 'Total Credit Issued', summary['total_credit_issued']])
             writer.writerow([])
-            writer.writerow(['Payment Method', 'Invoice Count', 'Total Amount', 'Amount Paid', 'Credit Amount'])
+            writer.writerow([
+                'Payment Method',
+                'Label',
+                'Invoice Count',
+                'Total Amount',
+                'Amount Paid',
+                'Credit Amount',
+            ])
             for row in summary['payment_breakdown']:
                 writer.writerow([
                     _sanitize_csv_cell(row['payment_method']),
+                    _sanitize_csv_cell(row['label']),
                     row['invoice_count'],
                     row['total_amount'],
                     row['amount_paid'],

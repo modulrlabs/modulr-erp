@@ -40,7 +40,8 @@
     "platformAdmin": "Tenant Management",
     "simpleModeBadge": "Simple Mode",
     "advancedModeBadge": "Advanced ERP",
-    "languageLabel": "Language"
+    "languageLabel": "Language",
+    "priceLists": "Price Lists"
   },
   "auth": {
     "signInTitle": "Sign in to Modulr ERP",
@@ -116,7 +117,8 @@
     "missingFile": "Please choose a .csv or .xlsx file first.",
     "rowNumber": "Row",
     "status": "Status",
-    "details": "Details"
+    "details": "Details",
+    "titlePriceListItems": "Import Price List Items from Excel / CSV"
   },
   "pos": {
     "title": "POS Counter",
@@ -152,7 +154,29 @@
       "step3Body": "Choose Cash, Card, or Credit and print an 80mm/58mm receipt or send via WhatsApp.",
       "next": "Next Tip",
       "done": "Got It"
-    }
+    },
+    "paymentQr": "QR / Digital",
+    "paymentMixed": "Split",
+    "qrProviderLabel": "QR App / Network",
+    "qrReferenceLabel": "QR Reference / Txn ID",
+    "qrReferencePlaceholder": "e.g. LANKAQR ref or bank txn ID",
+    "qrNotice": "Confirm on your bank app or soundbox before completing the sale",
+    "qrCashierConfirmLabel": "Confirmed on bank app or soundbox",
+    "qrReceiptConfirmed": "Paid by QR (confirmed by cashier)",
+    "qrReceiptWithRef": "Paid by QR (ref {{ref}})",
+    "unitSelectLabel": "Unit",
+    "baseUnitLabel": "Base ({{uom}})",
+    "priceListLabel": "Price List",
+    "priceListAuto": "Auto (Customer / Default)",
+    "belowCostWarningBanner": "Warning: One or more cart items are priced below cost price.",
+    "belowCostBlockBanner": "Sale is below wholesale cost. Owner or Manager PIN approval is required.",
+    "splitCashLabel": "Cash",
+    "splitCardLabel": "Card",
+    "splitQrLabel": "QR / Digital",
+    "managerApprovalTitle": "Owner / Manager Approval",
+    "approverUsername": "Approver Username",
+    "approverPinOrPass": "Approval PIN or Password",
+    "approveAndCharge": "Authorize & Complete Sale"
   },
   "inventory": {
     "title": "Inventory & Stock",
@@ -178,6 +202,21 @@
       "step2Body": "Products without a barcode receive an automatic in-store EAN-13 barcode for POS scanning.",
       "next": "Next Tip",
       "done": "Finish Tour"
+    },
+    "multiUnit": {
+      "sectionTitle": "Sell in other units (Box, Dozen, Bag...)",
+      "baseUomLabel": "Base Stock Unit (UoM)",
+      "skuLabel": "SKU (Optional)",
+      "addUnitBtn": "Add Packaging Unit",
+      "unitNamePlaceholder": "e.g. Box, Dozen, 50kg Bag",
+      "conversionFactorLabel": "Base units per 1 pack",
+      "unitBarcodeLabel": "Unit Barcode (Optional)",
+      "unitPriceLabel": "Pack Price (Optional)",
+      "derivedPriceHint": "Auto fallback: {{price}} ({{base}} x {{factor}})",
+      "emptyHint": "No alternate packs yet. Add boxes, dozens, or bags with optional pack prices and barcodes.",
+      "saveUnit": "Save Unit",
+      "editUnit": "Edit",
+      "deleteUnit": "Remove"
     }
   },
   "customers": {
@@ -190,7 +229,10 @@
     "emptyCta": "Add First Customer",
     "balance": "Credit Balance",
     "creditLimit": "Credit Limit",
-    "whatsappReminder": "WhatsApp Reminder"
+    "whatsappReminder": "WhatsApp Reminder",
+    "editCustomer": "Edit",
+    "priceListLabel": "Price List Tier (Optional)",
+    "priceListDefaultOption": "Shop Default / Retail Price"
   },
   "purchasing": {
     "title": "Suppliers & Purchasing",
@@ -200,12 +242,19 @@
     "importExcel": "Import Suppliers",
     "emptyTitle": "No suppliers added yet",
     "emptyDesc": "Add your wholesale suppliers or import them from Excel before recording GRNs.",
-    "emptyCta": "Add First Supplier"
+    "emptyCta": "Add First Supplier",
+    "receivingUnitLabel": "Receiving Unit",
+    "costPerUnitLabel": "Cost / {{unit}}",
+    "baseImpactHint": "Adds {{qty}} {{base}} to stock ({{cost}} / {{base}})"
   },
   "invoices": {
     "emptyTitle": "No invoices match your filters",
     "emptyDesc": "Bills completed from the POS counter will appear here automatically.",
-    "emptyCta": "Open POS Billing"
+    "emptyCta": "Open POS Billing",
+    "tabQrAlerts": "QR Reference Alerts",
+    "qrAlertsTitle": "Flagged QR Reference Reuse (48h)",
+    "qrAlertsDesc": "Invoices where the same QR reference ID appeared more than once within 48 hours.",
+    "qrMarkResolved": "Mark Reviewed"
   },
   "reports": {
     "title": "Sales & Profit Reports",
@@ -247,7 +296,24 @@
     "reopenWizardDesc": "Run the starter setup again to add default categories or units for your shop type.",
     "reopenWizardBtn": "Launch Setup Wizard",
     "languageTitle": "My Display Language",
-    "languageDesc": "Change menus, buttons, and help tips between English, සිංහල, and தமிழ்."
+    "languageDesc": "Change menus, buttons, and help tips between English, සිංහල, and தமிழ்.",
+    "sellingOptions": {
+      "title": "Selling & Pricing Options",
+      "subtitle": "Configure alternate pack units, price books, QR digital payments, and below-cost protection.",
+      "multiUnitTitle": "Enable Multi-Unit Packaging (Box, Dozen, Bag...)",
+      "multiUnitDesc": "Sell and receive in packs while keeping base stock counts clean and accurate.",
+      "priceListsTitle": "Enable Price Lists (Retail / Wholesale / Custom)",
+      "priceListsDesc": "Unlock wholesale price books, quantity tiers, and customer-assigned pricing (Advanced Mode).",
+      "qrPaymentsTitle": "Enable QR / Digital Payments",
+      "qrPaymentsDesc": "Allow LankaQR, bank apps, and digital wallets on single or split POS checkout.",
+      "requireQrRefTitle": "Require QR Reference Code on Checkout",
+      "requireQrRefDesc": "Require cashiers to enter a bank/QR reference ID and flag 48h duplicate reuse.",
+      "belowCostLabel": "Below-Cost Sale Guard (Advanced Mode)",
+      "belowCostOff": "OFF — Allow sales below cost without warning",
+      "belowCostWarn": "WARN — Warn cashier and log audit trail",
+      "belowCostBlock": "BLOCK — Require Owner/Manager PIN approval",
+      "saveBtn": "Save Selling Options"
+    }
   },
   "help": {
     "buttonLabel": "Help",
@@ -338,5 +404,22 @@
     "noInvoicesYet": "Invoices appear automatically once a payment is approved.",
     "downloadPdf": "Download PDF",
     "printReceipt": "View / Print"
+  },
+  "priceLists": {
+    "title": "Price Lists & Wholesale Tiers",
+    "subtitle": "Create retail, wholesale, or VIP price books with pack-specific prices and quantity breaks.",
+    "createList": "New Price List",
+    "importItems": "Import Excel / CSV",
+    "exportXlsx": "Export XLSX",
+    "exportCsv": "Export CSV",
+    "setDefault": "Set Default",
+    "defaultBadge": "Default",
+    "addItem": "Add Price Rule",
+    "emptyListsTitle": "No price lists created yet",
+    "emptyListsDesc": "Create a Wholesale or Retail price list to offer custom rates or bulk min-qty breaks.",
+    "emptyItemsTitle": "No price rules in this list yet",
+    "emptyItemsDesc": "Add product pricing rules manually or import rows from Excel / CSV.",
+    "minQtyLabel": "Min Qty",
+    "priceLabel": "List Price (LKR)"
   }
 }

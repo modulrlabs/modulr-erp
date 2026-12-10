@@ -14,9 +14,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import log_audit_event
+from core.bulk_import import build_spreadsheet_response
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
-from core.models import Shop
-from core.permissions import EnforcePasswordChange, HasActiveSubscription, HasPermission
+from core.models import Shop, ShopSettings
+from core.pagination import StandardResultsSetPagination
+from core.permissions import (
+    EnforcePasswordChange,
+    HasActiveSubscription,
+    HasPermission,
+    IsShopOwnerOrManager,
+)
 from core.rbac import get_request_permissions
 from inventory.models import Product, StockMovement
 
@@ -24,6 +31,7 @@ from .filters import (
     CustomerFilter,
     InvoiceFilter,
     PDChequeFilter,
+    PriceListItemFilter,
     RegisterShiftFilter,
     SalesReturnFilter,
     StoreExpenseFilter,
@@ -34,12 +42,21 @@ from .models import (
     Invoice,
     InvoiceItem,
     PDCheque,
+    PriceList,
+    PriceListItem,
     RegisterShift,
     SalesReturn,
     SalesReturnItem,
     StoreExpense,
 )
 from .permissions import IsCreditModuleEnabled
+from .pos_helpers import compute_invoice_tax
+from .pricing_service import (
+    evaluate_below_cost_lines,
+    resolve_explicit_price_list,
+    resolve_line_price,
+    resolve_line_unit_and_qty,
+)
 from .returns_service import (
     compute_net_refund_unit_and_line,
     generate_credit_note_number,
@@ -52,6 +69,9 @@ from .serializers import (
     InvoiceSerializer,
     InvoiceVoidSerializer,
     PDChequeSerializer,
+    PriceListItemSerializer,
+    PriceListSerializer,
+    PricePreviewRequestSerializer,
     RegisterShiftCloseSerializer,
     RegisterShiftOpenSerializer,
     RegisterShiftSerializer,
@@ -122,9 +142,14 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
             'offline_device',
             'sync_resolved_by',
             'voided_by',
+            'price_list_used',
+            'price_override_approved_by',
         )
         .prefetch_related(
-            'items__product',
+            Prefetch(
+                'items',
+                queryset=InvoiceItem.objects.select_related('product', 'unit'),
+            ),
             Prefetch(
                 'returns',
                 queryset=SalesReturn.objects.select_related(
@@ -133,7 +158,12 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
                     'exchange_invoice',
                     'processed_by',
                     'approved_by',
-                ).prefetch_related('items__product'),
+                ).prefetch_related(
+                    Prefetch(
+                        'items',
+                        queryset=SalesReturnItem.objects.select_related('product', 'unit'),
+                    )
+                ),
             ),
         )
     )
@@ -356,7 +386,7 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         invoice_items_by_id = {item.id: item for item in invoice.items.all()}
         invoice_items_by_product = {item.product_id: item for item in invoice.items.all()}
 
-        # Match input items to actual InvoiceItem records and validate returnable quantities
+        # Match input items to actual InvoiceItem records and validate returnable BASE quantities
         resolved_returns = []
         for input_item in items_payload:
             inv_item = None
@@ -368,9 +398,16 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
             if not inv_item:
                 raise ValidationError({"items": "One or more line items do not belong to this invoice."})
 
-            qty_to_return = input_item['quantity']
+            raw_unit_ref = input_item.get('unit_id') or input_item.get('unit')
+            unit_info = resolve_line_unit_and_qty(
+                shop,
+                inv_item.product,
+                raw_unit_ref=raw_unit_ref,
+                qty=input_item['quantity'],
+            )
+            qty_to_return = unit_info['base_qty']
 
-            # Calculate already returned quantity for this line item
+            # Calculate already returned quantity for this line item (always stored in BASE units)
             already_returned = (
                 SalesReturnItem.objects.filter(invoice_item=inv_item)
                 .aggregate(total=Sum('quantity'))['total'] or Decimal('0.000')
@@ -386,6 +423,10 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
             resolved_returns.append({
                 'invoice_item': inv_item,
                 'quantity': qty_to_return,
+                'unit': unit_info['unit'],
+                'unit_name_snapshot': unit_info['unit_name'],
+                'unit_factor_snapshot': unit_info['factor'],
+                'qty_in_unit': unit_info['qty_in_unit'],
             })
 
         with transaction.atomic():
@@ -410,7 +451,10 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
                 inv_item = r['invoice_item']
                 qty = r['quantity']
                 unit_refund_price, line_total = compute_net_refund_unit_and_line(
-                    locked_invoice, inv_item, qty
+                    locked_invoice,
+                    inv_item,
+                    qty,
+                    return_qty_in_unit=r.get('qty_in_unit'),
                 )
                 r['unit_refund_price'] = unit_refund_price
                 r['line_total'] = line_total
@@ -473,6 +517,10 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
                     sales_return=sales_return,
                     invoice_item=inv_item,
                     product=product,
+                    unit=r.get('unit'),
+                    unit_name_snapshot=r.get('unit_name_snapshot', ''),
+                    unit_factor_snapshot=r.get('unit_factor_snapshot', Decimal('1.000')),
+                    qty_in_unit=r.get('qty_in_unit'),
                     quantity=qty,
                     condition=SalesReturnItem.Condition.RESTOCK,
                     unit_price=r['unit_refund_price'],
@@ -543,7 +591,9 @@ class SalesReturnViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     queryset = (
         SalesReturn.objects.all()
         .select_related('invoice', 'shift', 'exchange_invoice', 'processed_by', 'approved_by')
-        .prefetch_related('items__product')
+        .prefetch_related(
+            Prefetch('items', queryset=SalesReturnItem.objects.select_related('product', 'unit'))
+        )
     )
     serializer_class = SalesReturnSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
@@ -1333,8 +1383,11 @@ class RegisterShiftViewSet(ShopScopedViewSetMixin, viewsets.ReadOnlyModelViewSet
                     'status': RegisterShift.Status.CLOSED,
                     'counter_name': locked_shift.counter_name,
                     'cashier_name': locked_shift.cashier_name,
+                    'cash_sales_total': cash_sales,
+                    'qr_sales_total': Decimal(totals['qr_sales_total']),
                     'cash_expenses_total': cash_expenses,
                     'cash_refunds_total': cash_refunds,
+                    'qr_refunds_total': Decimal(totals['qr_refunds_total']),
                     'expected_cash': expected_cash,
                     'closing_cash_actual': closing_cash_actual,
                     'variance': variance,
@@ -1432,3 +1485,463 @@ class StoreExpenseViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewse
             },
             status=status.HTTP_200_OK,
         )
+
+
+class PriceListViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    Shop-scoped Price List management (`/api/sales/price-lists/`).
+    Strictly OWNER / MANAGER only (`sales.manage_price_lists`).
+    """
+
+    queryset = PriceList.objects.annotate(item_count_agg=Count('items'))
+    serializer_class = PriceListSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
+    search_fields = ['name']
+    ordering_fields = ['is_default', 'name', 'kind', 'created_at']
+    ordering = ['-is_default', 'name', 'id']
+    action_permissions = {
+        'list': 'sales.manage_price_lists',
+        'retrieve': 'sales.manage_price_lists',
+        'create': 'sales.manage_price_lists',
+        'update': 'sales.manage_price_lists',
+        'partial_update': 'sales.manage_price_lists',
+        'destroy': 'sales.manage_price_lists',
+        'set_default': 'sales.manage_price_lists',
+        'export_items': 'sales.manage_price_lists',
+    }
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        pl = serializer.instance
+        log_audit_event(
+            action='PRICE_LIST_CREATED',
+            target_model='PriceList',
+            target_id=str(pl.public_id),
+            shop=pl.shop,
+            actor=self.request.user,
+            after_state={
+                'name': pl.name,
+                'kind': pl.kind,
+                'is_default': pl.is_default,
+                'is_active': pl.is_active,
+            },
+        )
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        before_state = {
+            'name': instance.name,
+            'kind': instance.kind,
+            'is_default': instance.is_default,
+            'is_active': instance.is_active,
+        }
+        super().perform_update(serializer)
+        pl = serializer.instance
+        log_audit_event(
+            action='PRICE_LIST_UPDATED',
+            target_model='PriceList',
+            target_id=str(pl.public_id),
+            shop=pl.shop,
+            actor=self.request.user,
+            before_state=before_state,
+            after_state={
+                'name': pl.name,
+                'kind': pl.kind,
+                'is_default': pl.is_default,
+                'is_active': pl.is_active,
+            },
+        )
+
+    def perform_destroy(self, instance):
+        shop = self.request.user.shop
+        other_active = PriceList.objects.filter(shop=shop, is_active=True).exclude(pk=instance.pk).exists()
+        if instance.is_default and other_active:
+            raise ValidationError({
+                'detail': (
+                    'Cannot delete or deactivate the default price list while other lists exist. '
+                    'Set another list as default first.'
+                )
+            })
+        target_id = str(instance.public_id)
+        name = instance.name
+        if instance.customers.exists() or instance.invoices.exists():
+            instance.is_active = False
+            instance.is_default = False
+            instance.save(update_fields=['is_active', 'is_default', 'updated_at'])
+        else:
+            instance.delete()
+        log_audit_event(
+            action='PRICE_LIST_DELETED',
+            target_model='PriceList',
+            target_id=target_id,
+            shop=shop,
+            actor=self.request.user,
+            before_state={'name': name},
+        )
+
+    @action(detail=True, methods=['post'], url_path='set-default')
+    def set_default(self, request, public_id=None):
+        pl = self.get_object()
+        shop = request.user.shop
+        with transaction.atomic():
+            locked = PriceList.objects.select_for_update().get(pk=pl.pk, shop=shop)
+            PriceList.objects.filter(shop=shop, is_default=True).exclude(pk=locked.pk).update(
+                is_default=False
+            )
+            locked.is_default = True
+            locked.is_active = True
+            locked.save(update_fields=['is_default', 'is_active', 'updated_at'])
+            log_audit_event(
+                action='PRICE_LIST_DEFAULT_CHANGED',
+                target_model='PriceList',
+                target_id=str(locked.public_id),
+                shop=shop,
+                actor=request.user,
+                after_state={'name': locked.name, 'is_default': True},
+            )
+        hydrated = self.get_queryset().get(pk=locked.pk)
+        return Response(PriceListSerializer(hydrated).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['get'], url_path='export')
+    def export_items(self, request, public_id=None):
+        pl = self.get_object()
+        file_format = request.query_params.get('file_format') or request.query_params.get('ext') or 'xlsx'
+        rows = [
+            [
+                pl.name,
+                item.product.sku or '',
+                item.product.barcode or '',
+                item.product.name,
+                item.unit.name if item.unit else '',
+                f'{item.min_qty:.3f}',
+                f'{item.price:.2f}',
+            ]
+            for item in pl.items.select_related('product', 'unit').order_by('product__name', 'min_qty')
+        ]
+        safe_name = ''.join(ch if ch.isalnum() else '_' for ch in pl.name).strip('_').lower() or 'pricelist'
+        return build_spreadsheet_response(
+            filename_base=f'pricelist_{safe_name}',
+            file_format=file_format,
+            columns=[
+                'price_list_name',
+                'product_sku',
+                'product_barcode',
+                'product_name',
+                'unit_name',
+                'min_qty',
+                'price',
+            ],
+            sample_rows=rows,
+            sheet_title='PriceListItems',
+        )
+
+
+class PriceListItemViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    CRUD for PriceListItem rules (`/api/sales/price-list-items/`).
+    Strictly OWNER / MANAGER only (`sales.manage_price_lists`).
+    """
+
+    queryset = PriceListItem.objects.select_related('price_list', 'product', 'unit')
+    serializer_class = PriceListItemSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
+    filterset_class = PriceListItemFilter
+    search_fields = ['product__name', 'product__sku', 'product__barcode', 'price_list__name']
+    ordering_fields = ['product__name', 'min_qty', 'price', 'created_at']
+    ordering = ['product__name', 'unit_id', 'min_qty', 'id']
+    action_permissions = {
+        'list': 'sales.manage_price_lists',
+        'retrieve': 'sales.manage_price_lists',
+        'create': 'sales.manage_price_lists',
+        'update': 'sales.manage_price_lists',
+        'partial_update': 'sales.manage_price_lists',
+        'destroy': 'sales.manage_price_lists',
+    }
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        item = serializer.instance
+        log_audit_event(
+            action='PRICE_LIST_ITEM_CREATED',
+            target_model='PriceListItem',
+            target_id=str(item.public_id),
+            shop=item.shop,
+            actor=self.request.user,
+            after_state={
+                'price_list': item.price_list.name,
+                'product': item.product.name,
+                'unit': item.unit.name if item.unit else None,
+                'min_qty': item.min_qty,
+                'price': item.price,
+            },
+        )
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        before_price = instance.price
+        before_min_qty = instance.min_qty
+        super().perform_update(serializer)
+        item = serializer.instance
+        log_audit_event(
+            action='PRICE_LIST_ITEM_UPDATED',
+            target_model='PriceListItem',
+            target_id=str(item.public_id),
+            shop=item.shop,
+            actor=self.request.user,
+            before_state={'price': before_price, 'min_qty': before_min_qty},
+            after_state={'price': item.price, 'min_qty': item.min_qty},
+        )
+
+    def perform_destroy(self, instance):
+        shop = self.request.user.shop
+        target_id = str(instance.public_id)
+        before_state = {
+            'price_list': instance.price_list.name,
+            'product': instance.product.name,
+            'min_qty': instance.min_qty,
+            'price': instance.price,
+        }
+        instance.delete()
+        log_audit_event(
+            action='PRICE_LIST_ITEM_DELETED',
+            target_model='PriceListItem',
+            target_id=target_id,
+            shop=shop,
+            actor=self.request.user,
+            before_state=before_state,
+        )
+
+
+class PricePreviewView(APIView):
+    """
+    Read-only POS price & tax preview (`POST /api/sales/price-preview/`).
+    Uses exact `resolve_line_price` & tax rules without deducting stock or mutating records.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, EnforcePasswordChange]
+
+    @extend_schema(request=PricePreviewRequestSerializer, responses={200: dict})
+    def post(self, request, *args, **kwargs):
+        user = getattr(request, 'user', None)
+        shop = getattr(user, 'shop', None)
+        if not shop or not shop.is_active:
+            raise PermissionDenied('Active shop membership required.')
+
+        user_perms = get_request_permissions(request)
+        if 'sales.pos_checkout' not in user_perms:
+            raise PermissionDenied('You do not have permission to preview POS pricing.')
+
+        serializer = PricePreviewRequestSerializer(data=request.data, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        customer = data.get('customer')
+        discount = data.get('discount', Decimal('0.00'))
+        if discount > Decimal('0.00') and 'sales.apply_discount' not in user_perms:
+            raise PermissionDenied('You do not have permission to apply invoice discounts.')
+
+        shop_settings = ShopSettings.objects.filter(shop_id=shop.id).first()
+        explicit_price_list, _ = resolve_explicit_price_list(
+            shop=shop,
+            actor=user,
+            raw_price_list_ref=data.get('price_list_id'),
+            shop_settings=shop_settings,
+            strict_role=True,
+        )
+
+        items_input = data['items']
+        unique_pids = list({item['product_id'] for item in items_input})
+        products_by_id = {
+            p.id: p
+            for p in Product.objects.filter(id__in=unique_pids, shop=shop, is_deleted=False)
+        }
+        if len(products_by_id) != len(unique_pids):
+            raise ValidationError({'items': 'One or more products are invalid or unavailable.'})
+
+        lines_out = []
+        below_cost_input = []
+        subtotal = Decimal('0.00')
+
+        for item in items_input:
+            product = products_by_id[item['product_id']]
+            unit_info = resolve_line_unit_and_qty(
+                shop,
+                product,
+                raw_unit_ref=item.get('unit_id') or item.get('unit'),
+                qty=item['quantity'],
+            )
+            price_res = resolve_line_price(
+                shop,
+                product,
+                unit_info['unit'],
+                unit_info['qty_in_unit'],
+                customer,
+                explicit_price_list=explicit_price_list,
+            )
+            unit_price = price_res['unit_price']
+            line_total = (unit_info['qty_in_unit'] * unit_price).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
+            subtotal += line_total
+
+            below_cost_input.append({
+                'product': product,
+                'base_qty': unit_info['base_qty'],
+                'line_total': line_total,
+            })
+            lines_out.append({
+                'product_id': product.id,
+                'product_public_id': str(product.public_id),
+                'product_name': product.name,
+                'unit_id': unit_info['unit'].id if unit_info['unit'] else None,
+                'unit_public_id': str(unit_info['unit'].public_id) if unit_info['unit'] else None,
+                'unit_name': unit_info['unit_name'],
+                'conversion_factor': f"{unit_info['factor']:.3f}",
+                'qty_in_unit': f"{unit_info['qty_in_unit']:.3f}",
+                'base_qty': f"{unit_info['base_qty']:.3f}",
+                'unit_price': f'{unit_price:.2f}',
+                'line_total': f'{line_total:.2f}',
+                'price_source': price_res['source'],
+                'price_list_id': price_res['price_list'].id if price_res['price_list'] else None,
+                'price_list_name': price_res['price_list'].name if price_res['price_list'] else None,
+            })
+
+        if discount > subtotal:
+            raise ValidationError({'discount': 'Discount cannot exceed subtotal.'})
+
+        below_cost_policy = (
+            shop_settings.block_sale_below_cost
+            if shop_settings
+            else ShopSettings.BelowCostPolicy.OFF
+        )
+        findings = evaluate_below_cost_lines(
+            line_items=below_cost_input,
+            subtotal=subtotal,
+            discount=discount,
+            include_cost_values='inventory.view_cost_price' in user_perms,
+        )
+
+        taxable_base = max(Decimal('0.00'), subtotal - discount)
+        tax_mode, tax_rate_pct, tax_label, tax_amount, total_amount = compute_invoice_tax(
+            shop_settings, taxable_base
+        )
+
+        return Response(
+            {
+                'lines': lines_out,
+                'subtotal': f'{subtotal:.2f}',
+                'discount': f'{discount:.2f}',
+                'tax_mode': tax_mode,
+                'tax_rate_pct': f'{tax_rate_pct:.2f}',
+                'tax_label': tax_label,
+                'tax_amount': f'{tax_amount:.2f}',
+                'total_amount': f'{total_amount:.2f}',
+                'block_sale_below_cost_policy': below_cost_policy,
+                'below_cost_warning': bool(findings) and below_cost_policy != ShopSettings.BelowCostPolicy.OFF,
+                'blocked_below_cost': bool(findings) and below_cost_policy == ShopSettings.BelowCostPolicy.BLOCK,
+                'warnings': findings if below_cost_policy != ShopSettings.BelowCostPolicy.OFF else [],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class QrReuseAlertsView(APIView):
+    """
+    Lists invoices flagged with `QR_REFERENCE_REUSED` (`GET /api/sales/qr-reuse-alerts/`)
+    for OWNER and MANAGER review only.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, EnforcePasswordChange, IsShopOwnerOrManager]
+
+    def get(self, request, *args, **kwargs):
+        shop = request.user.shop
+        status_param = (request.query_params.get('status') or '').strip().upper()
+        base_qs = (
+            Invoice.objects.filter(shop=shop)
+            .exclude(payment_reference='')
+            .select_related(
+                'shop',
+                'customer',
+                'cashier',
+                'shift',
+                'offline_device',
+                'sync_resolved_by',
+                'voided_by',
+                'price_list_used',
+                'price_override_approved_by',
+            )
+            .prefetch_related(
+                Prefetch('items', queryset=InvoiceItem.objects.select_related('product', 'unit')),
+            )
+            .order_by('-created_at')
+        )
+        if status_param in {
+            Invoice.SyncReviewStatus.FLAGGED,
+            Invoice.SyncReviewStatus.RESOLVED,
+        }:
+            base_qs = base_qs.filter(sync_review_status=status_param)
+        elif status_param != 'ALL':
+            base_qs = base_qs.filter(sync_review_status=Invoice.SyncReviewStatus.FLAGGED)
+
+        flagged_invoices = [
+            inv for inv in base_qs if 'QR_REFERENCE_REUSED' in (inv.sync_flags or [])
+        ]
+
+        paginator = StandardResultsSetPagination()
+        page = paginator.paginate_queryset(flagged_invoices, request, view=self)
+        serializer = InvoiceSerializer(page, many=True, context={'request': request})
+        return paginator.get_paginated_response(serializer.data)
+
+
+class QrReuseResolveView(APIView):
+    """
+    Marks a `QR_REFERENCE_REUSED` alert as RESOLVED by OWNER/MANAGER:
+    POST /api/sales/qr-reuse-alerts/{public_id}/resolve/
+    """
+
+    permission_classes = [
+        permissions.IsAuthenticated,
+        EnforcePasswordChange,
+        IsShopOwnerOrManager,
+        HasActiveSubscription,
+    ]
+
+    def post(self, request, public_id):
+        notes = (request.data.get('notes') or '').strip()
+        shop = request.user.shop
+        with transaction.atomic():
+            invoice = (
+                Invoice.objects.select_for_update()
+                .filter(public_id=public_id, shop=shop)
+                .first()
+            )
+            if not invoice or 'QR_REFERENCE_REUSED' not in (invoice.sync_flags or []):
+                return Response(
+                    {'detail': 'Flagged QR reuse alert not found.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            before_status = invoice.sync_review_status
+            invoice.sync_review_status = Invoice.SyncReviewStatus.RESOLVED
+            invoice.sync_resolved_by = request.user
+            invoice.sync_resolved_at = timezone.now()
+            invoice.sync_resolution_notes = notes
+            invoice.save(
+                update_fields=[
+                    'sync_review_status',
+                    'sync_resolved_by',
+                    'sync_resolved_at',
+                    'sync_resolution_notes',
+                    'updated_at',
+                ]
+            )
+            log_audit_event(
+                action='QR_REUSE_RESOLVED',
+                target_model='Invoice',
+                target_id=str(invoice.public_id),
+                shop=shop,
+                actor=request.user,
+                before_state={'sync_review_status': before_status},
+                after_state={'sync_review_status': invoice.sync_review_status, 'notes': notes},
+            )
+
+        return Response(InvoiceSerializer(invoice, context={'request': request}).data, status=status.HTTP_200_OK)

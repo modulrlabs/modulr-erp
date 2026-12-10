@@ -9,6 +9,7 @@ import {
   PermissionGuard,
   ProtectedRoute,
   PublicOnlyRoute,
+  ShopFlagGuard,
   SuperUserGuard,
   TenantShopGuard,
 } from './components/Guards';
@@ -42,6 +43,9 @@ const PosCheckoutPage = React.lazy(() =>
 );
 const InvoicesPage = React.lazy(() =>
   import('./features/invoices/InvoicesPage').then((m) => ({ default: m.InvoicesPage }))
+);
+const PriceListsPage = React.lazy(() =>
+  import('./features/sales/PriceListsPage').then((m) => ({ default: m.PriceListsPage }))
 );
 const ReportsPage = React.lazy(() =>
   import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage }))
@@ -197,6 +201,11 @@ export const App: React.FC = () => {
                 offline_mode_enabled: grant.offline_mode_enabled,
                 allow_offline_credit_sales: grant.allow_offline_credit_sales,
                 enable_pos_customer_phone: grant.enable_pos_customer_phone,
+                multi_unit_enabled: Boolean(grant.multi_unit_enabled),
+                price_lists_enabled: Boolean(grant.price_lists_enabled),
+                qr_payments_enabled: grant.qr_payments_enabled ?? true,
+                require_qr_reference: grant.require_qr_reference ?? true,
+                ui_mode: grant.ui_mode ?? 'SIMPLE',
                 features: {
                   enable_credit_module: grant.enable_credit_module,
                   enable_whatsapp_alerts: false,
@@ -295,6 +304,11 @@ export const App: React.FC = () => {
                     }
                   >
                     <Route path="/invoices" element={<InvoicesPage />} />
+                  </Route>
+                  <Route element={<ShopFlagGuard flag="price_lists_enabled" />}>
+                    <Route element={<PermissionGuard permission="sales.manage_price_lists" />}>
+                      <Route path="/price-lists" element={<PriceListsPage />} />
+                    </Route>
                   </Route>
                   <Route
                     element={

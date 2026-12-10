@@ -192,6 +192,11 @@ export const RegisterShiftsTab: React.FC = () => {
                             <div className="font-bold text-slate-900">{shift.counter_name}</div>
                             <div className="text-[11px] text-slate-500">
                               {shift.cashier_name} ({shift.invoice_count} bills)
+                              {parseMoney(shift.qr_sales_total).gt(0) && (
+                                <span className="ml-1.5 font-semibold text-indigo-700">
+                                  • QR: {formatLKR(shift.qr_sales_total)}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-3 px-3 text-slate-600 space-y-0.5">
@@ -276,6 +281,11 @@ export const RegisterShiftsTab: React.FC = () => {
                           <p className="text-sm font-bold text-slate-900">{shift.counter_name}</p>
                           <p className="text-xs text-slate-500">
                             {shift.cashier_name} • {shift.invoice_count} bills
+                            {parseMoney(shift.qr_sales_total).gt(0) && (
+                              <span className="ml-1.5 font-semibold text-indigo-700">
+                                • QR: {formatLKR(shift.qr_sales_total)}
+                              </span>
+                            )}
                           </p>
                         </div>
                         <span

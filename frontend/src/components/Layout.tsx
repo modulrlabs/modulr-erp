@@ -100,6 +100,9 @@ export const Layout: React.FC = () => {
           if (item.feature && !shop?.features?.[item.feature]) {
             return null;
           }
+          if (item.shopFlag && !shop?.[item.shopFlag]) {
+            return null;
+          }
           const Icon = item.icon;
           const label = t(item.labelKey, { defaultValue: item.fallbackLabel });
           const linkEl = (
