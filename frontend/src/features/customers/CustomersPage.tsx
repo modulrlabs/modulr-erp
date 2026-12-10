@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -6,6 +7,7 @@ import {
   Banknote,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   MessageCircle,
   Plus,
   RefreshCw,
@@ -15,7 +17,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BulkImportModal } from '../../components/BulkImportModal';
 import { Can } from '../../components/Can';
+import { EmptyState } from '../../components/EmptyState';
 import { formatLKR, formatMoneyFixed, parseMoney } from '../../lib/money';
 import {
   buildCreditReminderWhatsAppText,
@@ -31,8 +35,11 @@ import {
 } from './customers.api';
 
 export const CustomersPage: React.FC = () => {
-  const { shop } = useAuthStore();
+  const { t } = useTranslation();
+  const { user, shop } = useAuthStore();
   const queryClient = useQueryClient();
+  const canBulkImportCustomers = user?.role === 'OWNER' || user?.role === 'MANAGER';
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
@@ -202,14 +209,14 @@ export const CustomersPage: React.FC = () => {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            Customers &amp; Credit Ledger
+            {t('customers.title')}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Track customer credit balances and record debt settlements
+            {t('customers.subtitle')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => refetch()}
@@ -217,8 +224,19 @@ export const CustomersPage: React.FC = () => {
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{t('common.refresh')}</span>
           </button>
+
+          {canBulkImportCustomers && (
+            <button
+              type="button"
+              onClick={() => setIsImportModalOpen(true)}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs sm:text-sm font-bold text-emerald-700 shadow-sm hover:bg-emerald-100 cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>{t('customers.importExcel')}</span>
+            </button>
+          )}
 
           <Can permission="credit.manage_customers">
             <button
@@ -231,7 +249,7 @@ export const CustomersPage: React.FC = () => {
               className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-indigo-700 cursor-pointer"
             >
               <UserPlus className="h-4 w-4" />
-              <span>Add Customer</span>
+              <span>{t('customers.addCustomer')}</span>
             </button>
           </Can>
         </div>
@@ -288,12 +306,19 @@ export const CustomersPage: React.FC = () => {
             <span className="text-xs">Loading customers...</span>
           </div>
         ) : customers.length === 0 ? (
-          <div className="py-12 text-center text-slate-400">
-            <Users className="h-8 w-8 mx-auto text-slate-300 stroke-[1.5]" />
-            <p className="mt-2 text-sm font-semibold text-slate-700">No customers found</p>
-            <p className="text-xs text-slate-400">
-              Try adjusting your search or add a new customer
-            </p>
+          <div className="p-6">
+            <EmptyState
+              icon={Users}
+              title={t('customers.emptyTitle')}
+              description={t('customers.emptyDesc')}
+              ctaLabel={t('customers.emptyCta')}
+              ctaIcon={UserPlus}
+              onCtaClick={() => {
+                setNewCustomer({ name: '', phone: '', address: '' });
+                setAddError(null);
+                setIsAddModalOpen(true);
+              }}
+            />
           </div>
         ) : (
           <>
@@ -750,6 +775,15 @@ export const CustomersPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <BulkImportModal
+        isOpen={isImportModalOpen}
+        moduleType="customers"
+        onClose={() => setIsImportModalOpen(false)}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: ['customers'] });
+        }}
+      />
     </div>
   );
 };

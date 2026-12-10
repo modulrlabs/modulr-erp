@@ -326,6 +326,29 @@ class ShopSettings(models.Model):
         default=False,
         help_text="Feature flag: Enables WhatsApp due-date reminder links on upcoming supplier PD cheques."
     )
+    class BusinessType(models.TextChoices):
+        GROCERIES = 'GROCERIES', 'Groceries & Mini-Mart'
+        FRUITS_VEGETABLES = 'FRUITS_VEGETABLES', 'Fruits & Vegetables'
+        BAKERY_SWEETS = 'BAKERY_SWEETS', 'Bakery & Sweets'
+        CLOTHING_FASHION = 'CLOTHING_FASHION', 'Clothing & Fashion'
+        BEAUTY_COSMETICS = 'BEAUTY_COSMETICS', 'Beauty & Cosmetics'
+        MOBILE_ACCESSORIES = 'MOBILE_ACCESSORIES', 'Mobile Phones & Accessories'
+        ELECTRONICS_GADGETS = 'ELECTRONICS_GADGETS', 'Electronics & Gadgets'
+        COMPUTERS_IT = 'COMPUTERS_IT', 'Computers & IT'
+        HOME_FURNITURE = 'HOME_FURNITURE', 'Home & Furniture'
+        HARDWARE_CONSTRUCTION = 'HARDWARE_CONSTRUCTION', 'Hardware & Construction'
+        VEHICLE_SPARE_PARTS = 'VEHICLE_SPARE_PARTS', 'Vehicle Spare Parts'
+        AGRICULTURE_FARMING = 'AGRICULTURE_FARMING', 'Agriculture & Farming'
+        PETS_ANIMALS = 'PETS_ANIMALS', 'Pets & Animal Supplies'
+        KIDS_BABY = 'KIDS_BABY', 'Kids & Baby Store'
+        SPORTS_OUTDOOR = 'SPORTS_OUTDOOR', 'Sports & Outdoor'
+        BOOKS_STATIONERY = 'BOOKS_STATIONERY', 'Books & Stationery'
+        OTHER_RETAIL = 'OTHER_RETAIL', 'Other Retail'
+
+    class UIMode(models.TextChoices):
+        SIMPLE = 'SIMPLE', 'Simple Mode'
+        ADVANCED = 'ADVANCED', 'Advanced Mode'
+
     offline_mode_enabled = models.BooleanField(
         default=False,
         help_text="Feature flag: Enables Offline-Resilient POS queueing & device binding."
@@ -333,6 +356,32 @@ class ShopSettings(models.Model):
     allow_offline_credit_sales = models.BooleanField(
         default=False,
         help_text="Feature flag: Permits Credit/PD-Cheque sales while POS terminal is offline."
+    )
+    business_type = models.CharField(
+        max_length=32,
+        choices=BusinessType.choices,
+        default=BusinessType.OTHER_RETAIL,
+        help_text="Primary retail vertical used to apply starter templates and sensible defaults."
+    )
+    ui_mode = models.CharField(
+        max_length=16,
+        choices=UIMode.choices,
+        default=UIMode.SIMPLE,
+        help_text="UI complexity level (SIMPLE hides advanced ERP modules; ADVANCED shows all modules)."
+    )
+    onboarding_completed = models.BooleanField(
+        default=False,
+        help_text="Tracks whether the shop owner has completed or dismissed the initial onboarding wizard."
+    )
+    enable_batch_expiry = models.BooleanField(
+        default=False,
+        help_text="Feature flag: Highlights batch/expiry workflows for perishable retail verticals."
+    )
+    receipt_footer = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Custom bilingual receipt footer displayed on thermal & digital receipts."
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -389,6 +438,11 @@ class User(AbstractUser):
             "(Owner has full store control; other roles are governed by RBAC v2)."
         ),
     )
+    class Language(models.TextChoices):
+        EN = 'en', 'English'
+        SI = 'si', 'සිංහල'
+        TA = 'ta', 'தமிழ்'
+
     must_change_password = models.BooleanField(
         default=False,
         help_text="Forces user to change password on next login (e.g., after owner reset or invite)."
@@ -398,6 +452,12 @@ class User(AbstractUser):
         blank=True,
         default='',
         help_text="Hashed 4-8 digit approval PIN used by OWNER/MANAGER to authorize cashier returns."
+    )
+    preferred_language = models.CharField(
+        max_length=8,
+        choices=Language.choices,
+        default=Language.EN,
+        help_text="UI language preference (en=English, si=Sinhala, ta=Tamil)."
     )
 
     @property

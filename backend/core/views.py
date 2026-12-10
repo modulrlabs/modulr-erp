@@ -20,6 +20,7 @@ from .authentication import clear_refresh_cookie, enforce_cookie_csrf, set_refre
 from .filters import AuditLogFilter
 from .mixins import ShopScopedViewSetMixin
 from .models import AuditLog, PosDevice, PromoCoupon, Shop, ShopSettings, User
+from .onboarding_templates import get_template, list_templates
 from .permissions import (
     EnforcePasswordChange,
     HasActiveSubscription,
@@ -35,6 +36,7 @@ from .serializers import (
     CustomTokenObtainPairSerializer,
     LoginResponseSerializer,
     ManagerApprovalPinSerializer,
+    OnboardingApplySerializer,
     PlatformShopSerializer,
     PlatformShopSubscriptionUpdateSerializer,
     PosDeviceRegisterSerializer,
@@ -46,6 +48,7 @@ from .serializers import (
     StaffSerializer,
     StaffUpdateSerializer,
     SubmitSubscriptionPaymentSerializer,
+    UserLanguageSerializer,
     UserMeSerializer,
 )
 from .staff_utils import (
@@ -538,6 +541,21 @@ class CurrentUserView(APIView):
         serializer = UserMeSerializer(request.user)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @extend_schema(
+        request=UserLanguageSerializer,
+        responses={200: UserMeSerializer},
+        summary="Update current user's preferred UI language"
+    )
+    def patch(self, request, *args, **kwargs):
+        serializer = UserLanguageSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        new_lang = serializer.validated_data['preferred_language']
+        if user.preferred_language != new_lang:
+            user.preferred_language = new_lang
+            user.save(update_fields=['preferred_language'])
+        return Response(UserMeSerializer(user).data, status=status.HTTP_200_OK)
+
 
 class ChangePasswordView(APIView):
     """
@@ -893,6 +911,8 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
         return settings_obj
 
     def perform_update(self, serializer):
+        if getattr(self.request.user, 'role', None) != User.Role.OWNER:
+            raise PermissionDenied("Only the Shop Owner may update shop configuration and UI mode.")
         instance = self.get_object()
         tracked_fields = (
             'managers_can_edit_products',
@@ -911,6 +931,11 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'business_type',
+            'ui_mode',
+            'onboarding_completed',
+            'enable_batch_expiry',
+            'receipt_footer',
         )
         before_state = {field: getattr(instance, field) for field in tracked_fields}
         updated = serializer.save()
@@ -1263,3 +1288,186 @@ class PlatformShopSubscriptionUpdateView(APIView):
 
         refreshed = self._get_shop(shop_id)
         return Response(PlatformShopSerializer(refreshed).data, status=status.HTTP_200_OK)
+
+
+class OnboardingTemplatesView(APIView):
+    """
+    Lists available data-driven starter business templates (`GET /api/core/onboarding/templates/`).
+    """
+    permission_classes = [permissions.IsAuthenticated, EnforcePasswordChange]
+
+    @extend_schema(
+        responses={200: dict},
+        summary="List retail vertical onboarding starter templates",
+    )
+    def get(self, request, *args, **kwargs):
+        templates = list_templates()
+        return Response({'results': templates}, status=status.HTTP_200_OK)
+
+
+class OnboardingApplyView(APIView):
+    """
+    Applies a starter template idempotently to the caller's shop (`POST /api/core/onboarding/apply/`).
+    Strictly OWNER-only and scoped to `request.user.shop`.
+    """
+    permission_classes = [
+        permissions.IsAuthenticated,
+        EnforcePasswordChange,
+        IsShopOwner,
+        HasActiveSubscription,
+    ]
+
+    @extend_schema(
+        request=OnboardingApplySerializer,
+        responses={200: dict},
+        summary="Apply business-type starter template to owner's shop",
+    )
+    def post(self, request, *args, **kwargs):
+        from decimal import Decimal
+
+        from inventory.models import Category, Product, StockMovement, UnitOfMeasure
+
+        shop = getattr(request.user, 'shop', None)
+        if not shop or not shop.is_active:
+            raise PermissionDenied("Active shop membership required.")
+
+        serializer = OnboardingApplySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        business_type = data['business_type']
+        include_samples = bool(data.get('include_samples', False))
+        apply_recommended_flags = bool(data.get('apply_recommended_flags', True))
+        mark_completed = bool(data.get('mark_completed', True))
+
+        template = get_template(business_type)
+        categories_created = 0
+        units_created = 0
+        samples_created = 0
+
+        with transaction.atomic():
+            locked_shop = Shop.objects.select_for_update().get(pk=shop.pk)
+            settings_obj, _ = ShopSettings.objects.select_for_update().get_or_create(shop=locked_shop)
+
+            settings_obj.business_type = business_type
+            if apply_recommended_flags:
+                flags = template.get('recommended_flags', {})
+                if 'enable_credit_module' in flags:
+                    locked_shop.enable_credit_module = bool(flags['enable_credit_module'])
+                    locked_shop.save(update_fields=['enable_credit_module', 'updated_at'])
+                if 'enable_batch_expiry' in flags:
+                    settings_obj.enable_batch_expiry = bool(flags['enable_batch_expiry'])
+                if 'require_pos_shift' in flags:
+                    settings_obj.require_pos_shift = bool(flags['require_pos_shift'])
+
+            if not (settings_obj.receipt_footer or '').strip():
+                settings_obj.receipt_footer = template.get('receipt_footer', '')[:255]
+
+            if mark_completed:
+                settings_obj.onboarding_completed = True
+
+            settings_obj.save()
+
+            # 1. Seed Categories idempotently
+            cat_by_lower_name: dict[str, Category] = {
+                c.name.strip().lower(): c
+                for c in Category.objects.filter(shop=locked_shop, is_deleted=False)
+            }
+            for cat_def in template.get('categories', []):
+                key = cat_def['name'].strip().lower()
+                if key not in cat_by_lower_name:
+                    cat = Category.objects.create(
+                        shop=locked_shop,
+                        name=cat_def['name'][:150],
+                        description=cat_def.get('description', ''),
+                    )
+                    cat_by_lower_name[key] = cat
+                    categories_created += 1
+
+            # 2. Seed Units of Measure idempotently
+            existing_uoms = {
+                u.symbol.strip().lower(): u
+                for u in UnitOfMeasure.objects.filter(shop=locked_shop, is_deleted=False)
+            }
+            for unit_def in template.get('units', []):
+                key = unit_def['symbol'].strip().lower()
+                if key not in existing_uoms:
+                    uom = UnitOfMeasure.objects.create(
+                        shop=locked_shop,
+                        symbol=unit_def['symbol'][:20],
+                        name=unit_def['name'][:60],
+                        allow_decimal=bool(unit_def.get('allow_decimal', True)),
+                    )
+                    existing_uoms[key] = uom
+                    units_created += 1
+
+            # 3. Optional opt-in sample products (never duplicate if run twice)
+            if include_samples:
+                for prod_def in template.get('sample_products', []):
+                    sku = (prod_def.get('sku') or '').strip()
+                    name = prod_def['name'].strip()
+                    exists = Product.objects.filter(
+                        shop=locked_shop,
+                        is_deleted=False,
+                    ).filter(
+                        Q(sku__iexact=sku) if sku else Q(name__iexact=name)
+                    ).exists()
+                    if exists:
+                        continue
+
+                    cat_obj = cat_by_lower_name.get(prod_def['category'].strip().lower())
+                    qty = Decimal(str(prod_def.get('stock_quantity', '0.000')))
+                    product = Product.objects.create(
+                        shop=locked_shop,
+                        category=cat_obj,
+                        name=name[:255],
+                        sku=sku[:64],
+                        unit_of_measure=(prod_def.get('unit_of_measure') or 'pcs')[:20],
+                        cost_price=Decimal(str(prod_def.get('cost_price', '0.00'))),
+                        selling_price=Decimal(str(prod_def['selling_price'])),
+                        reorder_level=Decimal(str(prod_def.get('reorder_level', '5.000'))),
+                        stock_quantity=qty,
+                        is_sample=True,
+                    )
+                    if qty > Decimal('0.000'):
+                        StockMovement.objects.create(
+                            shop=locked_shop,
+                            product=product,
+                            movement_type=StockMovement.MovementType.INITIAL_STOCK,
+                            quantity_change=qty,
+                            balance_after=qty,
+                            reference_type='OnboardingTemplate',
+                            reference_id=str(product.public_id),
+                            notes=f'Onboarding sample starter product ({business_type})',
+                            performed_by=request.user,
+                        )
+                    samples_created += 1
+
+            log_audit_event(
+                action='ONBOARDING_TEMPLATE_APPLIED',
+                target_model='ShopSettings',
+                target_id=str(locked_shop.public_id),
+                shop=locked_shop,
+                actor=request.user,
+                after_state={
+                    'business_type': business_type,
+                    'include_samples': include_samples,
+                    'categories_created': categories_created,
+                    'units_created': units_created,
+                    'samples_created': samples_created,
+                    'onboarding_completed': settings_obj.onboarding_completed,
+                },
+            )
+
+        locked_shop.refresh_from_db()
+        return Response(
+            {
+                'message': 'Starter template applied successfully.',
+                'business_type': business_type,
+                'categories_created': categories_created,
+                'units_created': units_created,
+                'samples_created': samples_created,
+                'shop': ShopSerializer(locked_shop).data,
+            },
+            status=status.HTTP_200_OK,
+        )

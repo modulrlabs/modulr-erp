@@ -1,7 +1,8 @@
 import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { isUiModeAllowed } from '../config/navConfig';
 import { getDefaultHomeRoute, useAuthStore } from '../stores/authStore';
-import type { ShopFeatures } from '../types/erp';
+import type { ShopFeatures, UIMode } from '../types/erp';
 
 export const ProtectedRoute: React.FC = () => {
   const { user, mustChangePassword, isInitialized } = useAuthStore();
@@ -41,7 +42,12 @@ export const PublicOnlyRoute: React.FC = () => {
       ? '/change-password'
       : user.is_superuser && !shop
       ? '/platform-admin'
-      : getDefaultHomeRoute(user.role, Boolean(user.is_superuser), permissions.length > 0);
+      : getDefaultHomeRoute(
+          user.role,
+          Boolean(user.is_superuser),
+          permissions.length > 0,
+          shop?.ui_mode ?? 'SIMPLE'
+        );
     return <Navigate to={target} replace />;
   }
 
@@ -117,6 +123,33 @@ export const SuperUserGuard: React.FC<{ children?: React.ReactNode }> = ({ child
 
   if (!user?.is_superuser) {
     return <Navigate to="/forbidden" replace />;
+  }
+
+  return children ? <>{children}</> : <Outlet />;
+};
+
+interface ModeGuardProps {
+  minMode: UIMode;
+  children?: React.ReactNode;
+}
+
+export const ModeGuard: React.FC<ModeGuardProps> = ({ minMode, children }) => {
+  const user = useAuthStore((s) => s.user);
+  const shop = useAuthStore((s) => s.shop);
+  const permissions = useAuthStore((s) => s.permissions);
+
+  if (!shop) {
+    return children ? <>{children}</> : <Outlet />;
+  }
+
+  if (!isUiModeAllowed(shop.ui_mode, minMode)) {
+    const fallback = getDefaultHomeRoute(
+      user?.role,
+      Boolean(user?.is_superuser),
+      permissions.length > 0,
+      shop.ui_mode ?? 'SIMPLE'
+    );
+    return <Navigate to={fallback} replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;

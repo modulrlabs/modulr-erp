@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -11,8 +13,10 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShoppingCart,
 } from 'lucide-react';
 import { getOfflineReviewQueue } from '../../api/offline';
+import { EmptyState } from '../../components/EmptyState';
 import { useAnyPermission } from '../../hooks/usePermission';
 import { formatLKR } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
@@ -36,6 +40,8 @@ function getStatusBadgeClass(status: InvoiceStatus): string {
 }
 
 export const InvoicesPage: React.FC = () => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const canViewShifts = useAnyPermission([
     'shifts.manage_own',
@@ -303,10 +309,15 @@ export const InvoicesPage: React.FC = () => {
             <span className="text-xs">Loading invoices...</span>
           </div>
         ) : invoices.length === 0 ? (
-          <div className="py-12 text-center text-slate-400">
-            <FileText className="h-8 w-8 mx-auto text-slate-300 stroke-[1.5]" />
-            <p className="mt-2 text-sm font-semibold text-slate-700">No invoices found</p>
-            <p className="text-xs text-slate-400">Try adjusting your search or date filters</p>
+          <div className="p-6">
+            <EmptyState
+              icon={FileText}
+              title={t('invoices.emptyTitle')}
+              description={t('invoices.emptyDesc')}
+              ctaLabel={t('invoices.emptyCta')}
+              ctaIcon={ShoppingCart}
+              onCtaClick={() => navigate('/pos')}
+            />
           </div>
         ) : (
           <>

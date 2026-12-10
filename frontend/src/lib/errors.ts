@@ -1,11 +1,5 @@
 import axios from 'axios';
-
-const DEFAULT_SERVER_ERROR =
-  'Something went wrong on the server. Please try again in a moment.';
-const DEFAULT_NETWORK_ERROR =
-  'Connection problem — please check your internet connection and try again.';
-const DEFAULT_RATE_LIMIT_ERROR =
-  'Too many requests. Please wait a moment and try again.';
+import i18n from '../i18n';
 
 function sanitizeHumanText(raw: string): string | null {
   const trimmed = raw.trim();
@@ -26,7 +20,7 @@ function sanitizeHumanText(raw: string): string | null {
   return trimmed.length > 260 ? `${trimmed.slice(0, 257)}...` : trimmed;
 }
 
-export function extractFriendlyApiError(err: unknown, fallback = 'Request failed. Please try again.'): string {
+export function extractFriendlyApiError(err: unknown, fallback = i18n.t('errors.generic')): string {
   if (!axios.isAxiosError(err)) {
     if (err instanceof Error) {
       return sanitizeHumanText(err.message) || fallback;
@@ -35,17 +29,25 @@ export function extractFriendlyApiError(err: unknown, fallback = 'Request failed
   }
 
   if (!err.response) {
-    return DEFAULT_NETWORK_ERROR;
+    return i18n.t('errors.network');
   }
 
   const { status, data } = err.response;
 
   if (status >= 500) {
-    return DEFAULT_SERVER_ERROR;
+    return i18n.t('errors.server');
+  }
+
+  if (status === 402) {
+    return i18n.t('errors.subscriptionExpired');
+  }
+
+  if (status === 403 && !data) {
+    return i18n.t('errors.forbidden');
   }
 
   if (status === 429) {
-    return DEFAULT_RATE_LIMIT_ERROR;
+    return 'Too many requests. Please wait a moment and try again.';
   }
 
   if (typeof data === 'string') {

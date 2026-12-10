@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowLeft,
@@ -17,6 +18,7 @@ import {
   User,
 } from 'lucide-react';
 import { apiClient, syncAuthMe } from '../../api/client';
+import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { extractFriendlyApiError } from '../../lib/errors';
 import {
   FOUNDER_COUPON_CODE,
@@ -52,6 +54,7 @@ function parseCycleParam(raw: string | null): BillingCycle {
 }
 
 export const RegisterShopPage: React.FC = () => {
+  const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const initialPlan = parsePlanParam(searchParams.get('plan'));
   const initialCycle = parseCycleParam(searchParams.get('cycle'));
@@ -120,7 +123,12 @@ export const RegisterShopPage: React.FC = () => {
     const target =
       user.is_superuser && !shop
         ? '/platform-admin'
-        : getDefaultHomeRoute(user.role, Boolean(user.is_superuser), permissions.length > 0);
+        : getDefaultHomeRoute(
+            user.role,
+            Boolean(user.is_superuser),
+            permissions.length > 0,
+            shop?.ui_mode ?? 'SIMPLE'
+          );
     return <Navigate to={target} replace />;
   }
 
@@ -274,7 +282,8 @@ export const RegisterShopPage: React.FC = () => {
       getDefaultHomeRoute(
         registeredUserRole,
         Boolean(user?.is_superuser),
-        latestPerms.length > 0
+        latestPerms.length > 0,
+        registeredShop?.ui_mode ?? 'SIMPLE'
       ),
       { replace: true }
     );
@@ -466,7 +475,7 @@ export const RegisterShopPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-50 py-8 sm:py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-5xl mx-auto space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to="/"
             className="inline-flex min-h-[44px] items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-600 hover:text-indigo-600"
@@ -475,12 +484,15 @@ export const RegisterShopPage: React.FC = () => {
             <span>Back to Pricing</span>
           </Link>
 
-          <Link
-            to="/login"
-            className="inline-flex min-h-[44px] items-center text-xs sm:text-sm font-bold text-indigo-600 hover:text-indigo-700"
-          >
-            Already registered? Sign In
-          </Link>
+          <div className="flex items-center gap-2.5">
+            <LanguageSwitcher compact />
+            <Link
+              to="/login"
+              className="inline-flex min-h-[44px] items-center text-xs sm:text-sm font-bold text-indigo-600 hover:text-indigo-700"
+            >
+              {t('auth.signInLink')}
+            </Link>
+          </div>
         </div>
 
         <div className="text-center max-w-2xl mx-auto">
@@ -488,10 +500,10 @@ export const RegisterShopPage: React.FC = () => {
             <Store className="h-7 w-7" />
           </div>
           <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-            Start Your 14-Day Free Trial
+            {t('auth.registerTitle')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600">
-            Instant store activation with zero credit card required.
+            {t('auth.registerSubtitle')}
           </p>
         </div>
 

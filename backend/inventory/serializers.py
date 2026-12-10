@@ -8,7 +8,39 @@ from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.rbac import get_request_permissions
 
-from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement
+from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement, UnitOfMeasure
+
+
+class UnitOfMeasureSerializer(serializers.ModelSerializer):
+    """
+    Serializer for shop-scoped Units of Measure (pcs, kg, L, box, etc.).
+    """
+    class Meta:
+        model = UnitOfMeasure
+        fields = (
+            'id',
+            'public_id',
+            'symbol',
+            'name',
+            'allow_decimal',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = ('id', 'public_id', 'created_at', 'updated_at')
+
+    def validate_symbol(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError("Unit symbol is required.")
+        request = self.context.get('request')
+        shop = getattr(getattr(request, 'user', None), 'shop', None)
+        if shop:
+            qs = UnitOfMeasure.objects.filter(shop=shop, symbol__iexact=cleaned, is_deleted=False)
+            if self.instance:
+                qs = qs.exclude(id=self.instance.id)
+            if qs.exists():
+                raise serializers.ValidationError(f"Unit '{cleaned}' already exists in your shop.")
+        return cleaned
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -86,12 +118,15 @@ class ProductSerializer(serializers.ModelSerializer):
             'category_name',
             'name',
             'barcode',
+            'sku',
+            'unit_of_measure',
             'cost_price',
             'selling_price',
             'stock_quantity',
             'reorder_level',
             'is_low_stock',
             'needs_label_reprint',
+            'is_sample',
             'created_at',
             'updated_at',
         )
@@ -100,6 +135,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'public_id',
             'is_low_stock',
             'needs_label_reprint',
+            'is_sample',
             'created_at',
             'updated_at',
         )
@@ -159,6 +195,26 @@ class ProductSerializer(serializers.ModelSerializer):
             )
 
         return barcode
+
+    def validate_sku(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            return ''
+        request = self.context.get('request')
+        shop = getattr(getattr(request, 'user', None), 'shop', None)
+        if shop:
+            qs = Product.objects.filter(shop=shop, sku__iexact=cleaned, is_deleted=False)
+            if self.instance:
+                qs = qs.exclude(id=self.instance.id)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    f"Another product with SKU '{cleaned}' already exists in your shop."
+                )
+        return cleaned
+
+    def validate_unit_of_measure(self, value):
+        cleaned = (value or '').strip()
+        return cleaned or 'pcs'
 
     def validate(self, attrs):
         """
