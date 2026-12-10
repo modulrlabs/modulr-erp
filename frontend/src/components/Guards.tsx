@@ -1,5 +1,6 @@
 import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import type { NavShopFlagKey } from '../config/navConfig';
 import { isUiModeAllowed } from '../config/navConfig';
 import { getDefaultHomeRoute, useAuthStore } from '../stores/authStore';
 import type { ShopFeatures, UIMode } from '../types/erp';
@@ -150,6 +151,26 @@ export const ModeGuard: React.FC<ModeGuardProps> = ({ minMode, children }) => {
       shop.ui_mode ?? 'SIMPLE'
     );
     return <Navigate to={fallback} replace />;
+  }
+
+  return children ? <>{children}</> : <Outlet />;
+};
+
+interface ShopFlagGuardProps {
+  flag: NavShopFlagKey;
+  children?: React.ReactNode;
+}
+
+export const ShopFlagGuard: React.FC<ShopFlagGuardProps> = ({ flag, children }) => {
+  const user = useAuthStore((s) => s.user);
+  const shop = useAuthStore((s) => s.shop);
+
+  if (user?.is_superuser && !shop) {
+    return <Navigate to="/platform-admin" replace />;
+  }
+
+  if (!shop?.[flag]) {
+    return <Navigate to="/forbidden" replace />;
   }
 
   return children ? <>{children}</> : <Outlet />;

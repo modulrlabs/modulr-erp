@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
@@ -8,7 +9,16 @@ from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.rbac import get_request_permissions
 
-from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement, UnitOfMeasure
+from .models import (
+    Category,
+    Product,
+    ProductBatch,
+    ProductUnit,
+    StockAdjustment,
+    StockMovement,
+    UnitOfMeasure,
+    is_base_unit_integer_only,
+)
 
 
 class UnitOfMeasureSerializer(serializers.ModelSerializer):
@@ -91,6 +101,145 @@ class CategorySerializer(serializers.ModelSerializer):
         return value.strip()
 
 
+class ProductUnitSerializer(serializers.ModelSerializer):
+    """
+    Serializer for packaging units over a Product's BASE unit_of_measure.
+    """
+
+    product_public_id = serializers.UUIDField(source='product.public_id', read_only=True)
+    effective_selling_price = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        read_only=True,
+    )
+
+    class Meta:
+        model = ProductUnit
+        fields = (
+            'id',
+            'public_id',
+            'product',
+            'product_public_id',
+            'name',
+            'conversion_factor',
+            'barcode',
+            'selling_price',
+            'effective_selling_price',
+            'is_active',
+            'sort_order',
+            'created_at',
+            'updated_at',
+        )
+        read_only_fields = (
+            'id',
+            'public_id',
+            'product',
+            'product_public_id',
+            'effective_selling_price',
+            'created_at',
+            'updated_at',
+        )
+
+    def _get_shop_and_product(self):
+        request = self.context.get('request')
+        shop = getattr(getattr(request, 'user', None), 'shop', None)
+        product = self.context.get('product') or getattr(self.instance, 'product', None)
+        if not shop and product is not None:
+            shop = product.shop
+        return shop, product
+
+    def validate_name(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Unit name is required.')
+        return cleaned
+
+    def validate_conversion_factor(self, value):
+        if value is None or value <= Decimal('0.000'):
+            raise serializers.ValidationError('Conversion factor must be greater than zero.')
+        return value
+
+    def validate_selling_price(self, value):
+        if value is not None and value < Decimal('0.00'):
+            raise serializers.ValidationError('Selling price cannot be negative.')
+        return value
+
+    def validate_barcode(self, value):
+        if not value:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        return cleaned
+
+    def validate(self, attrs):
+        shop, product = self._get_shop_and_product()
+        if product is None or shop is None:
+            raise serializers.ValidationError({'product': 'Valid parent product is required.'})
+
+        name = attrs.get('name', getattr(self.instance, 'name', '')).strip()
+        factor = attrs.get(
+            'conversion_factor',
+            getattr(self.instance, 'conversion_factor', None),
+        )
+        barcode = attrs.get('barcode', getattr(self.instance, 'barcode', None))
+        is_active = attrs.get('is_active', getattr(self.instance, 'is_active', True))
+
+        if factor is not None and is_base_unit_integer_only(product):
+            if (factor % Decimal('1')) != Decimal('0'):
+                raise serializers.ValidationError({
+                    'conversion_factor': (
+                        f"Conversion factor ({factor}) would produce fractional base quantities "
+                        f"for integer-only unit '{product.unit_of_measure}'."
+                    )
+                })
+
+        dup_name_qs = ProductUnit.objects.filter(
+            shop=shop,
+            product=product,
+            name__iexact=name,
+        )
+        if self.instance:
+            dup_name_qs = dup_name_qs.exclude(pk=self.instance.pk)
+        if dup_name_qs.exists():
+            raise serializers.ValidationError({
+                'name': f"Unit '{name}' already exists for this product."
+            })
+
+        if barcode and is_active:
+            if Product.objects.filter(shop=shop, is_deleted=False, barcode=barcode).exists():
+                raise serializers.ValidationError({
+                    'barcode': f"Barcode '{barcode}' is already assigned to a product in your shop."
+                })
+            dup_unit_qs = ProductUnit.objects.filter(
+                shop=shop,
+                is_active=True,
+                barcode=barcode,
+            )
+            if self.instance:
+                dup_unit_qs = dup_unit_qs.exclude(pk=self.instance.pk)
+            if dup_unit_qs.exists():
+                raise serializers.ValidationError({
+                    'barcode': f"Barcode '{barcode}' is already assigned to another packaging unit."
+                })
+
+        return attrs
+
+    def create(self, validated_data):
+        try:
+            return super().create(validated_data)
+        except DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, 'message_dict') else exc.messages
+            raise serializers.ValidationError(detail) from exc
+
+    def update(self, instance, validated_data):
+        try:
+            return super().update(instance, validated_data)
+        except DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, 'message_dict') else exc.messages
+            raise serializers.ValidationError(detail) from exc
+
+
 class ProductSerializer(serializers.ModelSerializer):
     """
     Serializer for Products with Multi-Tenant Validation and Role-Based Field Filtering.
@@ -107,6 +256,9 @@ class ProductSerializer(serializers.ModelSerializer):
     is_low_stock = serializers.BooleanField(
         read_only=True,
         help_text="True if stock_quantity is at or below the reorder_level."
+    )
+    units = serializers.SerializerMethodField(
+        help_text="Active packaging units available when multi_unit_enabled or prefetched."
     )
 
     class Meta:
@@ -127,6 +279,7 @@ class ProductSerializer(serializers.ModelSerializer):
             'is_low_stock',
             'needs_label_reprint',
             'is_sample',
+            'units',
             'created_at',
             'updated_at',
         )
@@ -136,9 +289,20 @@ class ProductSerializer(serializers.ModelSerializer):
             'is_low_stock',
             'needs_label_reprint',
             'is_sample',
+            'units',
             'created_at',
             'updated_at',
         )
+
+    def get_units(self, obj) -> list[dict]:
+        prefetched = getattr(obj, '_prefetched_objects_cache', None)
+        if prefetched and 'units' in prefetched:
+            unit_objs = [u for u in prefetched['units'] if u.is_active]
+            return ProductUnitSerializer(unit_objs, many=True).data
+        if self.context.get('include_units'):
+            unit_objs = obj.units.filter(is_active=True).order_by('sort_order', 'name', 'id')
+            return ProductUnitSerializer(unit_objs, many=True).data
+        return []
 
     def __init__(self, *args, **kwargs):
         """
@@ -192,6 +356,11 @@ class ProductSerializer(serializers.ModelSerializer):
         if queryset.exists():
             raise serializers.ValidationError(
                 f"Another product with barcode '{barcode}' already exists in your shop."
+            )
+
+        if ProductUnit.objects.filter(shop=shop, is_active=True, barcode=barcode).exists():
+            raise serializers.ValidationError(
+                f"Barcode '{barcode}' is already assigned to a product packaging unit in your shop."
             )
 
         return barcode

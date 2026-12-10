@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import Decimal from 'decimal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,6 +15,7 @@ import {
   subtractMoney,
   sumMoney,
 } from '../../lib/money';
+import { useAuthStore } from '../../stores/authStore';
 import type {
   CreateGRNItemPayload,
   GRNPaymentMethod,
@@ -30,6 +32,7 @@ interface NewGRNModalProps {
 interface DraftLineItem {
   key: string;
   productId: string;
+  unitId: string;
   quantity: string;
   unitCost: string;
   batchNumber: string;
@@ -48,6 +51,7 @@ function makeEmptyLine(index: number): DraftLineItem {
   return {
     key: `line-${Date.now()}-${index}`,
     productId: '',
+    unitId: '',
     quantity: '1.000',
     unitCost: '0.00',
     batchNumber: '',
@@ -60,6 +64,9 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
   onClose,
   onSuccess,
 }) => {
+  const { t } = useTranslation();
+  const shop = useAuthStore((s) => s.shop);
+  const multiUnitEnabled = Boolean(shop?.multi_unit_enabled);
   const queryClient = useQueryClient();
 
   const [supplierId, setSupplierId] = useState('');
@@ -79,8 +86,8 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
   });
 
   const { data: productsData } = useQuery({
-    queryKey: ['products', { page_size: 100 }],
-    queryFn: () => getProducts({ page_size: 100 }),
+    queryKey: ['products', { page_size: 100, include_units: multiUnitEnabled }],
+    queryFn: () => getProducts({ page_size: 100, include_units: multiUnitEnabled || undefined }),
     enabled: isOpen,
   });
 
@@ -169,8 +176,34 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
         return {
           ...row,
           productId: nextProductId,
+          unitId: '',
           unitCost:
             product?.cost_price !== undefined ? formatMoneyFixed(product.cost_price) : row.unitCost,
+        };
+      })
+    );
+  };
+
+  const handleUnitChange = (idx: number, nextUnitId: string) => {
+    setLines((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        const product = productMap.get(row.productId);
+        const matchedUnit = product?.units?.find((u) => String(u.id) === nextUnitId);
+        let suggestedCost = row.unitCost;
+        if (product?.cost_price !== undefined) {
+          if (matchedUnit) {
+            suggestedCost = multiplyMoney(product.cost_price, matchedUnit.conversion_factor)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+              .toFixed(2);
+          } else {
+            suggestedCost = formatMoneyFixed(product.cost_price);
+          }
+        }
+        return {
+          ...row,
+          unitId: nextUnitId,
+          unitCost: suggestedCost,
         };
       })
     );
@@ -212,6 +245,9 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
         quantity: formatQuantityFixed(qtyDec),
         unit_cost: formatMoneyFixed(costDec),
       };
+      if (row.unitId) {
+        itemPayload.unit_id = parseInt(row.unitId, 10);
+      }
       const trimmedBatch = row.batchNumber.trim();
       if (trimmedBatch) {
         itemPayload.batch_number = trimmedBatch;
@@ -352,12 +388,27 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              {lines.map((row, idx) => (
+              {lines.map((row, idx) => {
+                const selectedProduct = productMap.get(row.productId);
+                const rowUnits = selectedProduct?.units ?? [];
+                const activeUnit = rowUnits.find((u) => String(u.id) === row.unitId);
+                const baseUom = selectedProduct?.unit_of_measure || 'pcs';
+                const currentUnitLabel = activeUnit ? activeUnit.name : baseUom;
+                const factorDec = activeUnit
+                  ? parseQuantity(activeUnit.conversion_factor)
+                  : new Decimal(1);
+                const baseQtyPreview = parseQuantity(row.quantity).times(factorDec);
+                const unitCostDec = parseMoney(row.unitCost);
+                const costPerBasePreview = factorDec.gt(0)
+                  ? unitCostDec.dividedBy(factorDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+                  : new Decimal(0);
+
+                return (
                 <div
                   key={row.key}
                   className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
                 >
-                  <div className="sm:col-span-5">
+                  <div className={multiUnitEnabled && rowUnits.length > 0 ? 'sm:col-span-3' : 'sm:col-span-5'}>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
                       Product *
                     </label>
@@ -369,11 +420,31 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
                       <option value="">-- Select Product --</option>
                       {products.map((p) => (
                         <option key={p.public_id} value={p.id}>
-                          {p.name} (Stk: {formatQuantityFixed(p.stock_quantity)})
+                          {p.name} (Stk: {formatQuantityFixed(p.stock_quantity)} {p.unit_of_measure || 'pcs'})
                         </option>
                       ))}
                     </select>
                   </div>
+
+                  {multiUnitEnabled && rowUnits.length > 0 && (
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        {t('purchasing.receivingUnitLabel')}
+                      </label>
+                      <select
+                        value={row.unitId}
+                        onChange={(e) => handleUnitChange(idx, e.target.value)}
+                        className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-2 py-2 text-xs text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
+                      >
+                        <option value="">{baseUom}</option>
+                        {rowUnits.map((u) => (
+                          <option key={u.public_id} value={u.id}>
+                            {u.name} (x{parseQuantity(u.conversion_factor).toString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 sm:contents gap-2">
                     <div className="sm:col-span-2">
@@ -398,7 +469,7 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
 
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Unit Cost *
+                        {t('purchasing.costPerUnitLabel', { unit: currentUnitLabel })} *
                       </label>
                       <input
                         type="number"
@@ -435,6 +506,16 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
+
+                  {activeUnit && baseQtyPreview.gt(0) && (
+                    <div className="sm:col-span-12 text-[11px] font-medium text-indigo-700 bg-indigo-50/70 rounded-lg px-2.5 py-1.5">
+                      {t('purchasing.baseImpactHint', {
+                        qty: formatQuantityFixed(baseQtyPreview),
+                        base: baseUom,
+                        cost: formatLKR(costPerBasePreview),
+                      })}
+                    </div>
+                  )}
 
                   <div className="sm:col-span-12 grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/70">
                     <div>
@@ -475,7 +556,8 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

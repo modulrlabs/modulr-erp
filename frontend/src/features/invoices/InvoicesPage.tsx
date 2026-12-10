@@ -10,12 +10,13 @@ import {
   Clock,
   Eye,
   FileText,
+  QrCode,
   RefreshCw,
   Search,
   ShieldAlert,
   ShoppingCart,
 } from 'lucide-react';
-import { getOfflineReviewQueue } from '../../api/offline';
+import { getOfflineReviewQueue, getQrReuseAlerts } from '../../api/offline';
 import { EmptyState } from '../../components/EmptyState';
 import { useAnyPermission } from '../../hooks/usePermission';
 import { formatLKR } from '../../lib/money';
@@ -23,6 +24,7 @@ import { useAuthStore } from '../../stores/authStore';
 import type { InvoiceStatus, PaymentMethod } from '../../types/erp';
 import { InvoiceDetailModal } from './InvoiceDetailModal';
 import { OfflineSyncReviewTab } from './OfflineSyncReviewTab';
+import { QrReuseAlertsTab } from './QrReuseAlertsTab';
 import { RegisterShiftsTab } from './RegisterShiftsTab';
 import { getInvoices } from './invoices.api';
 
@@ -49,7 +51,7 @@ export const InvoicesPage: React.FC = () => {
     'sales.view_all_invoices',
   ]);
   const canReviewOfflineSync = user?.role === 'OWNER' || user?.role === 'MANAGER';
-  const [activeTab, setActiveTab] = useState<'invoices' | 'shifts' | 'offline_review'>('invoices');
+  const [activeTab, setActiveTab] = useState<'invoices' | 'shifts' | 'offline_review' | 'qr_alerts'>('invoices');
 
   const offlineQueueSummaryQuery = useQuery({
     queryKey: ['offline-review-queue', { page: 1, status: '' }],
@@ -57,6 +59,13 @@ export const InvoicesPage: React.FC = () => {
     enabled: canReviewOfflineSync,
   });
   const unresolvedOfflineCount = offlineQueueSummaryQuery.data?.count ?? 0;
+
+  const qrReuseSummaryQuery = useQuery({
+    queryKey: ['qr-reuse-alerts', { page: 1, status: 'FLAGGED' }],
+    queryFn: () => getQrReuseAlerts({ page: 1, page_size: 25, status: 'FLAGGED' }),
+    enabled: canReviewOfflineSync,
+  });
+  const unresolvedQrReuseCount = qrReuseSummaryQuery.data?.count ?? 0;
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -178,6 +187,25 @@ export const InvoicesPage: React.FC = () => {
                   )}
                 </button>
               )}
+              {canReviewOfflineSync && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('qr_alerts')}
+                  className={`flex min-h-[44px] shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                    activeTab === 'qr_alerts'
+                      ? 'border-indigo-600 text-indigo-700'
+                      : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>{t('invoices.tabQrAlerts')}</span>
+                  {unresolvedQrReuseCount > 0 && (
+                    <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-black text-white">
+                      {unresolvedQrReuseCount}
+                    </span>
+                  )}
+                </button>
+              )}
             </nav>
           </div>
         )}
@@ -208,6 +236,30 @@ export const InvoicesPage: React.FC = () => {
           </div>
         )}
 
+      {canReviewOfflineSync &&
+        unresolvedQrReuseCount > 0 &&
+        activeTab !== 'qr_alerts' && (
+          <div
+            role="alert"
+            className="print:hidden mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs sm:text-sm text-red-900"
+          >
+            <div className="flex items-center gap-2">
+              <QrCode className="h-4 w-4 shrink-0 text-red-600" />
+              <span>
+                <strong>{unresolvedQrReuseCount}</strong> invoice
+                {unresolvedQrReuseCount === 1 ? '' : 's'} reused a QR reference within 48 hours.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('qr_alerts')}
+              className="min-h-[40px] rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700 cursor-pointer"
+            >
+              Review QR Alerts
+            </button>
+          </div>
+        )}
+
       {activeTab === 'shifts' && canViewShifts ? (
         <div className="mt-5">
           <RegisterShiftsTab />
@@ -215,6 +267,10 @@ export const InvoicesPage: React.FC = () => {
       ) : activeTab === 'offline_review' && canReviewOfflineSync ? (
         <div className="print:hidden mt-5">
           <OfflineSyncReviewTab onInspectInvoice={(pubId) => setSelectedPublicId(pubId)} />
+        </div>
+      ) : activeTab === 'qr_alerts' && canReviewOfflineSync ? (
+        <div className="print:hidden mt-5">
+          <QrReuseAlertsTab onInspectInvoice={(pubId) => setSelectedPublicId(pubId)} />
         </div>
       ) : (
         <>
@@ -265,6 +321,7 @@ export const InvoicesPage: React.FC = () => {
           <option value="">All Payment Methods</option>
           <option value="CASH">Cash</option>
           <option value="CARD">Card</option>
+          <option value="QR">QR / Digital</option>
           <option value="CREDIT">Credit</option>
           <option value="MIXED">Mixed</option>
         </select>

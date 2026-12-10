@@ -6,6 +6,7 @@ from core.bulk_import import make_import_views
 from .views import (
     CategoryViewSet,
     ProductBatchViewSet,
+    ProductUnitViewSet,
     ProductViewSet,
     StockAdjustmentViewSet,
     UnitOfMeasureViewSet,
@@ -24,5 +25,20 @@ urlpatterns = [
     path('import/template/', ProductImportTemplateView.as_view(), name='inventory-import-template'),
     path('import/validate/', ProductImportValidateView.as_view(), name='inventory-import-validate'),
     path('import/commit/', ProductImportCommitView.as_view(), name='inventory-import-commit'),
+    path(
+        'products/<str:product_public_id>/units/',
+        ProductUnitViewSet.as_view({'get': 'list', 'post': 'create'}),
+        name='product-unit-list',
+    ),
+    path(
+        'products/<str:product_public_id>/units/<uuid:public_id>/',
+        ProductUnitViewSet.as_view({
+            'get': 'retrieve',
+            'put': 'update',
+            'patch': 'partial_update',
+            'delete': 'destroy',
+        }),
+        name='product-unit-detail',
+    ),
     path('', include(router.urls)),
 ]

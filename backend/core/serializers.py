@@ -51,6 +51,11 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
             'whatsapp_supplier_alerts_enabled': False,
             'offline_mode_enabled': False,
             'allow_offline_credit_sales': False,
+            'multi_unit_enabled': False,
+            'price_lists_enabled': False,
+            'qr_payments_enabled': True,
+            'require_qr_reference': True,
+            'block_sale_below_cost': ShopSettings.BelowCostPolicy.OFF,
             'business_type': ShopSettings.BusinessType.OTHER_RETAIL,
             'ui_mode': ShopSettings.UIMode.SIMPLE,
             'onboarding_completed': False,
@@ -68,6 +73,11 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
         'whatsapp_supplier_alerts_enabled': bool(settings_obj.whatsapp_supplier_alerts_enabled),
         'offline_mode_enabled': bool(settings_obj.offline_mode_enabled),
         'allow_offline_credit_sales': bool(settings_obj.allow_offline_credit_sales),
+        'multi_unit_enabled': bool(settings_obj.multi_unit_enabled),
+        'price_lists_enabled': bool(settings_obj.price_lists_enabled),
+        'qr_payments_enabled': bool(settings_obj.qr_payments_enabled),
+        'require_qr_reference': bool(settings_obj.require_qr_reference),
+        'block_sale_below_cost': settings_obj.block_sale_below_cost,
         'business_type': settings_obj.business_type,
         'ui_mode': settings_obj.ui_mode,
         'onboarding_completed': bool(settings_obj.onboarding_completed),
@@ -122,6 +132,11 @@ class ShopSerializer(serializers.ModelSerializer):
     whatsapp_supplier_alerts_enabled = serializers.SerializerMethodField()
     offline_mode_enabled = serializers.SerializerMethodField()
     allow_offline_credit_sales = serializers.SerializerMethodField()
+    multi_unit_enabled = serializers.SerializerMethodField()
+    price_lists_enabled = serializers.SerializerMethodField()
+    qr_payments_enabled = serializers.SerializerMethodField()
+    require_qr_reference = serializers.SerializerMethodField()
+    block_sale_below_cost = serializers.SerializerMethodField()
     business_type = serializers.SerializerMethodField()
     ui_mode = serializers.SerializerMethodField()
     onboarding_completed = serializers.SerializerMethodField()
@@ -172,6 +187,11 @@ class ShopSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'multi_unit_enabled',
+            'price_lists_enabled',
+            'qr_payments_enabled',
+            'require_qr_reference',
+            'block_sale_below_cost',
             'business_type',
             'ui_mode',
             'onboarding_completed',
@@ -210,6 +230,11 @@ class ShopSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'multi_unit_enabled',
+            'price_lists_enabled',
+            'qr_payments_enabled',
+            'require_qr_reference',
+            'block_sale_below_cost',
             'business_type',
             'ui_mode',
             'onboarding_completed',
@@ -268,6 +293,21 @@ class ShopSerializer(serializers.ModelSerializer):
 
     def get_allow_offline_credit_sales(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['allow_offline_credit_sales'])
+
+    def get_multi_unit_enabled(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['multi_unit_enabled'])
+
+    def get_price_lists_enabled(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['price_lists_enabled'])
+
+    def get_qr_payments_enabled(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['qr_payments_enabled'])
+
+    def get_require_qr_reference(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['require_qr_reference'])
+
+    def get_block_sale_below_cost(self, obj) -> str:
+        return str(_get_shop_tax_payload(obj)['block_sale_below_cost'])
 
     def get_business_type(self, obj) -> str:
         return str(_get_shop_tax_payload(obj)['business_type'])
@@ -362,6 +402,11 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'multi_unit_enabled',
+            'price_lists_enabled',
+            'qr_payments_enabled',
+            'require_qr_reference',
+            'block_sale_below_cost',
             'business_type',
             'ui_mode',
             'onboarding_completed',

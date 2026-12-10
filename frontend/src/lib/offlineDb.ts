@@ -3,17 +3,23 @@ import type {
   CartItem,
   Customer,
   InvoiceResponse,
+  OfflineCatalogPriceList,
+  OfflineCatalogResponse,
   OfflineSyncBillPayload,
   PaymentMethod,
   Product,
+  ProductUnit,
+  QrProvider,
   ShopProfile,
+  SplitPaymentsInput,
   TaxMode,
+  UIMode,
   UserRole,
 } from '../types/erp';
 import { formatMoneyFixed, formatQuantityFixed } from './money';
 
 const DB_NAME = 'modulr_pos_offline_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORE_PRODUCTS = 'products';
 const STORE_CUSTOMERS = 'customers';
@@ -22,6 +28,7 @@ const STORE_OFFLINE_META = 'offline_meta';
 
 const META_SESSION_GRANT_KEY = 'session_grant';
 const META_CATALOG_SHOP_KEY = 'catalog_shop_public_id';
+const META_PRICE_LISTS_KEY = 'cached_price_lists';
 
 export interface OfflineCatalogProduct {
   id: number;
@@ -33,14 +40,26 @@ export interface OfflineCatalogProduct {
   tax_rate: string;
   stock_quantity: string;
   unit_of_measure: string;
+  units?: ProductUnit[];
+  unit_barcodes?: string[];
 }
 
 export interface OfflineCustomerCacheRecord {
   id: number;
   public_id: string;
   name: string;
+  phone?: string;
+  price_list_id?: number | null;
   credit_limit: string | null;
   current_balance: string;
+}
+
+export interface OfflineCachedPriceLists {
+  key: string;
+  shop_public_id: string;
+  price_lists_enabled: boolean;
+  default_price_list: OfflineCatalogPriceList | null;
+  customer_price_lists: OfflineCatalogPriceList[];
 }
 
 export interface OfflineSessionGrant {
@@ -57,6 +76,11 @@ export interface OfflineSessionGrant {
   allow_offline_credit_sales: boolean;
   enable_credit_module: boolean;
   enable_pos_customer_phone: boolean;
+  multi_unit_enabled?: boolean;
+  price_lists_enabled?: boolean;
+  qr_payments_enabled?: boolean;
+  require_qr_reference?: boolean;
+  ui_mode?: UIMode;
   client_device_uuid: string;
   device_public_id: string;
   device_code: string;
@@ -93,6 +117,10 @@ export interface StoredOfflineBillRecord {
   items_display: {
     product_id: number;
     product_name: string;
+    unit_id?: number | null;
+    unit_name_snapshot?: string;
+    unit_factor_snapshot?: string;
+    qty_in_unit?: string;
     quantity: string;
     unit_price: string;
     line_total: string;
@@ -120,7 +148,16 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
       if (!db.objectStoreNames.contains(STORE_PRODUCTS)) {
         const prodStore = db.createObjectStore(STORE_PRODUCTS, { keyPath: 'id' });
         prodStore.createIndex('barcode', 'barcode', { unique: false });
+        prodStore.createIndex('unit_barcodes', 'unit_barcodes', { unique: false, multiEntry: true });
         prodStore.createIndex('name', 'name', { unique: false });
+      } else if (request.transaction) {
+        const prodStore = request.transaction.objectStore(STORE_PRODUCTS);
+        if (!prodStore.indexNames.contains('unit_barcodes')) {
+          prodStore.createIndex('unit_barcodes', 'unit_barcodes', {
+            unique: false,
+            multiEntry: true,
+          });
+        }
       }
       if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) {
         const custStore = db.createObjectStore(STORE_CUSTOMERS, { keyPath: 'id' });
@@ -169,6 +206,203 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
+function hydrateOfflineProduct(item: OfflineCatalogProduct): Product {
+  return {
+    id: item.id,
+    public_id: item.public_id,
+    category: null,
+    category_name: null,
+    name: item.name,
+    barcode: item.barcode,
+    sku: item.sku ?? '',
+    unit_of_measure: item.unit_of_measure || 'pcs',
+    selling_price: item.selling_price,
+    stock_quantity: item.stock_quantity,
+    reorder_level: '0.000',
+    is_low_stock: false,
+    units: item.units ?? [],
+  };
+}
+
+/**
+ * Persists minimal non-sensitive Stage 15A catalog (products, pack units, unit barcodes,
+ * default & customer price lists ONLY when price_lists_enabled=True, NEVER cost_price).
+ */
+export async function syncOfflineCatalogFromResponse(
+  catalog: OfflineCatalogResponse,
+  shopTaxRatePct: string
+): Promise<void> {
+  const db = await openOfflineDb();
+  if (!db) return;
+
+  const tx = db.transaction(
+    [STORE_PRODUCTS, STORE_CUSTOMERS, STORE_OFFLINE_META],
+    'readwrite'
+  );
+  const prodStore = tx.objectStore(STORE_PRODUCTS);
+  const custStore = tx.objectStore(STORE_CUSTOMERS);
+  const metaStore = tx.objectStore(STORE_OFFLINE_META);
+
+  prodStore.clear();
+  custStore.clear();
+  metaStore.put({ key: META_CATALOG_SHOP_KEY, value: catalog.shop_public_id });
+
+  for (const p of catalog.products) {
+    const hydratedUnits: ProductUnit[] = (p.units || []).map((u) => ({
+      id: u.id,
+      public_id: u.public_id,
+      product: p.id,
+      product_public_id: p.public_id,
+      name: u.name,
+      conversion_factor: u.conversion_factor,
+      barcode: u.barcode,
+      selling_price: u.selling_price,
+      effective_selling_price: u.effective_selling_price,
+      is_active: true,
+      sort_order: u.sort_order,
+    }));
+    const minimal: OfflineCatalogProduct = {
+      id: p.id,
+      public_id: p.public_id,
+      name: p.name,
+      barcode: p.barcode ?? null,
+      sku: p.sku || null,
+      selling_price: formatMoneyFixed(p.selling_price),
+      tax_rate: formatMoneyFixed(shopTaxRatePct),
+      stock_quantity: formatQuantityFixed(p.stock_quantity),
+      unit_of_measure: p.unit_of_measure || 'pcs',
+      units: hydratedUnits,
+      unit_barcodes: p.unit_barcodes ?? hydratedUnits.map((u) => u.barcode).filter(Boolean) as string[],
+    };
+    prodStore.put(minimal);
+  }
+
+  for (const c of catalog.customers || []) {
+    const custRecord: OfflineCustomerCacheRecord = {
+      id: c.id,
+      public_id: c.public_id,
+      name: c.name,
+      phone: c.phone || '',
+      price_list_id: catalog.price_lists_enabled ? (c.price_list_id ?? null) : null,
+      credit_limit: c.credit_limit ?? null,
+      current_balance: c.total_credit_balance ? formatMoneyFixed(c.total_credit_balance) : '0.00',
+    };
+    custStore.put(custRecord);
+  }
+
+  if (catalog.price_lists_enabled) {
+    const cachedLists: OfflineCachedPriceLists = {
+      key: META_PRICE_LISTS_KEY,
+      shop_public_id: catalog.shop_public_id,
+      price_lists_enabled: true,
+      default_price_list: catalog.default_price_list ?? null,
+      customer_price_lists: catalog.customer_price_lists ?? [],
+    };
+    metaStore.put(cachedLists);
+  } else {
+    metaStore.delete(META_PRICE_LISTS_KEY);
+  }
+
+  await txCompletePromise(tx);
+  db.close();
+}
+
+export async function getCachedPriceLists(): Promise<OfflineCachedPriceLists | null> {
+  const db = await openOfflineDb();
+  if (!db) return null;
+
+  const tx = db.transaction(STORE_OFFLINE_META, 'readonly');
+  const data = (await idbRequestPromise(
+    tx.objectStore(STORE_OFFLINE_META).get(META_PRICE_LISTS_KEY)
+  )) as OfflineCachedPriceLists | undefined;
+  await txCompletePromise(tx);
+  db.close();
+  return data ?? null;
+}
+
+/**
+ * Mirrors server `resolve_line_price` precedence offline using cached non-sensitive price lists:
+ * 1. Explicit list -> 2. Customer price list -> 3. Shop default list -> 4. ProductUnit -> 5. Base Product.
+ */
+export function resolveOfflineLinePrice(params: {
+  product: Product;
+  unit?: ProductUnit | null;
+  qtyInUnit: string | Decimal;
+  customerPriceListId?: number | null;
+  explicitPriceListId?: number | null;
+  cachedPriceLists?: OfflineCachedPriceLists | null;
+}): {
+  unitPrice: string;
+  priceSource: string;
+  priceListId: number | null;
+  priceListName: string | null;
+} {
+  const { product, unit = null, qtyInUnit, customerPriceListId, explicitPriceListId, cachedPriceLists } = params;
+  const qtyDec = new Decimal(qtyInUnit || '1').toDecimalPlaces(3, Decimal.ROUND_HALF_UP);
+
+  if (cachedPriceLists && cachedPriceLists.price_lists_enabled) {
+    const allLists: OfflineCatalogPriceList[] = [];
+    if (cachedPriceLists.default_price_list) {
+      allLists.push(cachedPriceLists.default_price_list);
+    }
+    for (const pl of cachedPriceLists.customer_price_lists || []) {
+      if (!allLists.some((existing) => existing.id === pl.id)) {
+        allLists.push(pl);
+      }
+    }
+
+    const candidates: { source: string; list: OfflineCatalogPriceList }[] = [];
+    const seen = new Set<number>();
+    const pushList = (source: string, listId?: number | null) => {
+      if (!listId || seen.has(listId)) return;
+      const found = allLists.find((l) => l.id === listId);
+      if (found) {
+        seen.add(found.id);
+        candidates.push({ source, list: found });
+      }
+    };
+
+    pushList('EXPLICIT_PRICE_LIST', explicitPriceListId);
+    pushList('CUSTOMER_PRICE_LIST', customerPriceListId);
+    pushList('DEFAULT_PRICE_LIST', cachedPriceLists.default_price_list?.id);
+
+    for (const cand of candidates) {
+      const matchingRules = cand.list.items
+        .filter((rule) => {
+          if (rule.product_id !== product.id) return false;
+          if (unit ? rule.unit_id !== unit.id : rule.unit_id !== null) return false;
+          return new Decimal(rule.min_qty).lte(qtyDec);
+        })
+        .sort((a, b) => new Decimal(b.min_qty).comparedTo(new Decimal(a.min_qty)));
+
+      if (matchingRules.length > 0) {
+        return {
+          unitPrice: formatMoneyFixed(matchingRules[0].price),
+          priceSource: cand.source,
+          priceListId: cand.list.id,
+          priceListName: cand.list.name,
+        };
+      }
+    }
+  }
+
+  if (unit) {
+    return {
+      unitPrice: formatMoneyFixed(unit.effective_selling_price),
+      priceSource: 'PRODUCT_UNIT',
+      priceListId: null,
+      priceListName: null,
+    };
+  }
+
+  return {
+    unitPrice: formatMoneyFixed(product.selling_price),
+    priceSource: 'PRODUCT_BASE',
+    priceListId: null,
+    priceListName: null,
+  };
+}
+
 /**
  * Strips any sensitive fields (e.g. cost_price) and caches ONLY non-sensitive
  * POS catalog data for the currently active shop.
@@ -196,17 +430,21 @@ export async function syncCatalogToIndexedDB(
   metaStore.put({ key: META_CATALOG_SHOP_KEY, value: shopPublicId });
 
   for (const p of products) {
-    const maybeExtended = p as Product & { sku?: string | null; unit_of_measure?: string };
+    const unitBarcodes = (p.units || [])
+      .filter((u) => u.is_active !== false && u.barcode)
+      .map((u) => u.barcode as string);
     const minimal: OfflineCatalogProduct = {
       id: p.id,
       public_id: p.public_id,
       name: p.name,
       barcode: p.barcode ?? null,
-      sku: typeof maybeExtended.sku === 'string' ? maybeExtended.sku : null,
+      sku: typeof p.sku === 'string' ? p.sku : null,
       selling_price: formatMoneyFixed(p.selling_price),
       tax_rate: formatMoneyFixed(shopTaxRatePct),
       stock_quantity: formatQuantityFixed(p.stock_quantity),
-      unit_of_measure: maybeExtended.unit_of_measure || 'unit',
+      unit_of_measure: p.unit_of_measure || 'pcs',
+      units: p.units ?? [],
+      unit_barcodes: unitBarcodes,
     };
     productStore.put(minimal);
   }
@@ -226,48 +464,65 @@ export async function syncCustomersToIndexedDB(
   const custStore = tx.objectStore(STORE_CUSTOMERS);
   custStore.clear();
 
-  if (allowOfflineCreditSales) {
-    for (const c of customers) {
-      const minimal: OfflineCustomerCacheRecord = {
-        id: c.id,
-        public_id: c.public_id,
-        name: c.name,
-        credit_limit: c.credit_limit ?? null,
-        current_balance: formatMoneyFixed(c.total_credit_balance),
-      };
-      custStore.put(minimal);
-    }
+  for (const c of customers) {
+    if (!allowOfflineCreditSales && !c.price_list) continue;
+    const minimal: OfflineCustomerCacheRecord = {
+      id: c.id,
+      public_id: c.public_id,
+      name: c.name,
+      phone: c.phone || '',
+      price_list_id: c.price_list ?? null,
+      credit_limit: allowOfflineCreditSales ? (c.credit_limit ?? null) : null,
+      current_balance: allowOfflineCreditSales
+        ? formatMoneyFixed(c.total_credit_balance)
+        : '0.00',
+    };
+    custStore.put(minimal);
   }
 
   await txCompletePromise(tx);
   db.close();
 }
 
-export async function getCachedProductByBarcode(barcode: string): Promise<Product | null> {
+export async function lookupCachedBarcodeWithUnit(barcode: string): Promise<{
+  product: Product;
+  matchedUnit: ProductUnit | null;
+} | null> {
   const db = await openOfflineDb();
   if (!db) return null;
 
   const code = barcode.trim();
   const tx = db.transaction(STORE_PRODUCTS, 'readonly');
   const store = tx.objectStore(STORE_PRODUCTS);
-  const index = store.index('barcode');
-  const match = (await idbRequestPromise(index.get(code))) as OfflineCatalogProduct | undefined;
+  const directMatch = (await idbRequestPromise(
+    store.index('barcode').get(code)
+  )) as OfflineCatalogProduct | undefined;
+
+  if (directMatch) {
+    await txCompletePromise(tx);
+    db.close();
+    return { product: hydrateOfflineProduct(directMatch), matchedUnit: null };
+  }
+
+  let unitProduct: OfflineCatalogProduct | undefined;
+  if (store.indexNames.contains('unit_barcodes')) {
+    unitProduct = (await idbRequestPromise(
+      store.index('unit_barcodes').get(code)
+    )) as OfflineCatalogProduct | undefined;
+  }
   await txCompletePromise(tx);
   db.close();
 
-  if (!match) return null;
-  return {
-    id: match.id,
-    public_id: match.public_id,
-    category: null,
-    category_name: null,
-    name: match.name,
-    barcode: match.barcode,
-    selling_price: match.selling_price,
-    stock_quantity: match.stock_quantity,
-    reorder_level: '0.000',
-    is_low_stock: false,
-  };
+  if (!unitProduct) return null;
+  const hydrated = hydrateOfflineProduct(unitProduct);
+  const matchedUnit =
+    (hydrated.units || []).find((u) => (u.barcode || '').trim() === code) ?? null;
+  return { product: hydrated, matchedUnit };
+}
+
+export async function getCachedProductByBarcode(barcode: string): Promise<Product | null> {
+  const res = await lookupCachedBarcodeWithUnit(barcode);
+  return res ? res.product : null;
 }
 
 export async function searchCachedProducts(query: string): Promise<Product[]> {
@@ -283,25 +538,16 @@ export async function searchCachedProducts(query: string): Promise<Product[]> {
   return all
     .filter((item) => {
       if (!q) return true;
+      const unitMatch = (item.unit_barcodes || []).some((b) => b.toLowerCase().includes(q));
       return (
         item.name.toLowerCase().includes(q) ||
         (item.barcode?.toLowerCase().includes(q) ?? false) ||
-        (item.sku?.toLowerCase().includes(q) ?? false)
+        (item.sku?.toLowerCase().includes(q) ?? false) ||
+        unitMatch
       );
     })
     .slice(0, 40)
-    .map((item) => ({
-      id: item.id,
-      public_id: item.public_id,
-      category: null,
-      category_name: null,
-      name: item.name,
-      barcode: item.barcode,
-      selling_price: item.selling_price,
-      stock_quantity: item.stock_quantity,
-      reorder_level: '0.000',
-      is_low_stock: false,
-    }));
+    .map(hydrateOfflineProduct);
 }
 
 export async function getCachedCustomers(): Promise<Customer[]> {
@@ -319,7 +565,8 @@ export async function getCachedCustomers(): Promise<Customer[]> {
     id: c.id,
     public_id: c.public_id,
     name: c.name,
-    phone: '',
+    phone: c.phone || '',
+    price_list: c.price_list_id ?? null,
     total_credit_balance: c.current_balance,
     credit_limit: c.credit_limit,
   }));
@@ -424,6 +671,11 @@ export async function saveTerminalBindingAndGrant(params: {
     allow_offline_credit_sales: Boolean(params.shop.allow_offline_credit_sales),
     enable_credit_module: Boolean(params.shop.features.enable_credit_module),
     enable_pos_customer_phone: params.shop.enable_pos_customer_phone ?? true,
+    multi_unit_enabled: Boolean(params.shop.multi_unit_enabled),
+    price_lists_enabled: Boolean(params.shop.price_lists_enabled),
+    qr_payments_enabled: params.shop.qr_payments_enabled ?? true,
+    require_qr_reference: params.shop.require_qr_reference ?? true,
+    ui_mode: params.shop.ui_mode ?? 'SIMPLE',
     client_device_uuid: params.clientDeviceUuid,
     device_public_id: params.devicePublicId,
     device_code: params.deviceCode,
@@ -466,6 +718,7 @@ export async function purgeOfflineCachesOnLogout(): Promise<void> {
     tx.objectStore(STORE_CUSTOMERS).clear();
     tx.objectStore(STORE_OFFLINE_META).delete(META_SESSION_GRANT_KEY);
     tx.objectStore(STORE_OFFLINE_META).delete(META_CATALOG_SHOP_KEY);
+    tx.objectStore(STORE_OFFLINE_META).delete(META_PRICE_LISTS_KEY);
     await txCompletePromise(tx);
     db.close();
   } catch {
@@ -474,6 +727,7 @@ export async function purgeOfflineCachesOnLogout(): Promise<void> {
 }
 
 export function buildCanonicalOfflinePayloadString(params: {
+  payloadVersion?: number;
   deviceUuid: string;
   deviceCode: string;
   sequenceNumber: number;
@@ -484,8 +738,60 @@ export function buildCanonicalOfflinePayloadString(params: {
   amountPaid: string;
   clientTotal: string;
   customerId: number | null;
-  items: { product_id: number; quantity: string; unit_price: string }[];
+  priceListId?: number | string | null;
+  paymentReference?: string;
+  qrProvider?: QrProvider | '';
+  splitPayments?: SplitPaymentsInput | null;
+  items: { product_id: number; unit_id?: number | null; quantity: string; unit_price: string }[];
 }): string {
+  const version = params.payloadVersion ?? 2;
+  if (version >= 2) {
+    const sortedItems = [...params.items].sort((a, b) => {
+      if (a.product_id !== b.product_id) return a.product_id - b.product_id;
+      const ua = a.unit_id != null ? String(a.unit_id) : '';
+      const ub = b.unit_id != null ? String(b.unit_id) : '';
+      return ua < ub ? -1 : ua > ub ? 1 : 0;
+    });
+    const itemsPart = sortedItems
+      .map((item) => {
+        const unitPart = item.unit_id != null ? String(item.unit_id).trim() : '';
+        return `${item.product_id}:${unitPart}:${formatQuantityFixed(item.quantity)}:${formatMoneyFixed(item.unit_price)}`;
+      })
+      .join(',');
+    const customerPart = params.customerId !== null ? String(params.customerId) : '';
+    const priceListPart =
+      params.priceListId !== undefined && params.priceListId !== null
+        ? String(params.priceListId).trim()
+        : '';
+    const payRefPart = (params.paymentReference || '').trim();
+    const qrProvPart = (params.qrProvider || '').trim().toUpperCase();
+    const sp = params.splitPayments || {};
+    const splitPart = [
+      formatMoneyFixed(sp.cash || '0.00'),
+      formatMoneyFixed(sp.card || '0.00'),
+      formatMoneyFixed(sp.qr || '0.00'),
+    ].join(':');
+
+    return [
+      'v2',
+      params.deviceUuid.toLowerCase(),
+      params.deviceCode,
+      String(params.sequenceNumber),
+      params.clientUuid.toLowerCase(),
+      params.clientCreatedAtIso,
+      params.paymentMethod,
+      formatMoneyFixed(params.discount),
+      formatMoneyFixed(params.amountPaid),
+      formatMoneyFixed(params.clientTotal),
+      customerPart,
+      priceListPart,
+      payRefPart,
+      qrProvPart,
+      splitPart,
+      itemsPart,
+    ].join('|');
+  }
+
   const sortedItems = [...params.items].sort((a, b) => a.product_id - b.product_id);
   const itemsPart = sortedItems
     .map(
@@ -533,6 +839,12 @@ export async function createAndQueueOfflineBill(params: {
   cashierUsername: string;
   cart: CartItem[];
   paymentMethod: PaymentMethod;
+  paymentReference?: string;
+  qrProvider?: QrProvider | '';
+  confirmedByCashier?: boolean;
+  priceListId?: number | null;
+  priceListName?: string | null;
+  splitPayments?: SplitPaymentsInput | null;
   discount: string;
   amountPaid: string;
   subtotal: string;
@@ -571,11 +883,16 @@ export async function createAndQueueOfflineBill(params: {
 
   const syncItems = params.cart.map((c) => ({
     product_id: c.product.id,
+    unit_id: c.unit?.id ?? null,
     quantity: formatQuantityFixed(c.quantity),
     unit_price: formatMoneyFixed(c.unitPrice),
   }));
 
+  const cleanedPayRef = (params.paymentReference || '').trim();
+  const cleanedQrProv = (params.qrProvider || '').trim().toUpperCase() as QrProvider | '';
+
   const canonical = buildCanonicalOfflinePayloadString({
+    payloadVersion: 2,
     deviceUuid: params.deviceUuid,
     deviceCode: params.deviceCode,
     sequenceNumber: nextSeq,
@@ -586,12 +903,17 @@ export async function createAndQueueOfflineBill(params: {
     amountPaid: params.amountPaid,
     clientTotal: params.grandTotal,
     customerId: params.customerId,
+    priceListId: params.priceListId ?? null,
+    paymentReference: cleanedPayRef,
+    qrProvider: cleanedQrProv,
+    splitPayments: params.splitPayments ?? null,
     items: syncItems,
   });
 
   const payloadHash = await computeSha256ChainHex(prevHash, canonical);
 
   const syncPayload: OfflineSyncBillPayload = {
+    payload_version: 2,
     client_uuid: clientUuid,
     device_uuid: params.deviceUuid,
     sequence_number: nextSeq,
@@ -599,6 +921,11 @@ export async function createAndQueueOfflineBill(params: {
     payload_hash: payloadHash,
     client_created_at: createdAtIso,
     payment_method: params.paymentMethod,
+    payment_reference: cleanedPayRef,
+    qr_provider: cleanedQrProv,
+    confirmed_by_cashier: params.confirmedByCashier ?? true,
+    price_list_id: params.priceListId ?? null,
+    split_payments: params.splitPayments ?? null,
     discount: formatMoneyFixed(params.discount),
     amount_paid: formatMoneyFixed(params.amountPaid),
     client_reported_total: formatMoneyFixed(params.grandTotal),
@@ -622,17 +949,26 @@ export async function createAndQueueOfflineBill(params: {
     tax_label: params.taxLabel,
     tax_amount: formatMoneyFixed(params.taxAmount),
     credit_amount: formatMoneyFixed(params.creditAmount),
-    items_display: params.cart.map((c) => ({
-      product_id: c.product.id,
-      product_name: c.product.name,
-      quantity: formatQuantityFixed(c.quantity),
-      unit_price: formatMoneyFixed(c.unitPrice),
-      line_total: formatMoneyFixed(c.lineTotal),
-    })),
+    items_display: params.cart.map((c) => {
+      const factor = c.unit ? new Decimal(c.unit.conversion_factor) : new Decimal('1');
+      const qtyInUnit = formatQuantityFixed(c.quantity);
+      const baseQty = new Decimal(qtyInUnit).times(factor).toDecimalPlaces(3, Decimal.ROUND_HALF_UP).toFixed(3);
+      return {
+        product_id: c.product.id,
+        product_name: c.product.name,
+        unit_id: c.unit?.id ?? null,
+        unit_name_snapshot: c.unit ? c.unit.name : (c.product.unit_of_measure || 'pcs'),
+        unit_factor_snapshot: factor.toFixed(3),
+        qty_in_unit: qtyInUnit,
+        quantity: baseQty,
+        unit_price: formatMoneyFixed(c.unitPrice),
+        line_total: formatMoneyFixed(c.lineTotal),
+      };
+    }),
     created_at: createdAtIso,
   };
 
-  // Step 2: Persist bill, update chain state, and decrement local cached product quantities
+  // Step 2: Persist bill, update chain state, and decrement local cached base stock quantities
   const writeTx = db.transaction(
     [STORE_OFFLINE_BILLS, STORE_OFFLINE_META, STORE_PRODUCTS],
     'readwrite'
@@ -652,8 +988,10 @@ export async function createAndQueueOfflineBill(params: {
       | OfflineCatalogProduct
       | undefined;
     if (cached) {
+      const factor = item.unit ? new Decimal(item.unit.conversion_factor) : new Decimal('1');
+      const baseQty = new Decimal(item.quantity).times(factor);
       const nextStock = new Decimal(cached.stock_quantity)
-        .minus(new Decimal(item.quantity))
+        .minus(baseQty)
         .toDecimalPlaces(3, Decimal.ROUND_HALF_UP)
         .toFixed(3);
       prodStore.put({ ...cached, stock_quantity: nextStock });
@@ -662,6 +1000,35 @@ export async function createAndQueueOfflineBill(params: {
 
   await txCompletePromise(writeTx);
   db.close();
+
+  const totalDec = new Decimal(params.grandTotal);
+  const paidDec = new Decimal(params.amountPaid);
+  const netPaid = paidDec.gt(totalDec) ? totalDec : paidDec;
+  const sp = params.splitPayments || {};
+  let cashPaidStr = '0.00';
+  let cardPaidStr = '0.00';
+  let qrPaidStr = '0.00';
+  if (params.paymentMethod === 'CASH') {
+    cashPaidStr = netPaid.toFixed(2);
+  } else if (params.paymentMethod === 'CARD') {
+    cardPaidStr = netPaid.toFixed(2);
+  } else if (params.paymentMethod === 'QR') {
+    qrPaidStr = netPaid.toFixed(2);
+  } else if (params.paymentMethod === 'MIXED') {
+    const rawCash = new Decimal(sp.cash || '0');
+    const change = paidDec.gt(netPaid) ? paidDec.minus(netPaid) : new Decimal(0);
+    const cashVal = Decimal.max(0, rawCash.minus(change));
+    const cardVal = Decimal.min(new Decimal(sp.card || '0'), Decimal.max(0, netPaid.minus(cashVal)));
+    const qrVal = Decimal.min(
+      new Decimal(sp.qr || '0'),
+      Decimal.max(0, netPaid.minus(cashVal).minus(cardVal))
+    );
+    cashPaidStr = cashVal.toFixed(2);
+    cardPaidStr = cardVal.toFixed(2);
+    qrPaidStr = qrVal.toFixed(2);
+  } else {
+    cashPaidStr = netPaid.toFixed(2);
+  }
 
   const provisionalInvoice: InvoiceResponse = {
     id: -nextSeq,
@@ -683,7 +1050,15 @@ export async function createAndQueueOfflineBill(params: {
     total_amount: formatMoneyFixed(params.grandTotal),
     payment_method: params.paymentMethod,
     amount_paid: formatMoneyFixed(params.amountPaid),
+    cash_paid_amount: cashPaidStr,
+    card_paid_amount: cardPaidStr,
+    qr_paid_amount: qrPaidStr,
+    payment_reference: cleanedPayRef,
+    qr_provider: cleanedQrProv,
+    confirmed_by_cashier: Boolean(params.confirmedByCashier ?? true),
     credit_amount: stored.credit_amount,
+    price_list_used: params.priceListId ?? null,
+    price_list_used_name: params.priceListName ?? null,
     notes: params.notes,
     is_offline_synced: false,
     is_provisional_offline: true,
@@ -695,6 +1070,10 @@ export async function createAndQueueOfflineBill(params: {
       id: index + 1,
       product: line.product_id,
       product_name: line.product_name,
+      unit: line.unit_id ?? null,
+      unit_name_snapshot: line.unit_name_snapshot,
+      unit_factor_snapshot: line.unit_factor_snapshot,
+      qty_in_unit: line.qty_in_unit,
       quantity: line.quantity,
       unit_price: line.unit_price,
       line_total: line.line_total,

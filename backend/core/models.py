@@ -379,6 +379,11 @@ class ShopSettings(models.Model):
         SIMPLE = 'SIMPLE', 'Simple Mode'
         ADVANCED = 'ADVANCED', 'Advanced Mode'
 
+    class BelowCostPolicy(models.TextChoices):
+        OFF = 'OFF', 'Allow (No Warning)'
+        WARN = 'WARN', 'Warn Only'
+        BLOCK = 'BLOCK', 'Block Unless Approved'
+
     offline_mode_enabled = models.BooleanField(
         default=False,
         help_text="Feature flag: Enables Offline-Resilient POS queueing & device binding."
@@ -386,6 +391,28 @@ class ShopSettings(models.Model):
     allow_offline_credit_sales = models.BooleanField(
         default=False,
         help_text="Feature flag: Permits Credit/PD-Cheque sales while POS terminal is offline."
+    )
+    multi_unit_enabled = models.BooleanField(
+        default=False,
+        help_text="Feature flag: Enables selling and receiving in multiple packaging units over a base unit."
+    )
+    price_lists_enabled = models.BooleanField(
+        default=False,
+        help_text="Feature flag: Enables Retail/Wholesale/Custom price lists and quantity-tier pricing."
+    )
+    qr_payments_enabled = models.BooleanField(
+        default=True,
+        help_text="Feature flag: Enables LankaQR / Bank App / Wallet QR payment tender at POS."
+    )
+    require_qr_reference = models.BooleanField(
+        default=True,
+        help_text="Requires a 4-40 character transaction reference for QR payments."
+    )
+    block_sale_below_cost = models.CharField(
+        max_length=8,
+        choices=BelowCostPolicy.choices,
+        default=BelowCostPolicy.OFF,
+        help_text="Policy when POS selling price falls below cost_price (OFF, WARN, BLOCK)."
     )
     business_type = models.CharField(
         max_length=32,

@@ -8,12 +8,19 @@ import {
   Settings,
   Shield,
   ShoppingCart,
+  Tags,
   Truck,
   UserCog,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 import type { ShopFeatures, UIMode } from '../types/erp';
+
+export type NavShopFlagKey =
+  | 'multi_unit_enabled'
+  | 'price_lists_enabled'
+  | 'qr_payments_enabled'
+  | 'offline_mode_enabled';
 
 export interface NavItemConfig {
   id: string;
@@ -25,6 +32,7 @@ export interface NavItemConfig {
   permission?: string;
   anyOf?: string[];
   feature?: keyof ShopFeatures;
+  shopFlag?: NavShopFlagKey;
   superUserOnly?: boolean;
 }
 
@@ -67,6 +75,16 @@ export const NAV_CONFIG: NavItemConfig[] = [
     icon: FileText,
     minMode: 'ADVANCED',
     anyOf: ['sales.view_all_invoices', 'sales.view_own_invoices'],
+  },
+  {
+    id: 'priceLists',
+    to: '/price-lists',
+    labelKey: 'nav.priceLists',
+    fallbackLabel: 'Price Lists',
+    icon: Tags,
+    minMode: 'ADVANCED',
+    permission: 'sales.manage_price_lists',
+    shopFlag: 'price_lists_enabled',
   },
   {
     id: 'inventory',

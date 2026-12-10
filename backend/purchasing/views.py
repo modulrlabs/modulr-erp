@@ -162,7 +162,7 @@ class GRNViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     queryset = annotate_grn_allocations(
         GRN.objects.all()
         .select_related('supplier', 'received_by')
-        .prefetch_related('items__product')
+        .prefetch_related('items__product', 'items__unit')
     )
     permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = GRNFilter

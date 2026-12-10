@@ -1,10 +1,169 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models
 
 from core.models import ShopAwareModel, SoftDeleteModelMixin, User
-from inventory.models import Product
+from inventory.models import Product, ProductUnit
+
+
+class PriceList(ShopAwareModel):
+    """
+    Shop-scoped selling price list (Retail, Wholesale, or Custom tier).
+    At most one active default PriceList per shop is enforced at the DB level.
+    """
+
+    class Kind(models.TextChoices):
+        RETAIL = 'RETAIL', 'Retail'
+        WHOLESALE = 'WHOLESALE', 'Wholesale'
+        CUSTOM = 'CUSTOM', 'Custom'
+
+    name = models.CharField(
+        max_length=100,
+        help_text="Display name of the price list (e.g., Retail, Wholesale Tier A).",
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=Kind.choices,
+        default=Kind.CUSTOM,
+        db_index=True,
+    )
+    is_default = models.BooleanField(
+        default=False,
+        help_text="If True, automatically applies as fallback list for walk-in customers.",
+    )
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = 'Price List'
+        verbose_name_plural = 'Price Lists'
+        ordering = ['-is_default', 'name', 'id']
+        indexes = [
+            models.Index(
+                fields=['shop', 'is_active', 'is_default'],
+                name='sales_pl_shop_act_def_idx',
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'name'],
+                name='uniq_shop_pricelist_name',
+            ),
+            models.UniqueConstraint(
+                fields=['shop'],
+                condition=models.Q(is_default=True),
+                name='uniq_default_pricelist_per_shop',
+            ),
+        ]
+
+    def __str__(self):
+        suffix = ' [Default]' if self.is_default else ''
+        return f"{self.name} ({self.get_kind_display()}){suffix}"
+
+    def clean(self):
+        super().clean()
+        self.name = (self.name or '').strip()
+        if not self.name:
+            raise DjangoValidationError({'name': 'Price list name is required.'})
+        if self.is_default and not self.is_active:
+            raise DjangoValidationError(
+                {'is_active': 'Default price list must remain active.'}
+            )
+        if self.shop_id:
+            dup_name = (
+                PriceList.objects.filter(shop_id=self.shop_id, name__iexact=self.name)
+                .exclude(pk=self.pk)
+                .exists()
+            )
+            if dup_name:
+                raise DjangoValidationError(
+                    {'name': f"Price list '{self.name}' already exists in your shop."}
+                )
+
+
+class PriceListItem(ShopAwareModel):
+    """
+    Item-level price rule within a PriceList, optionally scoped to a specific ProductUnit
+    and minimum quantity threshold (`min_qty`) for quantity-break pricing.
+    When `unit` is null, the rule applies to the product's BASE unit.
+    """
+
+    price_list = models.ForeignKey(
+        PriceList,
+        on_delete=models.CASCADE,
+        related_name='items',
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name='price_list_items',
+    )
+    unit = models.ForeignKey(
+        ProductUnit,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='price_list_items',
+        help_text="Null applies to the product BASE unit; otherwise applies to this packaging unit.",
+    )
+    min_qty = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal('1.000'),
+        help_text="Minimum quantity (in the target unit) required for this tier price.",
+    )
+    price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        help_text="Override selling price per target unit when min_qty is met.",
+    )
+
+    class Meta:
+        verbose_name = 'Price List Item'
+        verbose_name_plural = 'Price List Items'
+        ordering = ['product__name', 'unit_id', 'min_qty', 'id']
+        indexes = [
+            models.Index(
+                fields=['shop', 'price_list', 'product', 'unit', 'min_qty'],
+                name='sales_pli_lookup_idx',
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['price_list', 'product', 'min_qty'],
+                condition=models.Q(unit__isnull=True),
+                name='uniq_pli_list_prod_base_minqty',
+            ),
+            models.UniqueConstraint(
+                fields=['price_list', 'product', 'unit', 'min_qty'],
+                condition=models.Q(unit__isnull=False),
+                name='uniq_pli_list_prod_unit_minqty',
+            ),
+        ]
+
+    def __str__(self):
+        unit_label = self.unit.name if self.unit_id else self.product.unit_of_measure
+        return f"{self.price_list.name}: {self.product.name} ({unit_label} >= {self.min_qty}) = Rs. {self.price}"
+
+    def clean(self):
+        super().clean()
+        if self.min_qty is None or self.min_qty <= Decimal('0.000'):
+            raise DjangoValidationError({'min_qty': 'Minimum quantity must be greater than zero.'})
+        if self.price is None or self.price < Decimal('0.00'):
+            raise DjangoValidationError({'price': 'Price cannot be negative.'})
+        if self.price_list_id and not self.shop_id:
+            self.shop_id = self.price_list.shop_id
+        if self.shop_id:
+            if self.price_list_id and self.price_list.shop_id != self.shop_id:
+                raise DjangoValidationError({'price_list': 'Price list belongs to a different shop.'})
+            if self.product_id and self.product.shop_id != self.shop_id:
+                raise DjangoValidationError({'product': 'Product belongs to a different shop.'})
+            if self.unit_id:
+                if self.unit.shop_id != self.shop_id:
+                    raise DjangoValidationError({'unit': 'Unit belongs to a different shop.'})
+                if self.product_id and self.unit.product_id != self.product_id:
+                    raise DjangoValidationError({'unit': 'Selected unit does not belong to this product.'})
 
 
 class Customer(SoftDeleteModelMixin, ShopAwareModel):
@@ -41,6 +200,14 @@ class Customer(SoftDeleteModelMixin, ShopAwareModel):
         null=True,
         blank=True,
         help_text="Optional maximum credit limit allowed for this customer."
+    )
+    price_list = models.ForeignKey(
+        PriceList,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='customers',
+        help_text="Optional default price list assigned to this customer (e.g., Wholesale)."
     )
 
     class Meta:
@@ -171,8 +338,15 @@ class Invoice(ShopAwareModel):
     class PaymentMethod(models.TextChoices):
         CASH = 'CASH', 'Cash'
         CARD = 'CARD', 'Card'
+        QR = 'QR', 'QR Payment'
         CREDIT = 'CREDIT', 'Store Credit (Pay Later)'
         MIXED = 'MIXED', 'Split / Mixed Payment'
+
+    class QrProvider(models.TextChoices):
+        LANKAQR = 'LANKAQR', 'LankaQR'
+        BANK_APP = 'BANK_APP', 'Bank App'
+        WALLET = 'WALLET', 'Mobile Wallet'
+        OTHER = 'OTHER', 'Other'
 
     class Status(models.TextChoices):
         COMPLETED = 'COMPLETED', 'Completed'
@@ -268,7 +442,7 @@ class Invoice(ShopAwareModel):
         help_text="Net payable amount (subtotal - discount)."
     )
     payment_method = models.CharField(
-        max_length=10,
+        max_length=16,
         choices=PaymentMethod.choices,
         default=PaymentMethod.CASH,
         help_text="Method used for settling the bill."
@@ -277,7 +451,43 @@ class Invoice(ShopAwareModel):
         max_digits=12,
         decimal_places=2,
         default=0.00,
-        help_text="Amount received in cash/card at the time of checkout."
+        help_text="Amount received at checkout."
+    )
+    cash_paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Net cash component retained in drawer (separated for MIXED/QR shift Z-reports)."
+    )
+    card_paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Card tender component for split/card payments."
+    )
+    qr_paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="QR tender component (excluded from cash drawer expected cash)."
+    )
+    payment_reference = models.CharField(
+        max_length=40,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text="Sanitized merchant/QR transaction reference number (4-40 chars when present)."
+    )
+    qr_provider = models.CharField(
+        max_length=16,
+        choices=QrProvider.choices,
+        blank=True,
+        default='',
+        help_text="QR network or app provider selected when recording a QR payment."
+    )
+    confirmed_by_cashier = models.BooleanField(
+        default=False,
+        help_text="True when cashier confirmed QR receipt on shop's own app/soundbox (unverified by gateway)."
     )
     credit_amount = models.DecimalField(
         max_digits=12,
@@ -290,6 +500,26 @@ class Invoice(ShopAwareModel):
         decimal_places=2,
         default=Decimal('0.00'),
         help_text="Credit value applied from a SalesReturn when issued as an exchange replacement invoice."
+    )
+    price_list_used = models.ForeignKey(
+        PriceList,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='invoices',
+        help_text="Explicit or primary price list applied during checkout (if any)."
+    )
+    below_cost_warning = models.BooleanField(
+        default=False,
+        help_text="True if any sold item net price fell below base cost_price."
+    )
+    price_override_approved_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approved_price_overrides',
+        help_text="Owner/Manager who approved a manual price list or below-cost override."
     )
     notes = models.TextField(
         blank=True,
@@ -400,6 +630,10 @@ class Invoice(ShopAwareModel):
                 fields=['shop', 'is_offline_synced', 'sync_review_status', '-created_at'],
                 name='sales_inv_shop_off_rev_idx',
             ),
+            models.Index(
+                fields=['shop', 'payment_reference', '-created_at'],
+                name='sales_inv_shop_payref_idx',
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -450,26 +684,53 @@ class InvoiceItem(ShopAwareModel):
         related_name='sale_items',
         help_text="Product sold. PROTECT prevents accidental deletion of items with sales history."
     )
+    unit = models.ForeignKey(
+        ProductUnit,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='invoice_items',
+        help_text="Optional packaging unit sold (null means base product unit)."
+    )
+    unit_name_snapshot = models.CharField(
+        max_length=60,
+        blank=True,
+        default='',
+        help_text="Snapshot of sold unit name at checkout time."
+    )
+    unit_factor_snapshot = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal('1.000'),
+        help_text="Snapshot of unit conversion_factor at checkout time."
+    )
+    qty_in_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Sold quantity expressed in the sold packaging unit."
+    )
     quantity = models.DecimalField(
         max_digits=12,
         decimal_places=3,
         default=Decimal('1.000'),
-        help_text="Quantity purchased (supports fractional units like kg/liters)."
+        help_text="Quantity deducted from stock in BASE product units (qty_in_unit * conversion_factor)."
     )
     unit_price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
-        help_text="Selling price per unit at the time of checkout."
+        help_text="Selling price per sold unit at the time of checkout."
     )
     cost_price_at_sale = models.DecimalField(
         max_digits=10,
         decimal_places=2,
-        help_text="Snapshot of the wholesale cost per unit at sale time for accurate profit calculation."
+        help_text="Snapshot of wholesale cost per BASE unit at sale time for accurate profit calculation."
     )
     line_total = models.DecimalField(
         max_digits=12,
         decimal_places=2,
-        help_text="Total for this line item (quantity * unit_price)."
+        help_text="Total for this line item (qty_in_unit * unit_price)."
     )
 
     class Meta:
@@ -482,6 +743,9 @@ class InvoiceItem(ShopAwareModel):
         ]
 
     def __str__(self):
+        if self.unit_name_snapshot:
+            display_qty = self.qty_in_unit if self.qty_in_unit is not None else self.quantity
+            return f"{self.product.name} - {display_qty} {self.unit_name_snapshot} (@ Rs. {self.unit_price})"
         return f"{self.product.name} x {self.quantity} (@ Rs. {self.unit_price})"
 
 
@@ -495,6 +759,7 @@ class SalesReturn(ShopAwareModel):
     """
     class RefundMethod(models.TextChoices):
         CASH = 'CASH', 'Cash Refund'
+        QR = 'QR', 'QR Refund'
         CUSTOMER_CREDIT = 'CUSTOMER_CREDIT', 'Customer Credit'
         EXCHANGE = 'EXCHANGE', 'Item Exchange'
 
@@ -568,6 +833,18 @@ class SalesReturn(ShopAwareModel):
         default=Decimal('0.00'),
         help_text="Portion of refund amount disbursed back in cash."
     )
+    qr_refunded = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Portion of refund amount transferred back via QR / bank app (excluded from drawer cash)."
+    )
+    qr_reference = models.CharField(
+        max_length=40,
+        blank=True,
+        default='',
+        help_text="Optional QR refund transaction reference."
+    )
     processed_by = models.ForeignKey(
         User,
         on_delete=models.PROTECT,
@@ -629,10 +906,37 @@ class SalesReturnItem(ShopAwareModel):
         related_name='return_items',
         help_text="Product returned."
     )
+    unit = models.ForeignKey(
+        ProductUnit,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='return_items',
+        help_text="Packaging unit returned (null = product base unit)."
+    )
+    unit_name_snapshot = models.CharField(
+        max_length=60,
+        blank=True,
+        default='',
+        help_text="Snapshot of returned unit name."
+    )
+    unit_factor_snapshot = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal('1.000'),
+        help_text="Snapshot of returned unit conversion factor."
+    )
+    qty_in_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Returned quantity expressed in the returned unit."
+    )
     quantity = models.DecimalField(
         max_digits=12,
         decimal_places=3,
-        help_text="Quantity returned."
+        help_text="Quantity returned in BASE product units."
     )
     condition = models.CharField(
         max_length=16,

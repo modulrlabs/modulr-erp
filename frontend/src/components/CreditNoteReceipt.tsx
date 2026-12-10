@@ -85,7 +85,8 @@ export const CreditNoteReceipt: React.FC<CreditNoteReceiptProps> = ({
           <span>Refund</span>
         </div>
         {salesReturn.items.map((item) => {
-          const qty = parseQuantity(item.return_qty || item.quantity).toString();
+          const qty = parseQuantity(item.qty_in_unit || item.return_qty || item.quantity).toString();
+          const unitLabel = item.unit_name_snapshot ? ` ${item.unit_name_snapshot}` : '';
           const unit = item.unit_refund_price || item.unit_price;
           const total = item.line_refund_amount || item.line_total;
           return (
@@ -98,7 +99,8 @@ export const CreditNoteReceipt: React.FC<CreditNoteReceiptProps> = ({
               </div>
               <div className="flex justify-between text-[11px]">
                 <span>
-                  {qty} x {formatLKR(unit)}
+                  {qty}
+                  {unitLabel} @ {formatLKR(unit)}
                 </span>
                 <span className="font-bold">{formatLKR(total)}</span>
               </div>
@@ -123,6 +125,14 @@ export const CreditNoteReceipt: React.FC<CreditNoteReceiptProps> = ({
           <div className="flex justify-between text-[11px]">
             <span>Cash Refunded:</span>
             <span className="font-bold">{formatLKR(cashRefundedDec)}</span>
+          </div>
+        )}
+        {parseMoney(salesReturn.qr_refunded).gt(0) && (
+          <div className="flex justify-between text-[11px]">
+            <span>
+              QR Refunded{salesReturn.qr_reference ? ` (ref ${salesReturn.qr_reference})` : ''}:
+            </span>
+            <span className="font-bold">{formatLKR(salesReturn.qr_refunded)}</span>
           </div>
         )}
         {creditReversedDec.gt(0) && (

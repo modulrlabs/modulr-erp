@@ -96,6 +96,11 @@ export interface ShopProfile {
   whatsapp_supplier_alerts_enabled?: boolean;
   offline_mode_enabled?: boolean;
   allow_offline_credit_sales?: boolean;
+  multi_unit_enabled?: boolean;
+  price_lists_enabled?: boolean;
+  qr_payments_enabled?: boolean;
+  require_qr_reference?: boolean;
+  block_sale_below_cost?: BelowCostPolicy;
   business_type?: BusinessType;
   ui_mode?: UIMode;
   onboarding_completed?: boolean;
@@ -105,6 +110,7 @@ export interface ShopProfile {
 }
 
 export type TaxMode = 'NONE' | 'INCLUSIVE' | 'EXCLUSIVE';
+export type BelowCostPolicy = 'OFF' | 'WARN' | 'BLOCK';
 
 export interface ShopSettings {
   managers_can_edit_products: boolean;
@@ -123,6 +129,11 @@ export interface ShopSettings {
   whatsapp_supplier_alerts_enabled?: boolean;
   offline_mode_enabled?: boolean;
   allow_offline_credit_sales?: boolean;
+  multi_unit_enabled?: boolean;
+  price_lists_enabled?: boolean;
+  qr_payments_enabled?: boolean;
+  require_qr_reference?: boolean;
+  block_sale_below_cost?: BelowCostPolicy;
   business_type?: BusinessType;
   ui_mode?: UIMode;
   onboarding_completed?: boolean;
@@ -136,6 +147,22 @@ export interface Category {
   name: string;
   description: string;
   product_count?: number;
+}
+
+export interface ProductUnit {
+  id: number;
+  public_id: string;
+  product: number;
+  product_public_id?: string;
+  name: string;
+  conversion_factor: string;
+  barcode: string | null;
+  selling_price: string | null;
+  effective_selling_price: string;
+  is_active: boolean;
+  sort_order: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface Product {
@@ -154,8 +181,13 @@ export interface Product {
   is_low_stock: boolean;
   needs_label_reprint?: boolean;
   is_sample?: boolean;
+  units?: ProductUnit[];
   created_at?: string;
   updated_at?: string;
+}
+
+export interface ProductBarcodeLookupResponse extends Product {
+  matched_unit?: ProductUnit | null;
 }
 
 export interface Customer {
@@ -166,6 +198,9 @@ export interface Customer {
   address?: string;
   total_credit_balance: string;
   credit_limit?: string | null;
+  price_list?: number | null;
+  price_list_public_id?: string | null;
+  price_list_name?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -174,7 +209,10 @@ export interface CreateCustomerPayload {
   name: string;
   phone?: string;
   address?: string;
+  price_list?: number | null;
 }
+
+export type UpdateCustomerPayload = Partial<CreateCustomerPayload>;
 
 export type CreditPaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CHEQUE';
 
@@ -242,16 +280,23 @@ export interface InvoiceItemResponse {
   id: number;
   product: number;
   product_name: string;
+  unit?: number | null;
+  unit_public_id?: string | null;
+  unit_name_snapshot?: string;
+  unit_factor_snapshot?: string;
+  qty_in_unit?: string;
   quantity: string;
   unit_price: string;
   cost_price_at_sale?: string;
   line_total: string;
+  display_line?: string;
 }
 
-export type PaymentMethod = 'CASH' | 'CARD' | 'CREDIT' | 'MIXED';
+export type PaymentMethod = 'CASH' | 'CARD' | 'QR' | 'CREDIT' | 'MIXED';
+export type QrProvider = 'LANKAQR' | 'BANK_APP' | 'WALLET' | 'OTHER';
 export type InvoiceStatus = 'COMPLETED' | 'VOIDED' | 'PARTIALLY_RETURNED' | 'RETURNED';
 
-export type ReturnMethod = 'CASH' | 'CUSTOMER_CREDIT' | 'EXCHANGE';
+export type ReturnMethod = 'CASH' | 'QR' | 'CUSTOMER_CREDIT' | 'EXCHANGE';
 export type ReturnItemCondition = 'RESTOCK' | 'DAMAGED';
 
 export interface SalesReturnItemResponse {
@@ -260,6 +305,11 @@ export interface SalesReturnItemResponse {
   product: number;
   product_name: string;
   invoice_item: number;
+  unit?: number | null;
+  unit_public_id?: string | null;
+  unit_name_snapshot?: string;
+  unit_factor_snapshot?: string;
+  qty_in_unit?: string;
   quantity: string;
   return_qty?: string;
   condition?: ReturnItemCondition;
@@ -270,6 +320,7 @@ export interface SalesReturnItemResponse {
   unit_cost_snapshot?: string;
   line_total: string;
   line_refund_amount?: string;
+  display_line?: string;
 }
 
 export interface SalesReturnResponse {
@@ -293,6 +344,8 @@ export interface SalesReturnResponse {
   total_cost_reversed?: string;
   credit_reversed: string;
   cash_refunded: string;
+  qr_refunded?: string;
+  qr_reference?: string;
   processed_by: number | null;
   processed_by_name?: string;
   approved_by?: number | null;
@@ -329,9 +382,23 @@ export interface InvoiceResponse {
   tax_amount: string;
   total_amount: string;
   payment_method: PaymentMethod;
+  payment_method_display?: string;
   amount_paid: string;
+  cash_paid_amount?: string;
+  card_paid_amount?: string;
+  qr_paid_amount?: string;
+  payment_reference?: string;
+  qr_provider?: QrProvider | '';
+  qr_provider_display?: string;
+  confirmed_by_cashier?: boolean;
   credit_amount: string;
   exchange_credit_applied?: string;
+  price_list_used?: number | null;
+  price_list_used_public_id?: string | null;
+  price_list_used_name?: string | null;
+  below_cost_warning?: boolean;
+  price_override_approved_by?: number | null;
+  price_override_approved_by_name?: string | null;
   notes?: string;
   void_reason?: string | null;
   voided_at?: string | null;
@@ -376,13 +443,21 @@ export interface PosDevice {
   server_time?: string;
 }
 
+export interface SplitPaymentsInput {
+  cash?: string;
+  card?: string;
+  qr?: string;
+}
+
 export interface OfflineSyncBillItemPayload {
   product_id: number;
+  unit_id?: number | null;
   quantity: string;
   unit_price: string;
 }
 
 export interface OfflineSyncBillPayload {
+  payload_version?: number;
   client_uuid: string;
   device_uuid: string;
   sequence_number: number;
@@ -390,6 +465,11 @@ export interface OfflineSyncBillPayload {
   payload_hash: string;
   client_created_at: string;
   payment_method: PaymentMethod | 'CHEQUE';
+  payment_reference?: string;
+  qr_provider?: QrProvider | '';
+  confirmed_by_cashier?: boolean;
+  price_list_id?: number | string | null;
+  split_payments?: SplitPaymentsInput | null;
   discount: string;
   amount_paid: string;
   client_reported_total: string;
@@ -437,9 +517,11 @@ export interface SalesReturnCreatePayload {
 export interface Stage9SalesReturnPayload {
   original_invoice: string;
   refund_method: ReturnMethod;
+  qr_reference?: string;
   reason?: string;
   items: {
     invoice_item_id: number;
+    unit_id?: number | string | null;
     return_qty: string;
     condition: ReturnItemCondition;
   }[];
@@ -449,9 +531,10 @@ export interface Stage9SalesReturnPayload {
   approver_pin?: string;
   exchange_items?: {
     product_id: number;
+    unit_id?: number | string | null;
     quantity: string;
   }[];
-  exchange_payment_method?: 'CASH' | 'CARD';
+  exchange_payment_method?: 'CASH' | 'CARD' | 'QR';
 }
 
 export interface DashboardOperationalSection {
@@ -525,21 +608,33 @@ export interface DashboardSummaryResponse {
 
 export interface CartItem {
   product: Product;
-  quantity: string; // Precision decimal string like "0.250"
+  unit?: ProductUnit | null;
+  quantity: string; // Precision decimal string in selected unit (or base unit if unit is null)
   unitPrice: string;
   lineTotal: string;
+  priceSource?: string;
+  priceListName?: string | null;
 }
 
 export interface CheckoutPayload {
   customer?: number | null;
   customer_phone?: string;
   payment_method: PaymentMethod;
+  payment_reference?: string;
+  qr_provider?: QrProvider | '';
+  confirmed_by_cashier?: boolean;
+  split_payments?: SplitPaymentsInput | null;
+  price_list_id?: number | string | null;
+  approver_username?: string;
+  approver_password?: string;
+  approver_pin?: string;
   discount: string;
   amount_paid: string;
   notes?: string;
   shift_id?: string | null;
   items: {
     product_id: number;
+    unit_id?: number | string | null;
     quantity: string;
   }[];
 }
@@ -782,6 +877,12 @@ export interface GRNItem {
   product: number;
   product_name: string;
   product_barcode: string;
+  unit?: number | null;
+  unit_public_id?: string | null;
+  unit_name_snapshot?: string;
+  unit_factor_snapshot?: string;
+  qty_in_unit?: string;
+  unit_cost_in_unit?: string;
   quantity: string;
   unit_cost: string;
   line_total: string;
@@ -813,6 +914,7 @@ export interface GRN {
 
 export interface CreateGRNItemPayload {
   product_id: number;
+  unit_id?: number | string | null;
   quantity: string;
   unit_cost: string;
   batch_number?: string;
@@ -1105,9 +1207,11 @@ export interface RegisterShift {
   invoice_count: number;
   cash_sales_total: string;
   card_sales_total: string;
+  qr_sales_total?: string;
   credit_sales_total: string;
   cash_expenses_total?: string;
   cash_refunds_total?: string;
+  qr_refunds_total?: string;
   total_cash_refunds?: string;
 }
 
@@ -1285,7 +1389,7 @@ export interface OnboardingApplyResponse {
   shop: ShopProfile;
 }
 
-export type ImportModuleType = 'products' | 'customers' | 'suppliers';
+export type ImportModuleType = 'products' | 'customers' | 'suppliers' | 'price_list_items';
 
 export interface BulkImportRowResult {
   row_number: number;
@@ -1494,4 +1598,181 @@ export interface PlatformRevenueResponse {
   metrics: PlatformRevenueMetrics;
   flagged_referrals: ReferralRecord[];
   reminders_logged_total: number;
+}
+
+// -----------------------------------------------------------------------------
+// Stage 15A: Selling Flexibility (Multi-Unit, Price Lists, Preview, Offline v2)
+// -----------------------------------------------------------------------------
+
+export interface ProductUnitPayload {
+  name: string;
+  conversion_factor: string;
+  barcode?: string | null;
+  selling_price?: string | null;
+  is_active?: boolean;
+  sort_order?: number;
+}
+
+export type PriceListKind = 'RETAIL' | 'WHOLESALE' | 'CUSTOM';
+
+export interface PriceList {
+  id: number;
+  public_id: string;
+  name: string;
+  kind: PriceListKind;
+  kind_display?: string;
+  is_default: boolean;
+  is_active: boolean;
+  item_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreatePriceListPayload {
+  name: string;
+  kind: PriceListKind;
+  is_default?: boolean;
+  is_active?: boolean;
+}
+
+export type UpdatePriceListPayload = Partial<CreatePriceListPayload>;
+
+export interface PriceListItem {
+  id: number;
+  public_id: string;
+  price_list: number;
+  price_list_public_id?: string;
+  price_list_name?: string;
+  product: number;
+  product_public_id?: string;
+  product_name?: string;
+  unit: number | null;
+  unit_public_id?: string | null;
+  unit_name?: string | null;
+  min_qty: string;
+  price: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CreatePriceListItemPayload {
+  price_list: number;
+  product: number;
+  unit?: number | null;
+  min_qty: string;
+  price: string;
+}
+
+export type UpdatePriceListItemPayload = Partial<CreatePriceListItemPayload>;
+
+export interface PricePreviewRequestPayload {
+  customer?: number | null;
+  price_list_id?: number | string | null;
+  discount?: string;
+  items: {
+    product_id: number;
+    unit_id?: number | string | null;
+    quantity: string;
+  }[];
+}
+
+export interface PricePreviewLineItem {
+  product_id: number;
+  product_public_id: string;
+  product_name: string;
+  unit_id: number | null;
+  unit_public_id: string | null;
+  unit_name: string;
+  conversion_factor: string;
+  qty_in_unit: string;
+  base_qty: string;
+  unit_price: string;
+  line_total: string;
+  price_source: string;
+  price_list_id: number | null;
+  price_list_name: string | null;
+}
+
+export interface BelowCostWarningLine {
+  product_id: number;
+  product_name: string;
+  cost_price?: string;
+  effective_base_sell?: string;
+  message?: string;
+}
+
+export interface PricePreviewResponse {
+  lines: PricePreviewLineItem[];
+  subtotal: string;
+  discount: string;
+  tax_mode: TaxMode;
+  tax_rate_pct: string;
+  tax_label: string;
+  tax_amount: string;
+  total_amount: string;
+  block_sale_below_cost_policy: BelowCostPolicy;
+  below_cost_warning: boolean;
+  blocked_below_cost: boolean;
+  warnings: BelowCostWarningLine[];
+}
+
+export interface OfflineCatalogPriceListItem {
+  product_id: number;
+  unit_id: number | null;
+  min_qty: string;
+  price: string;
+}
+
+export interface OfflineCatalogPriceList {
+  id: number;
+  public_id: string;
+  name: string;
+  kind: PriceListKind;
+  items: OfflineCatalogPriceListItem[];
+}
+
+export interface OfflineCatalogCustomerEntry {
+  id: number;
+  public_id: string;
+  name: string;
+  phone: string;
+  price_list_id: number | null;
+  total_credit_balance?: string;
+  credit_limit?: string | null;
+}
+
+export interface OfflineCatalogResponse {
+  shop_public_id: string;
+  catalog_version: number;
+  payload_version: number;
+  multi_unit_enabled: boolean;
+  price_lists_enabled: boolean;
+  qr_payments_enabled: boolean;
+  require_qr_reference: boolean;
+  products: {
+    id: number;
+    public_id: string;
+    name: string;
+    barcode: string | null;
+    sku: string;
+    unit_of_measure: string;
+    selling_price: string;
+    stock_quantity: string;
+    category: number | null;
+    category_name: string | null;
+    units: {
+      id: number;
+      public_id: string;
+      name: string;
+      conversion_factor: string;
+      barcode: string | null;
+      selling_price: string | null;
+      effective_selling_price: string;
+      sort_order: number;
+    }[];
+    unit_barcodes: string[];
+  }[];
+  default_price_list: OfflineCatalogPriceList | null;
+  customer_price_lists: OfflineCatalogPriceList[];
+  customers: OfflineCatalogCustomerEntry[];
 }
