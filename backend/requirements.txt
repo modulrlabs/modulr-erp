@@ -11,6 +11,7 @@ drf-spectacular==0.30.0
 inflection==0.5.1
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+openpyxl==3.1.5
 psycopg2-binary==2.9.13
 PyJWT==2.15.1
 python-dotenv==1.2.4

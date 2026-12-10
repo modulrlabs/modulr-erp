@@ -1,7 +1,8 @@
 import { create } from 'zustand';
+import i18n, { applyDocumentLanguage } from '../i18n';
 import { purgeOfflineCachesOnLogout } from '../lib/offlineDb';
 import { setSentryShopTag } from '../lib/sentry';
-import type { MeResponse, ShopProfile, UserProfile, UserRole } from '../types/erp';
+import type { MeResponse, ShopProfile, UIMode, UserProfile, UserRole } from '../types/erp';
 
 interface AuthState {
   // In-memory access token only: NEVER written to localStorage or sessionStorage
@@ -46,6 +47,16 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   setAuth: (user, shop, accessToken, permissions = [], mustChangePassword = false) => {
     setSentryShopTag(shop?.public_id ?? null);
+    if (
+      user.preferred_language === 'en' ||
+      user.preferred_language === 'si' ||
+      user.preferred_language === 'ta'
+    ) {
+      applyDocumentLanguage(user.preferred_language);
+      if (i18n.language !== user.preferred_language) {
+        void i18n.changeLanguage(user.preferred_language);
+      }
+    }
     set({
       user,
       shop,
@@ -130,6 +141,11 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
     whatsapp_supplier_alerts_enabled: Boolean(raw.whatsapp_supplier_alerts_enabled),
     offline_mode_enabled: Boolean(raw.offline_mode_enabled),
     allow_offline_credit_sales: Boolean(raw.allow_offline_credit_sales),
+    business_type: raw.business_type ?? 'OTHER_RETAIL',
+    ui_mode: raw.ui_mode ?? 'SIMPLE',
+    onboarding_completed: raw.onboarding_completed ?? false,
+    enable_batch_expiry: Boolean(raw.enable_batch_expiry),
+    receipt_footer: raw.receipt_footer ?? '',
     features: raw.features || {
       enable_credit_module: Boolean(raw.enable_credit_module),
       enable_whatsapp_alerts: Boolean(raw.enable_whatsapp_alerts),
@@ -138,15 +154,29 @@ export function normalizeShopProfile(shopData: MeResponse['shop'] | ShopProfile 
 }
 
 /**
- * Role-based default home route helper.
+ * Role & UI-mode-aware default home route helper.
  */
 export function getDefaultHomeRoute(
   role?: UserRole,
   isSuperuser?: boolean,
-  hasPermissions = true
+  hasPermissions = true,
+  uiMode: UIMode = 'SIMPLE'
 ): string {
   if (isSuperuser && !hasPermissions) {
     return '/platform-admin';
+  }
+  if (uiMode === 'SIMPLE') {
+    switch (role) {
+      case 'INVENTORY_MANAGER':
+        return '/inventory';
+      case 'ACCOUNTANT':
+        return '/reports';
+      case 'OWNER':
+      case 'MANAGER':
+      case 'CASHIER':
+      default:
+        return isSuperuser && !hasPermissions ? '/platform-admin' : '/pos';
+    }
   }
   switch (role) {
     case 'INVENTORY_MANAGER':

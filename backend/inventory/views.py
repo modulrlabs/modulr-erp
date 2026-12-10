@@ -16,7 +16,7 @@ from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
 from core.permissions import HasActiveSubscription, HasPermission
 
 from .filters import ProductBatchFilter, ProductFilter, StockAdjustmentFilter
-from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement
+from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement, UnitOfMeasure
 from .serializers import (
     CategorySerializer,
     ProductBatchSerializer,
@@ -24,7 +24,29 @@ from .serializers import (
     ProductSerializer,
     StockAdjustmentCreateSerializer,
     StockAdjustmentSerializer,
+    UnitOfMeasureSerializer,
 )
+
+
+class UnitOfMeasureViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    ViewSet for managing Units of Measure (`pcs`, `kg`, `L`, etc.).
+    """
+    queryset = UnitOfMeasure.objects.all()
+    serializer_class = UnitOfMeasureSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
+    search_fields = ['symbol', 'name']
+    ordering_fields = ['symbol', 'name', 'created_at']
+    ordering = ['symbol']
+    action_permissions = {
+        'list': 'inventory.view_products',
+        'retrieve': 'inventory.view_products',
+        'create': 'inventory.manage_products',
+        'update': 'inventory.manage_products',
+        'partial_update': 'inventory.manage_products',
+        'destroy': 'inventory.manage_products',
+        'restore': 'inventory.manage_products',
+    }
 
 
 class CategoryViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.ModelViewSet):
@@ -65,7 +87,7 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
     serializer_class = ProductSerializer
     permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
     filterset_class = ProductFilter
-    search_fields = ['name', 'barcode']
+    search_fields = ['name', 'barcode', 'sku']
     ordering_fields = ['name', 'selling_price', 'stock_quantity', 'created_at']
     ordering = ['name']
     action_permissions = {

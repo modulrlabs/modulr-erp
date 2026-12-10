@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import {
   AlertCircle,
@@ -8,6 +10,7 @@ import {
   ChevronRight,
   ClipboardList,
   Edit2,
+  FileSpreadsheet,
   FolderPlus,
   Layers,
   Package,
@@ -17,7 +20,6 @@ import {
   Search,
   Shield,
   Tag,
-  Upload,
   Wand2,
   X,
 } from 'lucide-react';
@@ -32,28 +34,38 @@ import {
   type CreateProductPayload,
   type UpdateProductPayload,
 } from '../../api/inventory';
-import { Can } from '../../components/Can';
+import { BulkImportModal } from '../../components/BulkImportModal';
+import { EmptyState } from '../../components/EmptyState';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { formatLKR, formatMoneyFixed, formatQuantityFixed } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
 import type { Category, Product } from '../../types/erp';
 import { AdjustmentsTab } from './AdjustmentsTab';
 import { BatchesTab } from './BatchesTab';
-import { CsvImportModal } from './CsvImportModal';
 import { LabelPrintModal } from './LabelPrintModal';
+
+const ProductTour = React.lazy(() => import('../../components/ProductTour'));
 
 type InventoryTab = 'products' | 'batches' | 'adjustments';
 
 export const InventoryPage: React.FC = () => {
+  const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
+  const isSimpleMode = shop?.ui_mode !== 'ADVANCED';
   const canManageProducts = usePermission('inventory.manage_products');
+  const canBulkImportProducts =
+    user?.role === 'OWNER' ||
+    user?.role === 'MANAGER' ||
+    user?.role === 'INVENTORY_MANAGER';
   const canViewCostPrice = usePermission('inventory.view_cost_price');
-  const canViewBatchesAndAdjustments = useAnyPermission([
-    'inventory.manage_products',
-    'inventory.view_cost_price',
-  ]);
+  const canViewBatchesAndAdjustments =
+    useAnyPermission(['inventory.manage_products', 'inventory.view_cost_price']) &&
+    !isSimpleMode;
   const [activeTab, setActiveTab] = useState<InventoryTab>('products');
-  const [isCsvModalOpen, setIsCsvModalOpen] = useState<boolean>(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+  const [tourReplayCount, setTourReplayCount] = useState<number>(0);
 
   // Barcode & Label Printing State
   const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
@@ -159,6 +171,33 @@ export const InventoryPage: React.FC = () => {
     }, 0);
     return () => clearTimeout(timer);
   }, [fetchCategories]);
+
+  useEffect(() => {
+    const wantImport = searchParams.get('import') === '1';
+    const wantNew = searchParams.get('new') === '1';
+    if (!wantImport && !wantNew) return undefined;
+
+    const timer = setTimeout(() => {
+      if (wantImport && canBulkImportProducts) {
+        setIsImportModalOpen(true);
+      } else if (wantNew && canManageProducts) {
+        setIsAddModalOpen(true);
+      }
+      setSearchParams({}, { replace: true });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [searchParams, setSearchParams, canBulkImportProducts, canManageProducts]);
+
+  useEffect(() => {
+    const handler = (evt: Event) => {
+      const custom = evt as CustomEvent<{ tourKey?: string }>;
+      if (custom.detail?.tourKey === 'inventory') {
+        setTourReplayCount((c) => c + 1);
+      }
+    };
+    window.addEventListener('modulr:replay-tour', handler);
+    return () => window.removeEventListener('modulr:replay-tour', handler);
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -385,15 +424,15 @@ export const InventoryPage: React.FC = () => {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            Inventory & Stock
+            {t('inventory.title')}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Manage product pricing, barcodes, categories, and stock reorder alerts
+            {t('inventory.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {canManageProducts && (
+          {canManageProducts && !isSimpleMode && (
             <button
               type="button"
               disabled={isBulkGenerating}
@@ -407,16 +446,16 @@ export const InventoryPage: React.FC = () => {
             </button>
           )}
 
-          <Can permission="inventory.csv_import">
+          {canBulkImportProducts && (
             <button
               type="button"
-              onClick={() => setIsCsvModalOpen(true)}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors cursor-pointer"
+              onClick={() => setIsImportModalOpen(true)}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-700 shadow-sm hover:bg-emerald-100 transition-colors cursor-pointer"
             >
-              <Upload className="h-4 w-4" />
-              <span>Import CSV</span>
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>{t('inventory.importExcel')}</span>
             </button>
-          </Can>
+          )}
 
           {canManageProducts && (
             <button
@@ -424,15 +463,16 @@ export const InventoryPage: React.FC = () => {
               className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 transition-colors cursor-pointer"
             >
               <Plus className="h-4 w-4" />
-              <span>Add Product</span>
+              <span>{t('inventory.addProduct')}</span>
             </button>
           )}
         </div>
       </div>
 
-      <CsvImportModal
-        isOpen={isCsvModalOpen}
-        onClose={() => setIsCsvModalOpen(false)}
+      <BulkImportModal
+        isOpen={isImportModalOpen}
+        moduleType="products"
+        onClose={() => setIsImportModalOpen(false)}
         onSuccess={() => {
           fetchProducts();
           fetchCategories();
@@ -568,8 +608,8 @@ export const InventoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Bulk Label Print Toolbar */}
-      {(selectedProductIds.length > 0 || changedTagProducts.length > 0) && (
+      {/* Bulk Label Print Toolbar (Advanced Mode Barcode Studio) */}
+      {!isSimpleMode && (selectedProductIds.length > 0 || changedTagProducts.length > 0) && (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {selectedProductIds.length > 0 ? (
@@ -631,12 +671,17 @@ export const InventoryPage: React.FC = () => {
 
         {isLoading && products.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
-            Loading products...
+            {t('common.loading')}
           </div>
         ) : products.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-400">
-            No products found.
-          </div>
+          <EmptyState
+            icon={Package}
+            title={t('inventory.emptyTitle')}
+            description={t('inventory.emptyDesc')}
+            ctaLabel={canManageProducts ? t('inventory.emptyCta') : undefined}
+            onCtaClick={() => setIsAddModalOpen(true)}
+            ctaIcon={Plus}
+          />
         ) : (
           products.map((p) => {
             const isSelected = selectedProductIds.includes(p.id);
@@ -649,13 +694,15 @@ export const InventoryPage: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-2.5">
                   <label className="flex items-start gap-2.5 min-w-0 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleProductSelection(p.id)}
-                      aria-label={`Select ${p.name}`}
-                      className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 shrink-0"
-                    />
+                    {!isSimpleMode && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleProductSelection(p.id)}
+                        aria-label={`Select ${p.name}`}
+                        className="mt-0.5 h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 shrink-0"
+                      />
+                    )}
                     <div className="min-w-0">
                       <div className="font-bold text-sm text-slate-900">{p.name}</div>
                       <div className="font-mono text-[11px] text-slate-500 mt-0.5">
@@ -676,9 +723,9 @@ export const InventoryPage: React.FC = () => {
                     </span>
                   )}
                   <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                    Stock: {p.stock_quantity}
+                    Stock: {p.stock_quantity} {p.unit_of_measure || 'pcs'}
                   </span>
-                  {p.needs_label_reprint && (
+                  {!isSimpleMode && p.needs_label_reprint && (
                     <button
                       type="button"
                       onClick={() => setLabelPrintProducts([p])}
@@ -691,15 +738,17 @@ export const InventoryPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setLabelPrintProducts([p])}
-                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                  >
-                    <Printer className="h-4 w-4" />
-                    <span>Print Label</span>
-                  </button>
-                  {!p.barcode && canManageProducts && (
+                  {!isSimpleMode && (
+                    <button
+                      type="button"
+                      onClick={() => setLabelPrintProducts([p])}
+                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <Printer className="h-4 w-4" />
+                      <span>Print Label</span>
+                    </button>
+                  )}
+                  {!isSimpleMode && !p.barcode && canManageProducts && (
                     <button
                       type="button"
                       disabled={generatingProductId === p.id}
@@ -780,12 +829,15 @@ export const InventoryPage: React.FC = () => {
                 </tr>
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan={canViewCostPrice ? 9 : 8} className="py-12 text-center text-slate-400">
-                    <Package className="h-8 w-8 mx-auto text-slate-300 stroke-[1.5]" />
-                    <p className="mt-2 text-sm font-semibold text-slate-700">No products found</p>
-                    <p className="text-xs text-slate-400">
-                      Try adjusting your search criteria or add new inventory
-                    </p>
+                  <td colSpan={canViewCostPrice ? 9 : 8} className="p-6">
+                    <EmptyState
+                      icon={Package}
+                      title={t('inventory.emptyTitle')}
+                      description={t('inventory.emptyDesc')}
+                      ctaLabel={canManageProducts ? t('inventory.emptyCta') : undefined}
+                      onCtaClick={() => setIsAddModalOpen(true)}
+                      ctaIcon={Plus}
+                    />
                   </td>
                 </tr>
               ) : (
@@ -808,8 +860,20 @@ export const InventoryPage: React.FC = () => {
                         />
                       </td>
                       <td className="py-3.5 px-3">
-                        <div className="font-bold text-slate-900">{p.name}</div>
-                        {p.needs_label_reprint && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900">{p.name}</span>
+                          {p.is_sample && (
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                              {t('inventory.sampleBadge')}
+                            </span>
+                          )}
+                        </div>
+                        {p.sku && (
+                          <span className="block font-mono text-[10px] text-slate-400 mt-0.5">
+                            {t('inventory.sku')}: {p.sku}
+                          </span>
+                        )}
+                        {!isSimpleMode && p.needs_label_reprint && (
                           <button
                             type="button"
                             onClick={() => setLabelPrintProducts([p])}
@@ -858,7 +922,9 @@ export const InventoryPage: React.FC = () => {
                         {formatLKR(p.selling_price)}
                       </td>
                       <td className="py-3.5 px-3 text-center">
-                        <span className="font-bold text-slate-800">{p.stock_quantity}</span>
+                        <span className="font-bold text-slate-800">
+                          {p.stock_quantity} {p.unit_of_measure || 'pcs'}
+                        </span>
                         <span className="text-[10px] text-slate-400 ml-1">/ min {p.reorder_level}</span>
                       </td>
                       <td className="py-3.5 px-3 text-center">
@@ -874,14 +940,16 @@ export const InventoryPage: React.FC = () => {
                       </td>
                       <td className="py-3.5 pr-4 pl-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setLabelPrintProducts([p])}
-                            className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            <span>Print Label</span>
-                          </button>
+                          {!isSimpleMode && (
+                            <button
+                              type="button"
+                              onClick={() => setLabelPrintProducts([p])}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>Print Label</span>
+                            </button>
+                          )}
                           {canManageProducts && (
                             <button
                               type="button"
@@ -1266,9 +1334,9 @@ export const InventoryPage: React.FC = () => {
       )}
 
       {/* -------------------------------------------------------------------- */}
-      {/* BARCODE & SHELF LABEL PRINT STUDIO MODAL                             */}
+      {/* BARCODE & SHELF LABEL PRINT STUDIO MODAL (Advanced Mode)            */}
       {/* -------------------------------------------------------------------- */}
-      {labelPrintProducts && (
+      {!isSimpleMode && labelPrintProducts && (
         <LabelPrintModal
           isOpen
           products={labelPrintProducts}
@@ -1282,6 +1350,10 @@ export const InventoryPage: React.FC = () => {
       )}
         </>
       )}
+
+      <Suspense fallback={null}>
+        <ProductTour tourKey="inventory" forceOpenCount={tourReplayCount} />
+      </Suspense>
     </div>
   );
 };

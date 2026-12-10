@@ -206,7 +206,9 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
 
       {/* Footer */}
       <div className="pt-2.5 text-center space-y-0.5">
-        <div className="font-bold">Thank you for shopping with us!</div>
+        <div className="font-bold">
+          {shop?.receipt_footer?.trim() || 'Thank you for shopping with us!'}
+        </div>
         <div className="text-[10px] tracking-wide">Powered by Modulr ERP</div>
       </div>
     </div>

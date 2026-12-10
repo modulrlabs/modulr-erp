@@ -20,6 +20,26 @@ export interface PaginatedResponse<T> {
 export type PlanTier = 'TRIAL' | 'STARTER' | 'GROWTH' | 'BUSINESS_PRO';
 export type BillingCycle = 'MONTHLY' | 'ANNUAL';
 export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
+export type UIMode = 'SIMPLE' | 'ADVANCED';
+export type PreferredLanguage = 'en' | 'si' | 'ta';
+export type BusinessType =
+  | 'GROCERIES'
+  | 'FRUITS_VEGETABLES'
+  | 'BAKERY_SWEETS'
+  | 'CLOTHING_FASHION'
+  | 'BEAUTY_COSMETICS'
+  | 'MOBILE_ACCESSORIES'
+  | 'ELECTRONICS_GADGETS'
+  | 'COMPUTERS_IT'
+  | 'HOME_FURNITURE'
+  | 'HARDWARE_CONSTRUCTION'
+  | 'VEHICLE_SPARE_PARTS'
+  | 'AGRICULTURE_FARMING'
+  | 'PETS_ANIMALS'
+  | 'KIDS_BABY'
+  | 'SPORTS_OUTDOOR'
+  | 'BOOKS_STATIONERY'
+  | 'OTHER_RETAIL';
 
 export interface UserProfile {
   id: number;
@@ -32,6 +52,7 @@ export interface UserProfile {
   is_superuser?: boolean;
   must_change_password?: boolean;
   has_manager_approval_pin?: boolean;
+  preferred_language?: PreferredLanguage;
   is_owner?: boolean;
   is_cashier?: boolean;
 }
@@ -72,6 +93,11 @@ export interface ShopProfile {
   whatsapp_supplier_alerts_enabled?: boolean;
   offline_mode_enabled?: boolean;
   allow_offline_credit_sales?: boolean;
+  business_type?: BusinessType;
+  ui_mode?: UIMode;
+  onboarding_completed?: boolean;
+  enable_batch_expiry?: boolean;
+  receipt_footer?: string;
   features: ShopFeatures;
 }
 
@@ -94,6 +120,11 @@ export interface ShopSettings {
   whatsapp_supplier_alerts_enabled?: boolean;
   offline_mode_enabled?: boolean;
   allow_offline_credit_sales?: boolean;
+  business_type?: BusinessType;
+  ui_mode?: UIMode;
+  onboarding_completed?: boolean;
+  enable_batch_expiry?: boolean;
+  receipt_footer?: string;
 }
 
 export interface Category {
@@ -111,12 +142,15 @@ export interface Product {
   category_name: string | null;
   name: string;
   barcode: string | null;
+  sku?: string;
+  unit_of_measure?: string;
   cost_price?: string; // Absent when user lacks inventory.view_cost_price
   selling_price: string;
   stock_quantity: string;
   reorder_level: string;
   is_low_stock: boolean;
   needs_label_reprint?: boolean;
+  is_sample?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -1198,4 +1232,70 @@ export interface PlatformSubscriptionUpdatePayload {
   has_credit_module?: boolean;
   require_pos_shift?: boolean;
   clear_payment_request?: boolean;
+}
+
+export interface OnboardingTemplate {
+  key: BusinessType;
+  icon: string;
+  label_en: string;
+  label_si: string;
+  label_ta: string;
+  description_en: string;
+  description_si: string;
+  categories: { name: string; description: string }[];
+  units: { symbol: string; name: string; allow_decimal: boolean }[];
+  recommended_flags: {
+    enable_credit_module: boolean;
+    enable_batch_expiry: boolean;
+    require_pos_shift: boolean;
+  };
+  receipt_footer: string;
+  sample_products: {
+    name: string;
+    category: string;
+    unit_of_measure: string;
+    sku: string;
+    cost_price: string;
+    selling_price: string;
+    reorder_level: string;
+    stock_quantity: string;
+  }[];
+}
+
+export interface OnboardingApplyPayload {
+  business_type: BusinessType;
+  include_samples?: boolean;
+  apply_recommended_flags?: boolean;
+  mark_completed?: boolean;
+}
+
+export interface OnboardingApplyResponse {
+  message: string;
+  business_type: BusinessType;
+  categories_created: number;
+  units_created: number;
+  samples_created: number;
+  shop: ShopProfile;
+}
+
+export type ImportModuleType = 'products' | 'customers' | 'suppliers';
+
+export interface BulkImportRowResult {
+  row_number: number;
+  status: 'OK' | 'ERROR';
+  message: string;
+  data: Record<string, string | null>;
+}
+
+export interface BulkImportResponse {
+  dry_run: boolean;
+  module: ImportModuleType;
+  file_name: string;
+  total_rows: number;
+  valid_count: number;
+  error_count: number;
+  imported_count: number;
+  rows: BulkImportRowResult[];
+  error_report_csv: string;
+  detail?: string;
 }

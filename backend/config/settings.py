@@ -233,6 +233,7 @@ REST_FRAMEWORK = {
         'login': os.environ.get('THROTTLE_LOGIN_RATE', '5/min'),
         'register': os.environ.get('THROTTLE_REGISTER_RATE', '5/hour'),
         'offline_sync': os.environ.get('THROTTLE_OFFLINE_SYNC_RATE', '30/min'),
+        'bulk_import': os.environ.get('THROTTLE_BULK_IMPORT_RATE', '20/min'),
     },
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
