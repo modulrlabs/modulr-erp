@@ -1,5 +1,13 @@
 import { apiClient } from './client';
-import type { Category, CsvImportResponse, PaginatedResponse, Product } from '../types/erp';
+import type {
+  Category,
+  CsvImportResponse,
+  PaginatedResponse,
+  Product,
+  ProductBarcodeLookupResponse,
+  ProductUnit,
+  ProductUnitPayload,
+} from '../types/erp';
 
 export interface ProductQueryParams {
   page?: number;
@@ -8,12 +16,15 @@ export interface ProductQueryParams {
   category?: number | string;
   low_stock?: boolean;
   ordering?: string;
+  include_units?: boolean;
 }
 
 export interface CreateProductPayload {
   category: number | null;
   name: string;
   barcode: string | null;
+  sku?: string;
+  unit_of_measure?: string;
   cost_price?: string;
   selling_price: string;
   stock_quantity: string;
@@ -34,10 +45,15 @@ export async function getProducts(
   return response.data;
 }
 
-export async function getProductByBarcode(code: string): Promise<Product> {
-  const response = await apiClient.get<Product>('/inventory/products/by-barcode/', {
-    params: { code },
-  });
+export async function getProductByBarcode(
+  code: string
+): Promise<ProductBarcodeLookupResponse> {
+  const response = await apiClient.get<ProductBarcodeLookupResponse>(
+    '/inventory/products/by-barcode/',
+    {
+      params: { code },
+    }
+  );
   return response.data;
 }
 
@@ -45,6 +61,8 @@ export interface UpdateProductPayload {
   category?: number | null;
   name?: string;
   barcode?: string | null;
+  sku?: string;
+  unit_of_measure?: string;
   cost_price?: string;
   selling_price?: string;
   stock_quantity?: string;
@@ -120,4 +138,46 @@ export async function uploadProductsCsv(file: File): Promise<CsvImportResponse> 
     }
   );
   return response.data;
+}
+
+export async function getProductUnits(
+  productPublicId: string
+): Promise<ProductUnit[]> {
+  const response = await apiClient.get<PaginatedResponse<ProductUnit> | ProductUnit[]>(
+    `/inventory/products/${productPublicId}/units/`
+  );
+  if (Array.isArray(response.data)) {
+    return response.data;
+  }
+  return response.data.results ?? [];
+}
+
+export async function createProductUnit(
+  productPublicId: string,
+  payload: ProductUnitPayload
+): Promise<ProductUnit> {
+  const response = await apiClient.post<ProductUnit>(
+    `/inventory/products/${productPublicId}/units/`,
+    payload
+  );
+  return response.data;
+}
+
+export async function updateProductUnit(
+  productPublicId: string,
+  unitPublicId: string,
+  payload: Partial<ProductUnitPayload>
+): Promise<ProductUnit> {
+  const response = await apiClient.patch<ProductUnit>(
+    `/inventory/products/${productPublicId}/units/${unitPublicId}/`,
+    payload
+  );
+  return response.data;
+}
+
+export async function deleteProductUnit(
+  productPublicId: string,
+  unitPublicId: string
+): Promise<void> {
+  await apiClient.delete(`/inventory/products/${productPublicId}/units/${unitPublicId}/`);
 }

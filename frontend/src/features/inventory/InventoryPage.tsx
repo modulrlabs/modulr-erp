@@ -26,6 +26,7 @@ import {
 import {
   createCategory,
   createProduct,
+  createProductUnit,
   generateMissingBarcodes,
   generateProductBarcode,
   getCategories,
@@ -39,10 +40,11 @@ import { EmptyState } from '../../components/EmptyState';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { formatLKR, formatMoneyFixed, formatQuantityFixed } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
-import type { Category, Product } from '../../types/erp';
+import type { Category, Product, ProductUnit } from '../../types/erp';
 import { AdjustmentsTab } from './AdjustmentsTab';
 import { BatchesTab } from './BatchesTab';
 import { LabelPrintModal } from './LabelPrintModal';
+import { ProductUnitsManager, type DraftProductUnit } from './ProductUnitsManager';
 
 const ProductTour = React.lazy(() => import('../../components/ProductTour'));
 
@@ -54,6 +56,7 @@ export const InventoryPage: React.FC = () => {
   const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
   const isSimpleMode = shop?.ui_mode !== 'ADVANCED';
+  const multiUnitEnabled = Boolean(shop?.multi_unit_enabled);
   const canManageProducts = usePermission('inventory.manage_products');
   const canBulkImportProducts =
     user?.role === 'OWNER' ||
@@ -79,6 +82,8 @@ export const InventoryPage: React.FC = () => {
   const [editForm, setEditForm] = useState({
     name: '',
     barcode: '',
+    sku: '',
+    unit_of_measure: 'pcs',
     category: '',
     cost_price: '0.00',
     selling_price: '',
@@ -116,12 +121,15 @@ export const InventoryPage: React.FC = () => {
   const [newProduct, setNewProduct] = useState({
     name: '',
     barcode: '',
+    sku: '',
+    unit_of_measure: 'pcs',
     category: '',
     cost_price: '0.00',
     selling_price: '',
     stock_quantity: '0.000',
     reorder_level: '5.000',
   });
+  const [draftUnits, setDraftUnits] = useState<DraftProductUnit[]>([]);
 
   // ---------------------------------------------------------------------------
   // Inline Category Creation State
@@ -143,6 +151,7 @@ export const InventoryPage: React.FC = () => {
         search: search.trim() || undefined,
         category: selectedCategory || undefined,
         low_stock: lowStockOnly ? true : undefined,
+        include_units: multiUnitEnabled || undefined,
       });
 
       setProducts(data.results);
@@ -154,7 +163,7 @@ export const InventoryPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [page, search, selectedCategory, lowStockOnly]);
+  }, [page, search, selectedCategory, lowStockOnly, multiUnitEnabled]);
 
   const fetchCategories = useCallback(async () => {
     try {
@@ -221,6 +230,8 @@ export const InventoryPage: React.FC = () => {
     const payload: CreateProductPayload = {
       name: newProduct.name.trim(),
       barcode: newProduct.barcode.trim() || null,
+      sku: newProduct.sku.trim() || '',
+      unit_of_measure: newProduct.unit_of_measure.trim() || 'pcs',
       category: newProduct.category ? parseInt(newProduct.category, 10) : null,
       selling_price: formatMoneyFixed(newProduct.selling_price),
       stock_quantity: formatQuantityFixed(newProduct.stock_quantity || '0'),
@@ -233,18 +244,51 @@ export const InventoryPage: React.FC = () => {
 
     try {
       setIsSubmitting(true);
-      await createProduct(payload);
+      const created = await createProduct(payload);
+      const failedUnitErrors: string[] = [];
+      if (multiUnitEnabled && draftUnits.length > 0) {
+        for (const du of draftUnits) {
+          try {
+            await createProductUnit(created.public_id, {
+              name: du.name,
+              conversion_factor: du.conversion_factor,
+              barcode: du.barcode.trim() || null,
+              selling_price: du.selling_price.trim() ? formatMoneyFixed(du.selling_price) : null,
+              is_active: true,
+            });
+          } catch (unitErr: unknown) {
+            if (axios.isAxiosError(unitErr)) {
+              const uData = unitErr.response?.data as Record<string, string | string[]> | undefined;
+              const firstKey = uData ? Object.keys(uData)[0] : '';
+              const firstVal = firstKey && uData ? uData[firstKey] : 'Invalid unit';
+              failedUnitErrors.push(
+                `${du.name}: ${Array.isArray(firstVal) ? firstVal[0] : firstVal}`
+              );
+            } else {
+              failedUnitErrors.push(`${du.name}: failed to save`);
+            }
+          }
+        }
+      }
       setIsAddModalOpen(false);
       setNewProduct({
         name: '',
         barcode: '',
+        sku: '',
+        unit_of_measure: 'pcs',
         category: '',
         cost_price: '0.00',
         selling_price: '',
         stock_quantity: '0.000',
         reorder_level: '5.000',
       });
+      setDraftUnits([]);
       fetchProducts();
+      if (failedUnitErrors.length > 0) {
+        setError(
+          `Product '${created.name}' was saved, but some pack units failed: ${failedUnitErrors.join('; ')}`
+        );
+      }
     } catch (err: unknown) {
       if (axios.isAxiosError(err)) {
         const data = err.response?.data as Record<string, string | string[]> | undefined;
@@ -362,6 +406,8 @@ export const InventoryPage: React.FC = () => {
     setEditForm({
       name: p.name,
       barcode: p.barcode || '',
+      sku: p.sku || '',
+      unit_of_measure: p.unit_of_measure || 'pcs',
       category: p.category ? String(p.category) : '',
       cost_price: p.cost_price ?? '0.00',
       selling_price: p.selling_price,
@@ -382,6 +428,8 @@ export const InventoryPage: React.FC = () => {
     const payload: UpdateProductPayload = {
       name: editForm.name.trim(),
       barcode: editForm.barcode.trim() || null,
+      sku: editForm.sku.trim() || '',
+      unit_of_measure: editForm.unit_of_measure.trim() || 'pcs',
       category: editForm.category ? parseInt(editForm.category, 10) : null,
       selling_price: formatMoneyFixed(editForm.selling_price),
       reorder_level: formatQuantityFixed(editForm.reorder_level || '5'),
@@ -725,6 +773,12 @@ export const InventoryPage: React.FC = () => {
                   <span className="inline-flex rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                     Stock: {p.stock_quantity} {p.unit_of_measure || 'pcs'}
                   </span>
+                  {multiUnitEnabled && p.units && p.units.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                      <Layers className="h-2.5 w-2.5" />
+                      +{p.units.length} pack unit{p.units.length === 1 ? '' : 's'}
+                    </span>
+                  )}
                   {!isSimpleMode && p.needs_label_reprint && (
                     <button
                       type="button"
@@ -871,6 +925,13 @@ export const InventoryPage: React.FC = () => {
                         {p.sku && (
                           <span className="block font-mono text-[10px] text-slate-400 mt-0.5">
                             {t('inventory.sku')}: {p.sku}
+                          </span>
+                        )}
+                        {multiUnitEnabled && p.units && p.units.length > 0 && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                            <Layers className="h-2.5 w-2.5" />
+                            +{p.units.length} unit{p.units.length === 1 ? '' : 's'} (
+                            {p.units.map((u) => u.name).join(', ')})
                           </span>
                         )}
                         {!isSimpleMode && p.needs_label_reprint && (
@@ -1173,6 +1234,46 @@ export const InventoryPage: React.FC = () => {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    {t('inventory.multiUnit.baseUomLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={newProduct.unit_of_measure}
+                    onChange={(e) =>
+                      setNewProduct({ ...newProduct, unit_of_measure: e.target.value })
+                    }
+                    placeholder="pcs, kg, L, m"
+                    className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    {t('inventory.multiUnit.skuLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={newProduct.sku}
+                    onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
+                    placeholder="e.g. TEA-500G"
+                    className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                  />
+                </div>
+              </div>
+
+              {multiUnitEnabled && (
+                <ProductUnitsManager
+                  baseSellingPrice={newProduct.selling_price || '0'}
+                  baseUnitOfMeasure={newProduct.unit_of_measure || 'pcs'}
+                  draftUnits={draftUnits}
+                  onDraftUnitsChange={setDraftUnits}
+                />
+              )}
+
               <div className="pt-2 flex justify-end gap-2">
                 <button
                   type="button"
@@ -1311,6 +1412,52 @@ export const InventoryPage: React.FC = () => {
                   className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
                 />
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    {t('inventory.multiUnit.baseUomLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={editForm.unit_of_measure}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, unit_of_measure: e.target.value })
+                    }
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    {t('inventory.multiUnit.skuLabel')}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={editForm.sku}
+                    onChange={(e) => setEditForm({ ...editForm, sku: e.target.value })}
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {multiUnitEnabled && (
+                <ProductUnitsManager
+                  productPublicId={editTarget.public_id}
+                  baseSellingPrice={editForm.selling_price || editTarget.selling_price}
+                  baseUnitOfMeasure={editForm.unit_of_measure || editTarget.unit_of_measure || 'pcs'}
+                  onUnitsUpdated={(updatedUnits: ProductUnit[]) => {
+                    setProducts((prev) =>
+                      prev.map((item) =>
+                        item.public_id === editTarget.public_id
+                          ? { ...item, units: updatedUnits }
+                          : item
+                      )
+                    );
+                  }}
+                />
+              )}
 
               <div className="pt-2 flex justify-end gap-2">
                 <button

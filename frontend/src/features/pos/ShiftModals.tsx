@@ -381,6 +381,16 @@ export const CloseShiftModal: React.FC<CloseShiftModalProps> = ({
                   <span>{formatLKR(displayShift.card_sales_total)}</span>
                 </div>
                 <div className="flex justify-between">
+                  <span>QR / Digital Sales</span>
+                  <span>{formatLKR(displayShift.qr_sales_total ?? '0.00')}</span>
+                </div>
+                {parseMoney(displayShift.qr_refunds_total).gt(0) && (
+                  <div className="flex justify-between">
+                    <span>QR Refunds (-)</span>
+                    <span>- {formatLKR(displayShift.qr_refunds_total)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between">
                   <span>Credit Issued</span>
                   <span>{formatLKR(displayShift.credit_sales_total)}</span>
                 </div>

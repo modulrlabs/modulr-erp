@@ -1,5 +1,12 @@
 import { apiClient } from './client';
-import type { CheckoutPayload, Customer, InvoiceResponse, PaginatedResponse } from '../types/erp';
+import type {
+  CheckoutPayload,
+  Customer,
+  InvoiceResponse,
+  PaginatedResponse,
+  PricePreviewRequestPayload,
+  PricePreviewResponse,
+} from '../types/erp';
 
 export async function getCustomers(
   pageSize = 100
@@ -19,5 +26,12 @@ export async function createInvoice(
       'Idempotency-Key': idempotencyKey,
     },
   });
+  return response.data;
+}
+
+export async function previewCartPrices(
+  payload: PricePreviewRequestPayload
+): Promise<PricePreviewResponse> {
+  const response = await apiClient.post<PricePreviewResponse>('/sales/price-preview/', payload);
   return response.data;
 }

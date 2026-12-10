@@ -122,6 +122,12 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
             </span>
           </div>
         )}
+        {invoice.price_list_used_name && (
+          <div className="flex justify-between gap-2">
+            <span>Price List:</span>
+            <span className="text-right font-bold">{invoice.price_list_used_name}</span>
+          </div>
+        )}
       </div>
 
       {/* Line Items */}
@@ -131,19 +137,24 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
           <span>Total</span>
         </div>
         <div className="space-y-1.5">
-          {invoice.items.map((item) => (
-            <div key={item.id}>
-              <div className="font-bold break-words">{item.product_name}</div>
-              <div className="flex justify-between gap-2">
-                <span>
-                  {formatReceiptQty(item.quantity)} x {formatMoneyFixed(item.unit_price)}
-                </span>
-                <span className="font-bold whitespace-nowrap">
-                  {formatLKR(item.line_total)}
-                </span>
+          {invoice.items.map((item) => {
+            const qtyDisplay = formatReceiptQty(item.qty_in_unit || item.quantity);
+            const unitDisplay = item.unit_name_snapshot ? ` ${item.unit_name_snapshot}` : '';
+            return (
+              <div key={item.id}>
+                <div className="font-bold break-words">{item.product_name}</div>
+                <div className="flex justify-between gap-2">
+                  <span>
+                    {qtyDisplay}
+                    {unitDisplay} @ {formatMoneyFixed(item.unit_price)}
+                  </span>
+                  <span className="font-bold whitespace-nowrap">
+                    {formatLKR(item.line_total)}
+                  </span>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -199,8 +210,37 @@ export const ThermalReceipt: React.FC<ThermalReceiptProps> = ({
           )}
           <div className="flex justify-between">
             <span>Payment Method</span>
-            <span className="font-bold">{invoice.payment_method}</span>
+            <span className="font-bold">{invoice.payment_method_display || invoice.payment_method}</span>
           </div>
+          {invoice.payment_method === 'MIXED' && (
+            <>
+              {parseMoney(invoice.cash_paid_amount).gt(0) && (
+                <div className="flex justify-between text-[11px]">
+                  <span>- Cash</span>
+                  <span>{formatLKR(invoice.cash_paid_amount)}</span>
+                </div>
+              )}
+              {parseMoney(invoice.card_paid_amount).gt(0) && (
+                <div className="flex justify-between text-[11px]">
+                  <span>- Card</span>
+                  <span>{formatLKR(invoice.card_paid_amount)}</span>
+                </div>
+              )}
+              {parseMoney(invoice.qr_paid_amount).gt(0) && (
+                <div className="flex justify-between text-[11px]">
+                  <span>- QR / Digital</span>
+                  <span>{formatLKR(invoice.qr_paid_amount)}</span>
+                </div>
+              )}
+            </>
+          )}
+          {(invoice.payment_method === 'QR' || parseMoney(invoice.qr_paid_amount).gt(0)) && (
+            <div className="pt-0.5 font-bold break-words">
+              {invoice.payment_reference
+                ? `Paid by QR (ref ${invoice.payment_reference})`
+                : 'Paid by QR (confirmed by cashier)'}
+            </div>
+          )}
         </div>
       </div>
 

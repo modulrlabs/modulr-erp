@@ -4,10 +4,10 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
@@ -16,12 +16,21 @@ from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
 from core.permissions import HasActiveSubscription, HasPermission
 
 from .filters import ProductBatchFilter, ProductFilter, StockAdjustmentFilter
-from .models import Category, Product, ProductBatch, StockAdjustment, StockMovement, UnitOfMeasure
+from .models import (
+    Category,
+    Product,
+    ProductBatch,
+    ProductUnit,
+    StockAdjustment,
+    StockMovement,
+    UnitOfMeasure,
+)
 from .serializers import (
     CategorySerializer,
     ProductBatchSerializer,
     ProductCSVUploadSerializer,
     ProductSerializer,
+    ProductUnitSerializer,
     StockAdjustmentCreateSerializer,
     StockAdjustmentSerializer,
     UnitOfMeasureSerializer,
@@ -111,6 +120,29 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
         category_id = self.request.query_params.get('category')
         if category_id:
             queryset = queryset.filter(category_id=category_id)
+
+        shop = getattr(getattr(self.request, 'user', None), 'shop', None)
+        multi_unit_on = False
+        if shop is not None:
+            if 'settings' in shop._state.fields_cache:
+                cached_settings = shop._state.fields_cache['settings']
+                multi_unit_on = bool(
+                    cached_settings and getattr(cached_settings, 'multi_unit_enabled', False)
+                )
+            else:
+                from core.models import ShopSettings
+
+                multi_unit_on = bool(
+                    ShopSettings.objects.filter(shop_id=shop.id, multi_unit_enabled=True).exists()
+                )
+        include_units_param = self.request.query_params.get('include_units', '').strip().lower() == 'true'
+        if multi_unit_on or include_units_param or self.action in ('retrieve', 'by_barcode', 'generate_barcode'):
+            queryset = queryset.prefetch_related(
+                Prefetch(
+                    'units',
+                    queryset=ProductUnit.objects.filter(is_active=True).order_by('sort_order', 'name', 'id'),
+                )
+            )
         return queryset
 
     def perform_create(self, serializer):
@@ -218,7 +250,24 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        shop = request.user.shop
         product = self.get_queryset().filter(barcode=barcode).first()
+        matched_unit = None
+
+        if not product:
+            unit_match = (
+                ProductUnit.objects.select_related('product', 'product__category')
+                .filter(
+                    shop=shop,
+                    is_active=True,
+                    barcode=barcode,
+                    product__is_deleted=False,
+                )
+                .first()
+            )
+            if unit_match:
+                product = unit_match.product
+                matched_unit = unit_match
 
         if not product:
             return Response(
@@ -226,8 +275,14 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        serializer = self.get_serializer(product)
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        ctx = {**self.get_serializer_context(), 'include_units': True}
+        data = ProductSerializer(product, context=ctx).data
+        data['matched_unit'] = (
+            ProductUnitSerializer(matched_unit, context=ctx).data
+            if matched_unit is not None
+            else None
+        )
+        return Response(data, status=status.HTTP_200_OK)
 
     @action(
         detail=True,
@@ -644,3 +699,142 @@ class StockAdjustmentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
             {'detail': 'StockAdjustment records are immutable and cannot be deleted.'},
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
+
+
+class ProductUnitViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
+    """
+    Packaging units nested under a Product:
+    - GET/POST /api/inventory/products/{product_public_id}/units/
+    - GET/PATCH/DELETE /api/inventory/products/{product_public_id}/units/{public_id}/
+    Restricted to OWNER, INVENTORY_MANAGER, and permitted MANAGER (`inventory.manage_products`).
+    """
+
+    queryset = ProductUnit.objects.select_related('product')
+    serializer_class = ProductUnitSerializer
+    permission_classes = [permissions.IsAuthenticated, HasPermission, HasActiveSubscription]
+    action_permissions = {
+        'list': 'inventory.manage_products',
+        'retrieve': 'inventory.manage_products',
+        'create': 'inventory.manage_products',
+        'update': 'inventory.manage_products',
+        'partial_update': 'inventory.manage_products',
+        'destroy': 'inventory.manage_products',
+    }
+    ordering = ['sort_order', 'name', 'id']
+
+    def get_parent_product(self) -> Product:
+        cached = getattr(self, '_parent_product_cache', None)
+        if cached is not None:
+            return cached
+        shop = getattr(getattr(self.request, 'user', None), 'shop', None)
+        if not shop or not shop.is_active:
+            raise PermissionDenied('Active shop membership required.')
+        raw_pid = str(self.kwargs.get('product_public_id', '')).strip()
+        try:
+            parsed_uuid = uuid.UUID(raw_pid)
+        except ValueError as exc:
+            raise NotFound('Product not found in your shop.') from exc
+        product = Product.objects.filter(
+            shop=shop,
+            public_id=parsed_uuid,
+            is_deleted=False,
+        ).first()
+        if not product:
+            raise NotFound('Product not found in your shop.')
+        self._parent_product_cache = product
+        return product
+
+    def get_queryset(self):
+        parent = self.get_parent_product()
+        qs = super().get_queryset().filter(product=parent)
+        include_inactive = self.request.query_params.get('include_inactive', '').strip().lower() == 'true'
+        if self.action == 'list' and not include_inactive:
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx['product'] = self.get_parent_product()
+        return ctx
+
+    def perform_create(self, serializer):
+        parent = self.get_parent_product()
+        unit = serializer.save(shop=self.request.user.shop, product=parent)
+        log_audit_event(
+            action='PRODUCT_UNIT_CREATED',
+            target_model='ProductUnit',
+            target_id=str(unit.public_id),
+            shop=self.request.user.shop,
+            actor=self.request.user,
+            after_state={
+                'product_id': str(parent.public_id),
+                'name': unit.name,
+                'conversion_factor': unit.conversion_factor,
+                'barcode': unit.barcode,
+                'selling_price': unit.selling_price,
+            },
+        )
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        before_state = {
+            'name': instance.name,
+            'conversion_factor': instance.conversion_factor,
+            'barcode': instance.barcode,
+            'selling_price': instance.selling_price,
+            'is_active': instance.is_active,
+        }
+        unit = serializer.save()
+        log_audit_event(
+            action='PRODUCT_UNIT_UPDATED',
+            target_model='ProductUnit',
+            target_id=str(unit.public_id),
+            shop=self.request.user.shop,
+            actor=self.request.user,
+            before_state=before_state,
+            after_state={
+                'name': unit.name,
+                'conversion_factor': unit.conversion_factor,
+                'barcode': unit.barcode,
+                'selling_price': unit.selling_price,
+                'is_active': unit.is_active,
+            },
+        )
+
+    def perform_destroy(self, instance):
+        shop = self.request.user.shop
+        target_id = str(instance.public_id)
+        snapshot = {
+            'product_id': str(instance.product.public_id),
+            'name': instance.name,
+            'conversion_factor': instance.conversion_factor,
+            'barcode': instance.barcode,
+        }
+        # Preserve FK references if already used on invoices, GRNs, or returns; otherwise delete cleanly
+        is_referenced = (
+            instance.invoice_items.exists()
+            or instance.grn_items.exists()
+            or instance.return_items.exists()
+        )
+        if is_referenced:
+            instance.is_active = False
+            instance.save(update_fields=['is_active', 'updated_at'])
+            log_audit_event(
+                action='PRODUCT_UNIT_DEACTIVATED',
+                target_model='ProductUnit',
+                target_id=target_id,
+                shop=shop,
+                actor=self.request.user,
+                before_state={**snapshot, 'is_active': True},
+                after_state={**snapshot, 'is_active': False},
+            )
+        else:
+            instance.delete()
+            log_audit_event(
+                action='PRODUCT_UNIT_DELETED',
+                target_model='ProductUnit',
+                target_id=target_id,
+                shop=shop,
+                actor=self.request.user,
+                before_state=snapshot,
+            )

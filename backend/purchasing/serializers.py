@@ -1,3 +1,4 @@
+import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
@@ -7,7 +8,13 @@ from rest_framework import serializers
 from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.models import Shop
-from inventory.models import Product, ProductBatch, StockMovement
+from inventory.models import (
+    Product,
+    ProductBatch,
+    ProductUnit,
+    StockMovement,
+    is_base_unit_integer_only,
+)
 
 from .models import (
     GRN,
@@ -78,6 +85,7 @@ class SupplierSerializer(serializers.ModelSerializer):
 class GRNItemSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.name', read_only=True)
     product_barcode = serializers.CharField(source='product.barcode', read_only=True, default='')
+    unit_public_id = serializers.UUIDField(source='unit.public_id', read_only=True, default=None)
 
     class Meta:
         model = GRNItem
@@ -87,6 +95,12 @@ class GRNItemSerializer(serializers.ModelSerializer):
             'product',
             'product_name',
             'product_barcode',
+            'unit',
+            'unit_public_id',
+            'unit_name_snapshot',
+            'unit_factor_snapshot',
+            'qty_in_unit',
+            'unit_cost_in_unit',
             'quantity',
             'unit_cost',
             'line_total',
@@ -161,9 +175,22 @@ class GRNSerializer(serializers.ModelSerializer):
 
 class GRNItemInputSerializer(serializers.Serializer):
     product_id = serializers.IntegerField()
+    unit_id = serializers.CharField(required=False, allow_null=True, allow_blank=True, default=None)
+    unit = serializers.CharField(required=False, allow_null=True, allow_blank=True, default=None)
     quantity = serializers.DecimalField(
         max_digits=12,
         decimal_places=3,
+        required=False,
+        allow_null=True,
+        default=None,
+        min_value=Decimal('0.001'),
+    )
+    qty_in_unit = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
+        default=None,
         min_value=Decimal('0.001'),
     )
     unit_cost = serializers.DecimalField(
@@ -182,6 +209,36 @@ class GRNItemInputSerializer(serializers.Serializer):
         allow_null=True,
         default=None,
     )
+
+    def validate(self, attrs):
+        qty = attrs.get('qty_in_unit') if attrs.get('qty_in_unit') is not None else attrs.get('quantity')
+        if qty is None or qty <= Decimal('0.000'):
+            raise serializers.ValidationError({'quantity': 'A positive receiving quantity is required.'})
+        attrs['resolved_input_qty'] = qty
+        return attrs
+
+
+def _resolve_product_unit_for_line(shop: Shop, product: Product, raw_unit_ref) -> ProductUnit | None:
+    if raw_unit_ref is None:
+        return None
+    ref_str = str(raw_unit_ref).strip()
+    if not ref_str:
+        return None
+    qs = ProductUnit.objects.filter(shop=shop, product=product, is_active=True)
+    matched = None
+    if ref_str.isdigit():
+        matched = qs.filter(id=int(ref_str)).first()
+    else:
+        try:
+            parsed_uuid = uuid.UUID(ref_str)
+            matched = qs.filter(public_id=parsed_uuid).first()
+        except ValueError:
+            matched = None
+    if matched is None:
+        raise serializers.ValidationError({
+            'unit_id': f"Packaging unit '{ref_str}' is invalid or inactive for product '{product.name}'."
+        })
+    return matched
 
 
 class GRNCreateSerializer(serializers.Serializer):
@@ -259,14 +316,38 @@ class GRNCreateSerializer(serializers.Serializer):
             computed_lines = []
             total_amount = Decimal('0.00')
             for item in items_input:
-                qty = item['quantity']
-                unit_cost = item['unit_cost']
-                line_total = (qty * unit_cost).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                product_obj = locked_products[item['product_id']]
+                raw_unit_ref = item.get('unit_id') or item.get('unit')
+                unit_obj = _resolve_product_unit_for_line(shop, product_obj, raw_unit_ref)
+                factor = unit_obj.conversion_factor if unit_obj else Decimal('1.000')
+                qty_in_unit = item['resolved_input_qty']
+                base_qty = (qty_in_unit * factor).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+
+                if base_qty <= Decimal('0.000'):
+                    raise serializers.ValidationError({'items': 'Converted base quantity must be greater than zero.'})
+                if unit_obj is not None and is_base_unit_integer_only(product_obj):
+                    if (base_qty % Decimal('1')) != Decimal('0'):
+                        raise serializers.ValidationError({
+                            'items': (
+                                f"Receiving {qty_in_unit} {unit_obj.name} of '{product_obj.name}' "
+                                f"produces fractional base quantity ({base_qty}) for integer-only unit "
+                                f"'{product_obj.unit_of_measure}'."
+                            )
+                        })
+
+                input_unit_cost = item['unit_cost']
+                line_total = (qty_in_unit * input_unit_cost).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                cost_per_base = (line_total / base_qty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                 total_amount += line_total
                 computed_lines.append({
                     'product_id': item['product_id'],
-                    'quantity': qty,
-                    'unit_cost': unit_cost,
+                    'unit': unit_obj,
+                    'unit_name_snapshot': unit_obj.name if unit_obj else (product_obj.unit_of_measure or 'pcs'),
+                    'unit_factor_snapshot': factor,
+                    'qty_in_unit': qty_in_unit,
+                    'unit_cost_in_unit': input_unit_cost,
+                    'quantity': base_qty,
+                    'unit_cost': cost_per_base,
                     'line_total': line_total,
                     'batch_number': (item.get('batch_number') or '').strip(),
                     'expiry_date': item.get('expiry_date'),
@@ -330,6 +411,11 @@ class GRNCreateSerializer(serializers.Serializer):
                     shop=shop,
                     grn=grn,
                     product=product,
+                    unit=line['unit'],
+                    unit_name_snapshot=line['unit_name_snapshot'],
+                    unit_factor_snapshot=line['unit_factor_snapshot'],
+                    qty_in_unit=line['qty_in_unit'],
+                    unit_cost_in_unit=line['unit_cost_in_unit'],
                     quantity=new_qty,
                     unit_cost=new_cost,
                     line_total=line['line_total'],

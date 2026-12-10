@@ -6,7 +6,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.models import ShopAwareModel, SoftDeleteModelMixin, User
-from inventory.models import Product, ProductBatch
+from inventory.models import Product, ProductBatch, ProductUnit
 
 
 class Supplier(SoftDeleteModelMixin, ShopAwareModel):
@@ -137,6 +137,31 @@ class GRNItem(ShopAwareModel):
         Product,
         on_delete=models.PROTECT,
         related_name='grn_items',
+    )
+    unit = models.ForeignKey(
+        ProductUnit,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='grn_items',
+    )
+    unit_name_snapshot = models.CharField(max_length=60, blank=True, default='')
+    unit_factor_snapshot = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal('1.000'),
+    )
+    qty_in_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+    )
+    unit_cost_in_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
     )
     quantity = models.DecimalField(max_digits=12, decimal_places=3)
     unit_cost = models.DecimalField(max_digits=10, decimal_places=2)

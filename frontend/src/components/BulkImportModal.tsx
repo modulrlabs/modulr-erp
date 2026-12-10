@@ -62,6 +62,8 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
       ? 'importModal.titleProducts'
       : moduleType === 'customers'
       ? 'importModal.titleCustomers'
+      : moduleType === 'price_list_items'
+      ? 'importModal.titlePriceListItems'
       : 'importModal.titleSuppliers';
 
   const handleTemplateDownload = async (fmt: 'xlsx' | 'csv') => {

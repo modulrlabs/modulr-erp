@@ -24,6 +24,11 @@ from .pos_helpers import (
     generate_next_invoice_number,
     resolve_active_open_shift,
 )
+from .pricing_service import (
+    resolve_line_price,
+    resolve_line_unit_and_qty,
+    sanitize_qr_reference,
+)
 
 
 def verify_manager_approver(
@@ -95,29 +100,35 @@ def compute_net_refund_unit_and_line(
     invoice: Invoice,
     inv_item: InvoiceItem,
     return_qty: Decimal,
+    *,
+    return_qty_in_unit: Decimal | None = None,
 ) -> tuple[Decimal, Decimal]:
     """
     Allocate invoice-level discount proportionally across line items so
     returned unit and line refund amounts reflect the actual net price paid.
+    `return_qty` MUST be expressed in BASE units; `return_qty_in_unit` (if provided)
+    computes the displayed refund per returned packaging unit.
     """
     subtotal = invoice.subtotal or Decimal('0.00')
     discount = invoice.discount or Decimal('0.00')
 
-    if discount <= Decimal('0.00') or subtotal <= Decimal('0.00') or inv_item.quantity <= Decimal('0.000'):
-        unit_refund_price = inv_item.unit_price
-        line_refund_amount = (return_qty * inv_item.unit_price).quantize(
-            Decimal('0.01'), rounding=ROUND_HALF_UP
-        )
-        return unit_refund_price, line_refund_amount
+    if inv_item.quantity <= Decimal('0.000'):
+        return Decimal('0.00'), Decimal('0.00')
 
-    effective_discount = min(discount, subtotal)
-    net_ratio = (subtotal - effective_discount) / subtotal
-    unit_refund_price = (inv_item.unit_price * net_ratio).quantize(
-        Decimal('0.01'), rounding=ROUND_HALF_UP
-    )
+    if discount > Decimal('0.00') and subtotal > Decimal('0.00'):
+        effective_discount = min(discount, subtotal)
+        net_ratio = (subtotal - effective_discount) / subtotal
+    else:
+        net_ratio = Decimal('1')
+
     line_refund_amount = (
         inv_item.line_total * net_ratio * (return_qty / inv_item.quantity)
     ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    divisor_qty = return_qty_in_unit if (return_qty_in_unit and return_qty_in_unit > Decimal('0.000')) else return_qty
+    unit_refund_price = (line_refund_amount / divisor_qty).quantize(
+        Decimal('0.01'), rounding=ROUND_HALF_UP
+    )
     return unit_refund_price, line_refund_amount
 
 
@@ -141,12 +152,7 @@ def _create_exchange_invoice(
     if not exchange_items_payload:
         raise ValidationError({"exchange_items": "Select at least one replacement item for an exchange."})
 
-    merged_qty_map: dict[int, Decimal] = {}
-    for entry in exchange_items_payload:
-        pid = entry['product_id']
-        merged_qty_map[pid] = merged_qty_map.get(pid, Decimal('0.000')) + entry['quantity']
-
-    unique_pids = list(merged_qty_map.keys())
+    unique_pids = list({entry['product_id'] for entry in exchange_items_payload})
     products_by_id = {
         p.id: p
         for p in Product.objects.select_for_update().filter(
@@ -158,20 +164,49 @@ def _create_exchange_invoice(
     if len(products_by_id) != len(unique_pids):
         raise ValidationError({"exchange_items": "One or more replacement products are invalid or unavailable."})
 
-    subtotal = Decimal('0.00')
-    line_items_to_create = []
-    for pid, qty in merged_qty_map.items():
-        product = products_by_id[pid]
-        deduct_product_stock_and_batches(shop, product, qty)
-        line_total = (product.selling_price * qty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        subtotal += line_total
-        line_items_to_create.append({
+    prepared_lines = []
+    base_qty_by_product: dict[int, Decimal] = {}
+    for entry in exchange_items_payload:
+        product = products_by_id[entry['product_id']]
+        unit_info = resolve_line_unit_and_qty(
+            shop,
+            product,
+            raw_unit_ref=entry.get('unit_id') or entry.get('unit'),
+            qty=entry['quantity'],
+        )
+        base_qty_by_product[product.id] = (
+            base_qty_by_product.get(product.id, Decimal('0.000')) + unit_info['base_qty']
+        )
+        price_res = resolve_line_price(
+            shop,
+            product,
+            unit_info['unit'],
+            unit_info['qty_in_unit'],
+            original_invoice.customer,
+            explicit_price_list=None,
+        )
+        line_total = (unit_info['qty_in_unit'] * price_res['unit_price']).quantize(
+            Decimal('0.01'), rounding=ROUND_HALF_UP
+        )
+        prepared_lines.append({
             'product': product,
-            'quantity': qty,
-            'unit_price': product.selling_price,
+            'unit': unit_info['unit'],
+            'unit_name_snapshot': unit_info['unit_name'],
+            'unit_factor_snapshot': unit_info['factor'],
+            'qty_in_unit': unit_info['qty_in_unit'],
+            'quantity': unit_info['base_qty'],
+            'unit_price': price_res['unit_price'],
             'cost_price_at_sale': product.cost_price,
             'line_total': line_total,
         })
+
+    for pid, total_base_qty in base_qty_by_product.items():
+        deduct_product_stock_and_batches(shop, products_by_id[pid], total_base_qty)
+
+    subtotal = sum((item['line_total'] for item in prepared_lines), Decimal('0.00')).quantize(
+        Decimal('0.01'), rounding=ROUND_HALF_UP
+    )
+    line_items_to_create = prepared_lines
 
     tax_mode, tax_rate_pct, tax_label, tax_amount, exchange_total = compute_invoice_tax(
         shop_settings, subtotal
@@ -198,9 +233,13 @@ def _create_exchange_invoice(
 
     payment_method = (
         exchange_payment_method
-        if exchange_payment_method in (Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.CARD)
+        if exchange_payment_method
+        in (Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.CARD, Invoice.PaymentMethod.QR)
         else Invoice.PaymentMethod.CASH
     )
+    cash_paid = paid if payment_method == Invoice.PaymentMethod.CASH else Decimal('0.00')
+    card_paid = paid if payment_method == Invoice.PaymentMethod.CARD else Decimal('0.00')
+    qr_paid = paid if payment_method == Invoice.PaymentMethod.QR else Decimal('0.00')
 
     exchange_invoice = Invoice.objects.create(
         shop=shop,
@@ -218,6 +257,10 @@ def _create_exchange_invoice(
         total_amount=exchange_total,
         payment_method=payment_method,
         amount_paid=paid,
+        cash_paid_amount=cash_paid,
+        card_paid_amount=card_paid,
+        qr_paid_amount=qr_paid,
+        confirmed_by_cashier=(payment_method == Invoice.PaymentMethod.QR and paid > Decimal('0.00')),
         credit_amount=credit_amount,
         exchange_credit_applied=credit_applied,
         notes=f"Replacement exchange for invoice {original_invoice.invoice_number}",
@@ -228,6 +271,10 @@ def _create_exchange_invoice(
             shop=shop,
             invoice=exchange_invoice,
             product=item_data['product'],
+            unit=item_data.get('unit'),
+            unit_name_snapshot=item_data.get('unit_name_snapshot', ''),
+            unit_factor_snapshot=item_data.get('unit_factor_snapshot', Decimal('1.000')),
+            qty_in_unit=item_data.get('qty_in_unit'),
             quantity=item_data['quantity'],
             unit_price=item_data['unit_price'],
             cost_price_at_sale=item_data['cost_price_at_sale'],
@@ -337,7 +384,7 @@ def process_sales_return(
                 })
             window_overridden = True
 
-        # Lock all invoice line items and resolve requested items
+        # Lock all invoice line items and resolve requested items (supporting base or packaging units)
         locked_inv_items = list(
             InvoiceItem.objects.select_for_update()
             .select_related('product')
@@ -346,7 +393,7 @@ def process_sales_return(
         inv_items_by_id = {item.id: item for item in locked_inv_items}
         inv_items_by_product = {item.product_id: item for item in locked_inv_items}
 
-        # Merge duplicate item lines in payload before validating against remaining quantity
+        # Merge duplicate item lines in payload before validating against remaining BASE quantity
         merged_requests: dict[int, dict] = {}
         for input_item in items_payload:
             inv_item = None
@@ -358,7 +405,15 @@ def process_sales_return(
             if not inv_item:
                 raise ValidationError({"items": "One or more line items do not belong to this invoice."})
 
-            qty_to_return = input_item.get('return_qty') or input_item.get('quantity')
+            raw_qty = input_item.get('return_qty') or input_item.get('quantity')
+            raw_unit_ref = input_item.get('unit_id') or input_item.get('unit')
+            unit_info = resolve_line_unit_and_qty(
+                shop,
+                inv_item.product,
+                raw_unit_ref=raw_unit_ref,
+                qty=raw_qty,
+            )
+            qty_to_return_base = unit_info['base_qty']
             condition = input_item.get('condition') or SalesReturnItem.Condition.RESTOCK
 
             existing_req = merged_requests.get(inv_item.id)
@@ -369,11 +424,24 @@ def process_sales_return(
                             f"Conflicting return conditions specified for '{inv_item.product.name}'."
                         )
                     })
-                existing_req['quantity'] += qty_to_return
+                existing_req['quantity'] += qty_to_return_base
+                existing_unit_id = existing_req['unit'].id if existing_req['unit'] else None
+                new_unit_id = unit_info['unit'].id if unit_info['unit'] else None
+                if existing_unit_id == new_unit_id:
+                    existing_req['qty_in_unit'] += unit_info['qty_in_unit']
+                else:
+                    existing_req['unit'] = None
+                    existing_req['unit_name_snapshot'] = inv_item.product.unit_of_measure or 'pcs'
+                    existing_req['unit_factor_snapshot'] = Decimal('1.000')
+                    existing_req['qty_in_unit'] = existing_req['quantity']
             else:
                 merged_requests[inv_item.id] = {
                     'invoice_item': inv_item,
-                    'quantity': qty_to_return,
+                    'quantity': qty_to_return_base,
+                    'unit': unit_info['unit'],
+                    'unit_name_snapshot': unit_info['unit_name'],
+                    'unit_factor_snapshot': unit_info['factor'],
+                    'qty_in_unit': unit_info['qty_in_unit'],
                     'condition': condition,
                 }
 
@@ -401,7 +469,10 @@ def process_sales_return(
             inv_item = req['invoice_item']
             qty = req['quantity']
             unit_refund_price, line_refund_amount = compute_net_refund_unit_and_line(
-                locked_invoice, inv_item, qty
+                locked_invoice,
+                inv_item,
+                qty,
+                return_qty_in_unit=req['qty_in_unit'],
             )
             line_cost_reversed = (qty * inv_item.cost_price_at_sale).quantize(
                 Decimal('0.01'), rounding=ROUND_HALF_UP
@@ -416,9 +487,11 @@ def process_sales_return(
         prev_agg = locked_invoice.returns.aggregate(
             prev_total=Coalesce(Sum('total_refund_amount'), Decimal('0.00')),
             prev_cash=Coalesce(Sum('cash_refunded'), Decimal('0.00')),
+            prev_qr=Coalesce(Sum('qr_refunded'), Decimal('0.00')),
         )
         previous_total_refunds = prev_agg['prev_total']
         previous_cash_refunds = prev_agg['prev_cash']
+        previous_qr_refunds = prev_agg['prev_qr']
         max_invoice_refundable = max(
             Decimal('0.00'), locked_invoice.total_amount - previous_total_refunds
         )
@@ -453,19 +526,40 @@ def process_sales_return(
         exchange_invoice: Invoice | None = None
         credit_reversed = Decimal('0.00')
         cash_refunded = Decimal('0.00')
+        qr_refunded = Decimal('0.00')
+        cleaned_qr_refund_ref = ''
+
+        invoice_net_paid_cap = min(locked_invoice.amount_paid, locked_invoice.total_amount)
+        remaining_paid_cap = max(
+            Decimal('0.00'),
+            invoice_net_paid_cap - previous_cash_refunds - previous_qr_refunds,
+        )
 
         if refund_method == SalesReturn.RefundMethod.CASH:
-            invoice_net_paid_cap = min(locked_invoice.amount_paid, locked_invoice.total_amount)
-            remaining_cash_cap = max(Decimal('0.00'), invoice_net_paid_cap - previous_cash_refunds)
-            if total_refund_amount > remaining_cash_cap:
+            if total_refund_amount > remaining_paid_cap:
                 raise ValidationError({
                     "refund_method": (
-                        f"Cash refund (Rs. {total_refund_amount:.2f}) exceeds net cash paid "
-                        f"on this invoice remaining for refund (Rs. {remaining_cash_cap:.2f}). "
+                        f"Cash refund (Rs. {total_refund_amount:.2f}) exceeds net cash/paid amount "
+                        f"on this invoice remaining for refund (Rs. {remaining_paid_cap:.2f}). "
                         "Use Customer Credit or Item Exchange instead."
                     )
                 })
             cash_refunded = total_refund_amount
+
+        elif refund_method == SalesReturn.RefundMethod.QR:
+            if total_refund_amount > remaining_paid_cap:
+                raise ValidationError({
+                    "refund_method": (
+                        f"QR refund (Rs. {total_refund_amount:.2f}) exceeds net paid amount "
+                        f"remaining for refund (Rs. {remaining_paid_cap:.2f})."
+                    )
+                })
+            qr_refunded = total_refund_amount
+            cleaned_qr_refund_ref = sanitize_qr_reference(
+                validated_data.get('qr_reference'),
+                required=False,
+                strict=True,
+            )
 
         elif refund_method == SalesReturn.RefundMethod.CUSTOMER_CREDIT:
             if not locked_invoice.customer_id:
@@ -529,6 +623,8 @@ def process_sales_return(
             total_cost_reversed=total_cost_reversed,
             credit_reversed=credit_reversed,
             cash_refunded=cash_refunded,
+            qr_refunded=qr_refunded,
+            qr_reference=cleaned_qr_refund_ref,
             processed_by=actor,
             approved_by=approved_by,
         )
@@ -561,6 +657,10 @@ def process_sales_return(
                 sales_return=sales_return,
                 invoice_item=inv_item,
                 product=product,
+                unit=req.get('unit'),
+                unit_name_snapshot=req.get('unit_name_snapshot', ''),
+                unit_factor_snapshot=req.get('unit_factor_snapshot', Decimal('1.000')),
+                qty_in_unit=req.get('qty_in_unit'),
                 quantity=qty,
                 condition=condition,
                 unit_price=req['unit_refund_price'],
@@ -611,6 +711,7 @@ def process_sales_return(
                 'total_refund_amount': total_refund_amount,
                 'total_cost_reversed': total_cost_reversed,
                 'cash_refunded': cash_refunded,
+                'qr_refunded': qr_refunded,
                 'credit_reversed': credit_reversed,
                 'exchange_invoice_number': (
                     exchange_invoice.invoice_number if exchange_invoice else None

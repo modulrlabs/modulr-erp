@@ -40,7 +40,8 @@
     "platformAdmin": "ආයතන පාලනය",
     "simpleModeBadge": "සරල ක්‍රමය",
     "advancedModeBadge": "උසස් ERP",
-    "languageLabel": "භාෂාව"
+    "languageLabel": "භාෂාව",
+    "priceLists": "මිල ලැයිස්තු"
   },
   "auth": {
     "signInTitle": "Modulr ERP වෙත පිවිසෙන්න",
@@ -116,7 +117,8 @@
     "missingFile": "කරුණාකර පළමුව .csv හෝ .xlsx ගොනුවක් තෝරන්න.",
     "rowNumber": "පේළිය",
     "status": "තත්ත්වය",
-    "details": "විස්තර"
+    "details": "විස්තර",
+    "titlePriceListItems": "මිල ලැයිස්තු අයිතම Excel / CSV මගින් ආයාත කරන්න"
   },
   "pos": {
     "title": "POS කවුන්ටරය",
@@ -152,7 +154,29 @@
       "step3Body": "මුදල්, කාඩ් හෝ ණය තෝරා 80mm/58mm රිසිට්පත මුද්‍රණය කරන්න හෝ WhatsApp යවන්න.",
       "next": "ඊළඟ",
       "done": "තේරුණා"
-    }
+    },
+    "paymentQr": "QR / ඩිජිටල්",
+    "paymentMixed": "මිශ්‍ර ගෙවීම්",
+    "qrProviderLabel": "QR යෙදුම / ජාලය",
+    "qrReferenceLabel": "QR යොමු අංකය",
+    "qrReferencePlaceholder": "උදා. LANKAQR හෝ බැංකු යොමු කේතය",
+    "qrNotice": "විකිණීම සම්පූර්ණ කිරීමට පෙර ඔබගේ බැංකු යෙදුමෙන් හෝ soundbox මගින් තහවුරු කරන්න",
+    "qrCashierConfirmLabel": "බැංකු යෙදුමෙන් හෝ soundbox මගින් තහවුරු කළෙමි",
+    "qrReceiptConfirmed": "QR මගින් ගෙවන ලදී (කැෂියර් තහවුරු කළේය)",
+    "qrReceiptWithRef": "QR මගින් ගෙවන ලදී (යොමුව {{ref}})",
+    "unitSelectLabel": "ඒකකය",
+    "baseUnitLabel": "මූලික ({{uom}})",
+    "priceListLabel": "මිල ලැයිස්තුව",
+    "priceListAuto": "ස්වයංක්‍රීය (පාරිභෝගික / පෙරනිමි)",
+    "belowCostWarningBanner": "අවවාදයයි: අයිතම කිහිපයක් පිරිවැයට වඩා අඩු මිලට ඇත.",
+    "belowCostBlockBanner": "පිරිවැයට වඩා අඩුවෙන් විකිණීම සඳහා හිමිකරු හෝ කළමනාකරුගේ අනුමැතිය අවශ්‍යයි.",
+    "splitCashLabel": "මුදල්",
+    "splitCardLabel": "කාඩ්පත",
+    "splitQrLabel": "QR / ඩිජිටල්",
+    "managerApprovalTitle": "හිමිකරු / කළමනාකරු අනුමැතිය",
+    "approverUsername": "අනුමත කරන්නාගේ පරිශීලක නාමය",
+    "approverPinOrPass": "අනුමැති PIN හෝ මුරපදය",
+    "approveAndCharge": "අනුමත කර විකිණීම සම්පූර්ණ කරන්න"
   },
   "inventory": {
     "title": "තොග සහ භාණ්ඩ",
@@ -178,6 +202,21 @@
       "step2Body": "බාර්කෝඩ් නොමැති භාණ්ඩ සඳහා POS ස්කෑන් කිරීමට EAN-13 අංකයක් ස්වයංක්‍රීයව ලැබේ.",
       "next": "ඊළඟ",
       "done": "අවසන් කරන්න"
+    },
+    "multiUnit": {
+      "sectionTitle": "වෙනත් ඒකක වලින් විකුණන්න (පෙට්ටි, දුසිම්, මළු...)",
+      "baseUomLabel": "මූලික තොග ඒකකය (UoM)",
+      "skuLabel": "SKU කේතය (විකල්ප)",
+      "addUnitBtn": "ඇසුරුම් ඒකකයක් එක් කරන්න",
+      "unitNamePlaceholder": "උදා. පෙට්ටිය, දුසිම, 50kg මල්ල",
+      "conversionFactorLabel": "ඇසුරුමක ඇති මූලික ඒකක",
+      "unitBarcodeLabel": "ඒකක බාර්කෝඩ් (විකල්ප)",
+      "unitPriceLabel": "ඇසුරුම් මිල (විකල්ප)",
+      "derivedPriceHint": "ස්වයංක්‍රීය මිල: {{price}} ({{base}} x {{factor}})",
+      "emptyHint": "තවම විකල්ප ඇසුරුම් නැත. පෙට්ටි, දුසිම් හෝ මළු සඳහා බාර්කෝඩ් හා මිල එක් කරන්න.",
+      "saveUnit": "ඒකකය සුරකින්න",
+      "editUnit": "සංස්කරණය",
+      "deleteUnit": "ඉවත් කරන්න"
     }
   },
   "customers": {
@@ -190,7 +229,10 @@
     "emptyCta": "පළමු ගනුදෙනුකරු එක් කරන්න",
     "balance": "ණය ශේෂය",
     "creditLimit": "ණය සීමාව",
-    "whatsappReminder": "WhatsApp මතක් කිරීම"
+    "whatsappReminder": "WhatsApp මතක් කිරීම",
+    "editCustomer": "සංස්කරණය",
+    "priceListLabel": "මිල ලැයිස්තු මට්ටම (විකල්ප)",
+    "priceListDefaultOption": "සාප්පු පෙරනිමි / සිල්ලර මිල"
   },
   "purchasing": {
     "title": "සැපයුම්කරුවන් සහ මිලදී ගැනීම්",
@@ -200,12 +242,19 @@
     "importExcel": "සැපයුම්කරුවන් ගෙන්වන්න",
     "emptyTitle": "තවමත් සැපයුම්කරුවන් නැත",
     "emptyDesc": "GRN ඇතුළත් කිරීමට පෙර සැපයුම්කරුවන් එක් කරන්න හෝ Excel මගින් ගෙන්වා ගන්න.",
-    "emptyCta": "පළමු සැපයුම්කරු එක් කරන්න"
+    "emptyCta": "පළමු සැපයුම්කරු එක් කරන්න",
+    "receivingUnitLabel": "ලැබෙන ඒකකය",
+    "costPerUnitLabel": "පිරිවැය / {{unit}}",
+    "baseImpactHint": "තොගයට {{qty}} {{base}} එක් වේ ({{cost}} / {{base}})"
   },
   "invoices": {
     "emptyTitle": "සෙවීමට ගැලපෙන බිල්පත් නැත",
     "emptyDesc": "POS කවුන්ටරයෙන් නිකුත් කරන සියලුම බිල්පත් මෙහි දිස්වේ.",
-    "emptyCta": "POS කවුන්ටරයට යන්න"
+    "emptyCta": "POS කවුන්ටරයට යන්න",
+    "tabQrAlerts": "QR යොමු අනතුරු ඇඟවීම්",
+    "qrAlertsTitle": "පැය 48 තුළ පුනරාවර්තනය වූ QR යොමු අංක",
+    "qrAlertsDesc": "එකම QR යොමු අංකය පැය 48ක් ඇතුළත නැවත භාවිතා වූ බිල්පත්.",
+    "qrMarkResolved": "පරීක්ෂා කළ බව සලකුණු කරන්න"
   },
   "reports": {
     "title": "විකුණුම් සහ ලාභ වාර්තා",
@@ -247,7 +296,24 @@
     "reopenWizardDesc": "ඔබේ ව්‍යාපාර වර්ගයට අදාළ කාණ්ඩ සහ ඒකක නැවත එක් කිරීමට භාවිතා කරන්න.",
     "reopenWizardBtn": "සැකසුම් සහායකය අරඹන්න",
     "languageTitle": "මගේ භාෂාව",
-    "languageDesc": "සිංහල, தமிழ் හෝ English අතර මෙනු සහ බොත්තම් මාරු කරන්න."
+    "languageDesc": "සිංහල, தமிழ் හෝ English අතර මෙනු සහ බොත්තම් මාරු කරන්න.",
+    "sellingOptions": {
+      "title": "විකුණුම් සහ මිලකරණ විකල්ප",
+      "subtitle": "බහු-ඒකක ඇසුරුම්, මිල ලැයිස්තු, QR ගෙවීම් සහ අවම මිල ආරක්ෂාව සකසන්න.",
+      "multiUnitTitle": "බහු-ඒකක ඇසුරුම් සක්‍රීය කරන්න (පෙට්ටි, දුසිම්, මළු...)",
+      "multiUnitDesc": "විකල්ප ඇසුරුම් වලින් විකිණීමට සහ තොග ලබා ගැනීමට ඉඩ දෙන්න.",
+      "priceListsTitle": "මිල ලැයිස්තු සක්‍රීය කරන්න (සිල්ලර / තොග)",
+      "priceListsDesc": "තොග මිල ලැයිස්තු, ප්‍රමාණ වට්ටම් සහ පාරිභෝගික මිල සක්‍රීය කරන්න (Advanced Mode).",
+      "qrPaymentsTitle": "QR / ඩිජිටල් ගෙවීම් සක්‍රීය කරන්න",
+      "qrPaymentsDesc": "LankaQR, බැංකු යෙදුම් සහ ඩිජිටල් පසුම්බි ගෙවීම් POS හි පෙන්වන්න.",
+      "requireQrRefTitle": "QR ගනුදෙනු යොමු අංකය අනිවාර්ය කරන්න",
+      "requireQrRefDesc": "QR ගෙවීම් සඳහා යොමු අංකය ඇතුළත් කිරීම අනිවාර්ය කර පැය 48 පුනරාවර්තන අනතුරු ඇඟවීම් ලබා දෙන්න.",
+      "belowCostLabel": "පිරිවැයට වඩා අඩුවෙන් විකිණීමේ ප්‍රතිපත්තිය (Advanced Mode)",
+      "belowCostOff": "OFF — අවවාදයකින් තොරව ඉඩ දෙන්න",
+      "belowCostWarn": "WARN — කැෂියර්ට අවවාද කර සටහන් කරන්න",
+      "belowCostBlock": "BLOCK — හිමිකරු/කළමනාකරු PIN අනුමැතිය අවශ්‍යයි",
+      "saveBtn": "විකුණුම් විකල්ප සුරකින්න"
+    }
   },
   "help": {
     "buttonLabel": "උදව්",
@@ -338,5 +404,22 @@
     "noInvoicesYet": "ගෙවීමක් අනුමත වූ පසු බිල්පත් මෙහි දිස්වේ.",
     "downloadPdf": "PDF බාගත කරන්න",
     "printReceipt": "බලන්න / මුද්‍රණය"
+  },
+  "priceLists": {
+    "title": "මිල ලැයිස්තු සහ තොග මට්ටම්",
+    "subtitle": "සිල්ලර, තොග හෝ විශේෂ පාරිභෝගික මිල ලැයිස්තු නිර්මාණය කර කළමනාකරණය කරන්න.",
+    "createList": "නව මිල ලැයිස්තුවක්",
+    "importItems": "Excel / CSV ආයාත කරන්න",
+    "exportXlsx": "XLSX බාගන්න",
+    "exportCsv": "CSV බාගන්න",
+    "setDefault": "පෙරනිමි කරන්න",
+    "defaultBadge": "පෙරනිමි",
+    "addItem": "මිල නීතියක් එක් කරන්න",
+    "emptyListsTitle": "තවම මිල ලැයිස්තු නොමැත",
+    "emptyListsDesc": "තොග හෝ සිල්ලර මිල නීති සෑදීමට නව මිල ලැයිස්තුවක් එක් කරන්න.",
+    "emptyItemsTitle": "මෙම ලැයිස්තුවේ මිල නීති නොමැත",
+    "emptyItemsDesc": "අයිතම එකින් එක එක් කරන්න හෝ Excel / CSV වලින් ආයාත කරන්න.",
+    "minQtyLabel": "අවම ප්‍රමාණය",
+    "priceLabel": "ලැයිස්තු මිල (LKR)"
   }
 }

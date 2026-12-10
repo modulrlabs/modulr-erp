@@ -931,6 +931,11 @@ class ShopSettingsView(generics.RetrieveUpdateAPIView):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'multi_unit_enabled',
+            'price_lists_enabled',
+            'qr_payments_enabled',
+            'require_qr_reference',
+            'block_sale_below_cost',
             'business_type',
             'ui_mode',
             'onboarding_completed',
@@ -1325,7 +1330,7 @@ class OnboardingApplyView(APIView):
     def post(self, request, *args, **kwargs):
         from decimal import Decimal
 
-        from inventory.models import Category, Product, StockMovement, UnitOfMeasure
+        from inventory.models import Category, Product, ProductUnit, StockMovement, UnitOfMeasure
 
         shop = getattr(request.user, 'shop', None)
         if not shop or not shop.is_active:
@@ -1359,6 +1364,10 @@ class OnboardingApplyView(APIView):
                     settings_obj.enable_batch_expiry = bool(flags['enable_batch_expiry'])
                 if 'require_pos_shift' in flags:
                     settings_obj.require_pos_shift = bool(flags['require_pos_shift'])
+                if 'multi_unit_enabled' in flags:
+                    settings_obj.multi_unit_enabled = bool(flags['multi_unit_enabled'])
+                if 'price_lists_enabled' in flags:
+                    settings_obj.price_lists_enabled = bool(flags['price_lists_enabled'])
 
             if not (settings_obj.receipt_footer or '').strip():
                 settings_obj.receipt_footer = template.get('receipt_footer', '')[:255]
@@ -1442,6 +1451,35 @@ class OnboardingApplyView(APIView):
                             performed_by=request.user,
                         )
                     samples_created += 1
+
+                if settings_obj.multi_unit_enabled:
+                    for unit_ex in template.get('sample_packaging_units', []):
+                        sample_sku = (unit_ex.get('sku') or '').strip()
+                        if not sample_sku:
+                            continue
+                        target_prod = Product.objects.filter(
+                            shop=locked_shop,
+                            is_deleted=False,
+                            sku__iexact=sample_sku,
+                        ).first()
+                        if target_prod is None:
+                            continue
+                        unit_name = (unit_ex.get('name') or '').strip()[:60]
+                        if not unit_name:
+                            continue
+                        if ProductUnit.objects.filter(
+                            shop=locked_shop,
+                            product=target_prod,
+                            name__iexact=unit_name,
+                        ).exists():
+                            continue
+                        factor_val = Decimal(str(unit_ex['conversion_factor']))
+                        ProductUnit.objects.create(
+                            shop=locked_shop,
+                            product=target_prod,
+                            name=unit_name,
+                            conversion_factor=factor_val,
+                        )
 
             log_audit_event(
                 action='ONBOARDING_TEMPLATE_APPLIED',

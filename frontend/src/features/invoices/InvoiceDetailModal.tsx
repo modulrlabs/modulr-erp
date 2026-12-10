@@ -161,6 +161,22 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </div>
               )}
 
+              {invoice.below_cost_warning && (
+                <div className="print:hidden rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                  <span className="font-bold">Below-Cost Notice:</span> At least one item on this invoice was sold below cost price
+                  {invoice.price_override_approved_by_name
+                    ? ` (Approved by ${invoice.price_override_approved_by_name}).`
+                    : '.'}
+                </div>
+              )}
+
+              {invoice.sync_flags?.includes('QR_REFERENCE_REUSED') && (
+                <div className="print:hidden rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+                  <span className="font-bold">QR Reference Alert:</span>{' '}
+                  {invoice.sync_flag_details || 'QR reference was reused within 48 hours.'}
+                </div>
+              )}
+
               <div className={hideOuterOnPrint ? 'print:hidden' : ''}>
                 <div className="bg-slate-100/80 rounded-xl py-3 border border-slate-200/80 print:bg-white print:py-0 print:border-0 print:rounded-none">
                   <div className="shadow-sm print:shadow-none">

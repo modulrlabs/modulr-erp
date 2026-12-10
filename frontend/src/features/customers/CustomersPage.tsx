@@ -7,11 +7,13 @@ import {
   Banknote,
   ChevronLeft,
   ChevronRight,
+  Edit2,
   FileSpreadsheet,
   MessageCircle,
   Plus,
   RefreshCw,
   Search,
+  Tag,
   Trash2,
   UserPlus,
   Users,
@@ -20,6 +22,7 @@ import {
 import { BulkImportModal } from '../../components/BulkImportModal';
 import { Can } from '../../components/Can';
 import { EmptyState } from '../../components/EmptyState';
+import { usePermission } from '../../hooks/usePermission';
 import { formatLKR, formatMoneyFixed, parseMoney } from '../../lib/money';
 import {
   buildCreditReminderWhatsAppText,
@@ -27,11 +30,13 @@ import {
 } from '../../lib/whatsapp';
 import { useAuthStore } from '../../stores/authStore';
 import type { CreditPaymentMethod, Customer } from '../../types/erp';
+import { getPriceLists } from '../sales/priceLists.api';
 import {
   createCustomer,
   deleteCustomer,
   getCustomers,
   recordCreditPayment,
+  updateCustomer,
 } from './customers.api';
 
 export const CustomersPage: React.FC = () => {
@@ -39,6 +44,8 @@ export const CustomersPage: React.FC = () => {
   const { user, shop } = useAuthStore();
   const queryClient = useQueryClient();
   const canBulkImportCustomers = user?.role === 'OWNER' || user?.role === 'MANAGER';
+  const canManagePriceLists = usePermission('sales.manage_price_lists');
+  const priceListsEnabled = Boolean(shop?.price_lists_enabled);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const [page, setPage] = useState(1);
@@ -52,8 +59,19 @@ export const CustomersPage: React.FC = () => {
     name: '',
     phone: '',
     address: '',
+    price_list: '',
   });
   const [addError, setAddError] = useState<string | null>(null);
+
+  // Edit Customer Modal
+  const [editTarget, setEditTarget] = useState<Customer | null>(null);
+  const [editCustomerForm, setEditCustomerForm] = useState({
+    name: '',
+    phone: '',
+    address: '',
+    price_list: '',
+  });
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Settle Credit Payment Modal
   const [settleTarget, setSettleTarget] = useState<Customer | null>(null);
@@ -83,12 +101,19 @@ export const CustomersPage: React.FC = () => {
       }),
   });
 
+  const { data: priceListsData } = useQuery({
+    queryKey: ['price-lists', { page_size: 100 }],
+    queryFn: () => getPriceLists({ page_size: 100 }),
+    enabled: priceListsEnabled && canManagePriceLists,
+  });
+  const activePriceLists = (priceListsData?.results ?? []).filter((pl) => pl.is_active);
+
   const createMutation = useMutation({
     mutationFn: createCustomer,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['customers'] });
       setIsAddModalOpen(false);
-      setNewCustomer({ name: '', phone: '', address: '' });
+      setNewCustomer({ name: '', phone: '', address: '', price_list: '' });
       setAddError(null);
     },
     onError: (err: unknown) => {
@@ -103,6 +128,40 @@ export const CustomersPage: React.FC = () => {
         }
       } else {
         setAddError('An unexpected error occurred.');
+      }
+    },
+  });
+
+  const editMutation = useMutation({
+    mutationFn: ({
+      publicId,
+      payload,
+    }: {
+      publicId: string;
+      payload: {
+        name: string;
+        phone: string;
+        address: string;
+        price_list?: number | null;
+      };
+    }) => updateCustomer(publicId, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+      setEditTarget(null);
+      setEditError(null);
+    },
+    onError: (err: unknown) => {
+      if (axios.isAxiosError(err)) {
+        const resp = err.response?.data as Record<string, string | string[]> | undefined;
+        if (resp) {
+          const firstKey = Object.keys(resp)[0];
+          const val = resp[firstKey];
+          setEditError(`${firstKey}: ${Array.isArray(val) ? val[0] : val}`);
+        } else {
+          setEditError('Failed to update customer.');
+        }
+      } else {
+        setEditError('An unexpected error occurred.');
       }
     },
   });
@@ -172,6 +231,47 @@ export const CustomersPage: React.FC = () => {
       name: newCustomer.name.trim(),
       phone: newCustomer.phone.trim(),
       address: newCustomer.address.trim(),
+      ...(priceListsEnabled
+        ? {
+            price_list: newCustomer.price_list ? parseInt(newCustomer.price_list, 10) : null,
+          }
+        : {}),
+    });
+  };
+
+  const openEditModal = (customer: Customer) => {
+    setEditTarget(customer);
+    setEditError(null);
+    setEditCustomerForm({
+      name: customer.name,
+      phone: customer.phone || '',
+      address: customer.address || '',
+      price_list: customer.price_list ? String(customer.price_list) : '',
+    });
+  };
+
+  const handleEditSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setEditError(null);
+    if (!editCustomerForm.name.trim()) {
+      setEditError('Customer name is required.');
+      return;
+    }
+    editMutation.mutate({
+      publicId: editTarget.public_id,
+      payload: {
+        name: editCustomerForm.name.trim(),
+        phone: editCustomerForm.phone.trim(),
+        address: editCustomerForm.address.trim(),
+        ...(priceListsEnabled
+          ? {
+              price_list: editCustomerForm.price_list
+                ? parseInt(editCustomerForm.price_list, 10)
+                : null,
+            }
+          : {}),
+      },
     });
   };
 
@@ -242,7 +342,7 @@ export const CustomersPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setNewCustomer({ name: '', phone: '', address: '' });
+                setNewCustomer({ name: '', phone: '', address: '', price_list: '' });
                 setAddError(null);
                 setIsAddModalOpen(true);
               }}
@@ -314,7 +414,7 @@ export const CustomersPage: React.FC = () => {
               ctaLabel={t('customers.emptyCta')}
               ctaIcon={UserPlus}
               onCtaClick={() => {
-                setNewCustomer({ name: '', phone: '', address: '' });
+                setNewCustomer({ name: '', phone: '', address: '', price_list: '' });
                 setAddError(null);
                 setIsAddModalOpen(true);
               }}
@@ -330,6 +430,7 @@ export const CustomersPage: React.FC = () => {
                     <th className="py-3 pl-4 pr-3">Customer Name</th>
                     <th className="py-3 px-3">Phone</th>
                     <th className="py-3 px-3">Address</th>
+                    {priceListsEnabled && <th className="py-3 px-3">Price List</th>}
                     <th className="py-3 px-3 text-right">Outstanding Credit</th>
                     <th className="py-3 pr-4 pl-3 text-right">Actions</th>
                   </tr>
@@ -348,6 +449,18 @@ export const CustomersPage: React.FC = () => {
                         <td className="py-3 px-3 text-slate-500 max-w-xs truncate">
                           {customer.address || <span className="text-slate-300">—</span>}
                         </td>
+                        {priceListsEnabled && (
+                          <td className="py-3 px-3">
+                            {customer.price_list_name ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                                <Tag className="h-3 w-3" />
+                                {customer.price_list_name}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">Default</span>
+                            )}
+                          </td>
+                        )}
                         <td className="py-3 px-3 text-right">
                           <span
                             className={`font-bold ${
@@ -398,6 +511,14 @@ export const CustomersPage: React.FC = () => {
                             <Can permission="credit.manage_customers">
                               <button
                                 type="button"
+                                onClick={() => openEditModal(customer)}
+                                aria-label={`Edit ${customer.name}`}
+                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                              >
+                                <Edit2 className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setDeleteTarget(customer);
                                   setDeleteError(null);
@@ -443,6 +564,15 @@ export const CustomersPage: React.FC = () => {
                       <p className="text-xs text-slate-500">{customer.address}</p>
                     )}
 
+                    {priceListsEnabled && customer.price_list_name && (
+                      <div>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                          <Tag className="h-3 w-3" />
+                          {customer.price_list_name}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       {hasDebt && (
                         <button
@@ -480,6 +610,14 @@ export const CustomersPage: React.FC = () => {
                       )}
 
                       <Can permission="credit.manage_customers">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(customer)}
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                        >
+                          <Edit2 className="h-4 w-4" />
+                          <span>{t('customers.editCustomer')}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -593,6 +731,26 @@ export const CustomersPage: React.FC = () => {
                 />
               </div>
 
+              {priceListsEnabled && canManagePriceLists && (
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    {t('customers.priceListLabel')}
+                  </label>
+                  <select
+                    value={newCustomer.price_list}
+                    onChange={(e) => setNewCustomer({ ...newCustomer, price_list: e.target.value })}
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                  >
+                    <option value="">{t('customers.priceListDefaultOption')}</option>
+                    {activePriceLists.map((pl) => (
+                      <option key={pl.public_id} value={pl.id}>
+                        {pl.name} ({pl.kind})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -608,6 +766,115 @@ export const CustomersPage: React.FC = () => {
                 >
                   <Plus className="h-4 w-4" />
                   <span>{createMutation.isPending ? 'Saving...' : 'Save Customer'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Customer Modal */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">Edit Customer</h2>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleEditSubmit} className="space-y-4 text-xs font-medium">
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Customer Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editCustomerForm.name}
+                  onChange={(e) =>
+                    setEditCustomerForm({ ...editCustomerForm, name: e.target.value })
+                  }
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Phone Number
+                </label>
+                <input
+                  type="text"
+                  value={editCustomerForm.phone}
+                  onChange={(e) =>
+                    setEditCustomerForm({ ...editCustomerForm, phone: e.target.value })
+                  }
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                  Address / Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={editCustomerForm.address}
+                  onChange={(e) =>
+                    setEditCustomerForm({ ...editCustomerForm, address: e.target.value })
+                  }
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                />
+              </div>
+
+              {priceListsEnabled && canManagePriceLists && (
+                <div>
+                  <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
+                    {t('customers.priceListLabel')}
+                  </label>
+                  <select
+                    value={editCustomerForm.price_list}
+                    onChange={(e) =>
+                      setEditCustomerForm({ ...editCustomerForm, price_list: e.target.value })
+                    }
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                  >
+                    <option value="">{t('customers.priceListDefaultOption')}</option>
+                    {activePriceLists.map((pl) => (
+                      <option key={pl.public_id} value={pl.id}>
+                        {pl.name} ({pl.kind})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editMutation.isPending}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <span>{editMutation.isPending ? 'Saving...' : 'Save Changes'}</span>
                 </button>
               </div>
             </form>

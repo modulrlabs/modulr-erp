@@ -40,7 +40,8 @@
     "platformAdmin": "நிறுவன மேலாண்மை",
     "simpleModeBadge": "எளிய முறை",
     "advancedModeBadge": "மேம்பட்ட ERP",
-    "languageLabel": "மொழி"
+    "languageLabel": "மொழி",
+    "priceLists": "விலைப் பட்டியல்கள்"
   },
   "auth": {
     "signInTitle": "Modulr ERP உள்நுழைவு",
@@ -116,7 +117,8 @@
     "missingFile": "முதலில் .csv அல்லது .xlsx கோப்பைத் தேர்ந்தெடுக்கவும்.",
     "rowNumber": "வரிசை",
     "status": "நிலை",
-    "details": "விவரம்"
+    "details": "விவரம்",
+    "titlePriceListItems": "விலைப் பட்டியல் உருப்படிகளை Excel / CSV இலிருந்து இறக்குமதி செய்க"
   },
   "pos": {
     "title": "POS கவுண்டர்",
@@ -152,7 +154,29 @@
       "step3Body": "ரொக்கம், கார்டு அல்லது கடனைத் தேர்ந்தெடுத்து 80mm/58mm ரசீது அச்சிடவும்.",
       "next": "அடுத்தது",
       "done": "புரிந்தது"
-    }
+    },
+    "paymentQr": "QR / டிஜிட்டல்",
+    "paymentMixed": "பிரித்து செலுத்தல்",
+    "qrProviderLabel": "QR செயலி / வலையமைப்பு",
+    "qrReferenceLabel": "QR குறிப்பு / பரிவர்த்தனை எண்",
+    "qrReferencePlaceholder": "எ.கா. LANKAQR அல்லது வங்கி குறிப்பு",
+    "qrNotice": "விற்பனையை முடிக்கும் முன் உங்கள் வங்கி செயலி அல்லது சவுண்ட்பாக்ஸில் உறுதிப்படுத்தவும்",
+    "qrCashierConfirmLabel": "வங்கி செயலி அல்லது சவுண்ட்பாக்ஸில் உறுதிப்படுத்தப்பட்டது",
+    "qrReceiptConfirmed": "QR மூலம் செலுத்தப்பட்டது (காசாளர் உறுதிப்படுத்தியது)",
+    "qrReceiptWithRef": "QR மூலம் செலுத்தப்பட்டது (குறிப்பு {{ref}})",
+    "unitSelectLabel": "அலகு",
+    "baseUnitLabel": "அடிப்படை ({{uom}})",
+    "priceListLabel": "விலைப் பட்டியல்",
+    "priceListAuto": "தானியங்கி (வாடிக்கையாளர் / இயல்பு)",
+    "belowCostWarningBanner": "எச்சரிக்கை: சில பொருட்கள் அடக்க விலையை விடக் குறைவாக உள்ளன.",
+    "belowCostBlockBanner": "அடக்க விலைக்குக் கீழ் விற்பனை செய்ய உரிமையாளர் அல்லது மேலாளர் PIN அனுமதி தேவை.",
+    "splitCashLabel": "பணம்",
+    "splitCardLabel": "கார்டு",
+    "splitQrLabel": "QR / டிஜிட்டல்",
+    "managerApprovalTitle": "உரிமையாளர் / மேலாளர் அனுமதி",
+    "approverUsername": "அனுமதிப்பவரின் பயனர்பெயர்",
+    "approverPinOrPass": "அனுமதி PIN அல்லது கடவுச்சொல்",
+    "approveAndCharge": "அனுமதித்து விற்பனையை முடி"
   },
   "inventory": {
     "title": "சரக்கு & பொருட்கள்",
@@ -178,6 +202,21 @@
       "step2Body": "பார்கோடு இல்லாத பொருட்களுக்குத் தானாகவே EAN-13 பார்கோடு உருவாக்கப்படும்.",
       "next": "அடுத்தது",
       "done": "முடி"
+    },
+    "multiUnit": {
+      "sectionTitle": "பிற அலகுகளில் விற்கவும் (பெட்டி, டஜன், பை...)",
+      "baseUomLabel": "அடிப்படை இருப்பு அலகு (UoM)",
+      "skuLabel": "SKU (விருப்பம்)",
+      "addUnitBtn": "பேக்கேஜிங் அலகைச் சேர்",
+      "unitNamePlaceholder": "எ.கா. பெட்டி, டஜன், 50kg பை",
+      "conversionFactorLabel": "ஒரு பேக்கில் உள்ள அடிப்படை அலகுகள்",
+      "unitBarcodeLabel": "அலகு பார்கோடு (விருப்பம்)",
+      "unitPriceLabel": "பேக் விலை (விருப்பம்)",
+      "derivedPriceHint": "தானியங்கி விலை: {{price}} ({{base}} x {{factor}})",
+      "emptyHint": "மாற்று அலகுகள் இல்லை. பெட்டி, டஜன் அல்லது பை அலகுகளைச் சேர்க்கவும்.",
+      "saveUnit": "அலகைச் சேமி",
+      "editUnit": "திருத்து",
+      "deleteUnit": "நீக்கு"
     }
   },
   "customers": {
@@ -190,7 +229,10 @@
     "emptyCta": "முதல் வாடிக்கையாளரைச் சேர்",
     "balance": "கடன் நிலுவை",
     "creditLimit": "கடன் வரம்பு",
-    "whatsappReminder": "WhatsApp நினைவூட்டல்"
+    "whatsappReminder": "WhatsApp நினைவூட்டல்",
+    "editCustomer": "திருத்து",
+    "priceListLabel": "விலைப் பட்டியல் (விருப்பம்)",
+    "priceListDefaultOption": "கடை இயல்பு / சில்லறை விலை"
   },
   "purchasing": {
     "title": "சப்ளையர்கள் & கொள்முதல்",
@@ -200,12 +242,19 @@
     "importExcel": "சப்ளையர்கள் இறக்குமதி",
     "emptyTitle": "சப்ளையர்கள் இன்னும் இல்லை",
     "emptyDesc": "GRN பதிவு செய்வதற்கு முன் சப்ளையர்களைச் சேர்க்கவும் அல்லது Excel மூலம் இறக்குமதி செய்யவும்.",
-    "emptyCta": "முதல் சப்ளையரைச் சேர்"
+    "emptyCta": "முதல் சப்ளையரைச் சேர்",
+    "receivingUnitLabel": "பெறும் அலகு",
+    "costPerUnitLabel": "செலவு / {{unit}}",
+    "baseImpactHint": "இருப்பில் {{qty}} {{base}} சேர்க்கப்படும் ({{cost}} / {{base}})"
   },
   "invoices": {
     "emptyTitle": "பொருந்தும் ரசீதுகள் இல்லை",
     "emptyDesc": "POS கவுண்டரில் முடித்த விற்பனை ரசீதுகள் இங்கே காண்பிக்கப்படும்.",
-    "emptyCta": "POS க்குச் செல்"
+    "emptyCta": "POS க்குச் செல்",
+    "tabQrAlerts": "QR குறிப்பு எச்சரிக்கைகள்",
+    "qrAlertsTitle": "48 மணி நேரத்தில் மீண்டும் பயன்படுத்தப்பட்ட QR குறிப்புகள்",
+    "qrAlertsDesc": "ஒரே QR குறிப்பு எண் 48 மணி நேரத்திற்குள் ஒன்றுக்கு மேற்பட்ட பில்களில் காணப்பட்டது.",
+    "qrMarkResolved": "சரிபார்க்கப்பட்டது"
   },
   "reports": {
     "title": "விற்பனை & லாப அறிக்கைகள்",
@@ -247,7 +296,24 @@
     "reopenWizardDesc": "வகைகள் மற்றும் அளவு அலகுகளை மீண்டும் அமைக்க இதைப் பயன்படுத்தவும்.",
     "reopenWizardBtn": "அமைப்பு வழிகாட்டியைத் திற",
     "languageTitle": "எனது காட்சி மொழி",
-    "languageDesc": "English, සිංහල மற்றும் தமிழ் இடையே மொழியை மாற்றவும்."
+    "languageDesc": "English, සිංහල மற்றும் தமிழ் இடையே மொழியை மாற்றவும்.",
+    "sellingOptions": {
+      "title": "விற்பனை மற்றும் விலை விருப்பங்கள்",
+      "subtitle": "பல-அலகு பேக்கேஜிங், விலைப் பட்டியல்கள், QR கட்டணங்கள் மற்றும் விலை பாதுகாப்பை அமைக்கவும்.",
+      "multiUnitTitle": "பல-அலகு பேக்கேஜிங்கை இயக்கு (பெட்டி, டஜன், பை...)",
+      "multiUnitDesc": "மாற்று பேக்குகளில் விற்கவும் பெறவும் அனுமதிக்கவும்.",
+      "priceListsTitle": "விலைப் பட்டியல்களை இயக்கு (சில்லறை / மொத்தம்)",
+      "priceListsDesc": "மொத்த விலைப் பட்டியல், அளவு சலுகைகள் மற்றும் வாடிக்கையாளர் விலைகளை இயக்கு (Advanced Mode).",
+      "qrPaymentsTitle": "QR / டிஜிட்டல் கட்டணங்களை இயக்கு",
+      "qrPaymentsDesc": "LankaQR, வங்கி செயலிகள் மற்றும் டிஜிட்டல் வாலட்களை POS இல் காட்டு.",
+      "requireQrRefTitle": "QR குறிப்பு எண்ணை கட்டாயமாக்கு",
+      "requireQrRefDesc": "QR கட்டணங்களுக்கு வங்கி குறிப்பைக் கட்டாயமாக்கி 48 மணி நேர மறுபயன்பாட்டைக் கண்காணிக்கவும்.",
+      "belowCostLabel": "அடக்க விலைக்குக் கீழ் விற்பனைக் கொள்கை (Advanced Mode)",
+      "belowCostOff": "OFF — எச்சரிக்கையின்றி அனுமதி",
+      "belowCostWarn": "WARN — காசாளருக்கு எச்சரிக்கை காட்டு",
+      "belowCostBlock": "BLOCK — உரிமையாளர்/மேலாளர் PIN அனுமதி தேவை",
+      "saveBtn": "விற்பனை விருப்பங்களைச் சேமி"
+    }
   },
   "help": {
     "buttonLabel": "உதவி",
@@ -338,5 +404,22 @@
     "noInvoicesYet": "கட்டணம் அங்கீகரிக்கப்பட்டதும் ரசீதுகள் இங்கே தோன்றும்.",
     "downloadPdf": "PDF பதிவிறக்கு",
     "printReceipt": "பார் / அச்சிடு"
+  },
+  "priceLists": {
+    "title": "விலைப் பட்டியல்கள் மற்றும் மொத்த விலைகள்",
+    "subtitle": "சில்லறை, மொத்த அல்லது சிறப்பு விலைப் பட்டியல்களை உருவாக்கி நிர்வகிக்கவும்.",
+    "createList": "புதிய விலைப் பட்டியல்",
+    "importItems": "Excel / CSV இறக்குமதி",
+    "exportXlsx": "XLSX ஏற்றுமதி",
+    "exportCsv": "CSV ஏற்றுமதி",
+    "setDefault": "இயல்புநிலையாக்கு",
+    "defaultBadge": "இயல்பு",
+    "addItem": "விலை விதியைச் சேர்",
+    "emptyListsTitle": "விலைப் பட்டியல்கள் எதுவும் இல்லை",
+    "emptyListsDesc": "மொத்த அல்லது சில்லறை விலை விதிகளைச் சேர்க்க புதிய பட்டியலை உருவாக்கவும்.",
+    "emptyItemsTitle": "இந்தப் பட்டியலில் விலை விதிகள் இல்லை",
+    "emptyItemsDesc": "பொருள் விலைகளை ஒவ்வொன்றாகச் சேர்க்கவும் அல்லது Excel / CSV மூலம் இறக்குமதி செய்யவும்.",
+    "minQtyLabel": "குறைந்தபட்ச அளவு",
+    "priceLabel": "பட்டியல் விலை (LKR)"
   }
 }

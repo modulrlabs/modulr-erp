@@ -73,8 +73,9 @@ export function buildReceiptWhatsAppText(
 
   lines.push('', '*Items:*');
   for (const item of invoice.items) {
-    const qtyStr = parseQuantity(item.quantity).toString();
-    lines.push(`${item.product_name} x ${qtyStr} = ${formatLKR(item.line_total)}`);
+    const qtyStr = parseQuantity(item.qty_in_unit || item.quantity).toString();
+    const unitStr = item.unit_name_snapshot ? ` ${item.unit_name_snapshot}` : '';
+    lines.push(`${item.product_name} x ${qtyStr}${unitStr} = ${formatLKR(item.line_total)}`);
   }
 
   const discountDec = parseMoney(invoice.discount);
@@ -98,6 +99,14 @@ export function buildReceiptWhatsAppText(
 
   lines.push(`*Grand Total: ${formatLKR(invoice.total_amount)}*`);
   lines.push(`Paid (${invoice.payment_method}): ${formatLKR(invoice.amount_paid)}`);
+
+  if (invoice.payment_method === 'QR' || parseMoney(invoice.qr_paid_amount).gt(0)) {
+    lines.push(
+      invoice.payment_reference
+        ? `Paid by QR (ref ${invoice.payment_reference})`
+        : 'Paid by QR (confirmed by cashier)'
+    );
+  }
 
   if (changeDec.gt(0)) {
     lines.push(`Change: ${formatLKR(changeDec)}`);
