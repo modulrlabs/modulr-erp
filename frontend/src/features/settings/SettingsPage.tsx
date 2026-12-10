@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,7 +41,11 @@ import {
   updateShopSettings,
 } from './settings.api';
 
-type SettingsTab = 'general' | 'tax' | 'managers' | 'devices' | 'audit';
+type SettingsTab = 'general' | 'billing' | 'tax' | 'managers' | 'devices' | 'audit';
+
+const SettingsBillingTab = React.lazy(() =>
+  import('../billing/SettingsBillingTab').then((m) => ({ default: m.SettingsBillingTab }))
+);
 
 const BUSINESS_TYPE_OPTIONS: { value: BusinessType; label: string }[] = [
   { value: 'GROCERIES', label: 'Groceries & Mini-Mart' },
@@ -103,6 +108,7 @@ const MANAGER_TOGGLES: {
 
 export const SettingsPage: React.FC = () => {
   const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
   const isOwner = user?.role === 'OWNER';
@@ -116,9 +122,25 @@ export const SettingsPage: React.FC = () => {
     void syncAuthMe();
   }, []);
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-    canManageShop ? 'general' : 'audit'
-  );
+  const tabParam = searchParams.get('tab');
+  const initialTab: SettingsTab =
+    tabParam === 'billing' && isOwner
+      ? 'billing'
+      : canManageShop
+        ? 'general'
+        : 'audit';
+  const [selectedTab, setSelectedTab] = useState<SettingsTab>(initialTab);
+  const activeTab: SettingsTab =
+    tabParam === 'billing' && isOwner ? 'billing' : selectedTab;
+
+  const handleSelectTab = (tab: SettingsTab) => {
+    setSelectedTab(tab);
+    if (tab === 'billing') {
+      setSearchParams({ tab: 'billing' }, { replace: true });
+    } else if (searchParams.has('tab')) {
+      setSearchParams({}, { replace: true });
+    }
+  };
   const [draft, setDraft] = useState<ShopSettings | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -509,7 +531,7 @@ export const SettingsPage: React.FC = () => {
         <Can permission="settings.manage_shop">
           <button
             type="button"
-            onClick={() => setActiveTab('general')}
+            onClick={() => handleSelectTab('general')}
             className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
               activeTab === 'general'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -520,9 +542,24 @@ export const SettingsPage: React.FC = () => {
             <span>{t('settings.tabGeneral')}</span>
           </button>
 
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => handleSelectTab('billing')}
+              className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                activeTab === 'billing'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <CreditCard className="h-4 w-4" />
+              <span>{t('billing.tabTitle')}</span>
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setActiveTab('tax')}
+            onClick={() => handleSelectTab('tax')}
             className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
               activeTab === 'tax'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -535,7 +572,7 @@ export const SettingsPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setActiveTab('managers')}
+            onClick={() => handleSelectTab('managers')}
             className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
               activeTab === 'managers'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -550,7 +587,7 @@ export const SettingsPage: React.FC = () => {
         {canManagePosDevices && (
           <button
             type="button"
-            onClick={() => setActiveTab('devices')}
+            onClick={() => handleSelectTab('devices')}
             className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
               activeTab === 'devices'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -565,7 +602,7 @@ export const SettingsPage: React.FC = () => {
         <Can anyOf={['audit.view_all', 'audit.view_staff']}>
           <button
             type="button"
-            onClick={() => setActiveTab('audit')}
+            onClick={() => handleSelectTab('audit')}
             className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
               activeTab === 'audit'
                 ? 'bg-indigo-600 text-white shadow-sm'
@@ -591,6 +628,19 @@ export const SettingsPage: React.FC = () => {
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{saveError}</span>
         </div>
+      )}
+
+      {/* TAB Billing & Plan */}
+      {activeTab === 'billing' && isOwner && (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+              {t('common.loading')}
+            </div>
+          }
+        >
+          <SettingsBillingTab />
+        </Suspense>
       )}
 
       {/* TAB 0: Store Mode, Business Type, Receipt Footer & Wizard */}

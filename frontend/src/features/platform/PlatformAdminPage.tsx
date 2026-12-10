@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  BarChart3,
   Building2,
   CalendarPlus,
   CheckCircle2,
   Clock,
+  CreditCard,
   FileText,
   RefreshCw,
   Search,
@@ -18,6 +20,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
+import { getAdminRevenueMetrics } from '../../api/billing';
 import { getPlanConfig, getPlanDisplayName } from '../../lib/pricing';
 import type {
   BillingCycle,
@@ -80,9 +83,16 @@ function getPlanLabel(tier: PlanTier): string {
   return getPlanDisplayName(tier);
 }
 
+const PlatformBillingTab = React.lazy(() =>
+  import('./PlatformBillingTab').then((m) => ({ default: m.PlatformBillingTab }))
+);
+
+type PlatformTab = 'shops' | 'payments' | 'revenue';
+
 export const PlatformAdminPage: React.FC = () => {
   const queryClient = useQueryClient();
 
+  const [activeTab, setActiveTab] = useState<PlatformTab>('shops');
   const [searchInput, setSearchInput] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
@@ -104,6 +114,12 @@ export const PlatformAdminPage: React.FC = () => {
     queryKey: ['platform', 'shops'],
     queryFn: () => getPlatformShops(),
   });
+
+  const revenueSummaryQuery = useQuery({
+    queryKey: ['billing', 'admin', 'revenue'],
+    queryFn: getAdminRevenueMetrics,
+  });
+  const pendingCount = revenueSummaryQuery.data?.metrics.pending_payments_count ?? 0;
 
   const updateMutation = useMutation({
     mutationFn: ({
@@ -288,7 +304,10 @@ export const PlatformAdminPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => void refetch()}
+          onClick={() => {
+            void refetch();
+            void queryClient.invalidateQueries({ queryKey: ['billing', 'admin'] });
+          }}
           disabled={isFetching}
           className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 shadow-2xs disabled:opacity-50 cursor-pointer"
         >
@@ -303,6 +322,74 @@ export const PlatformAdminPage: React.FC = () => {
           <span>{bannerSuccess}</span>
         </div>
       )}
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('shops')}
+          className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            activeTab === 'shops'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <Building2 className="h-4 w-4" />
+          <span>Tenant Shops</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('payments')}
+          className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            activeTab === 'payments'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <CreditCard className="h-4 w-4" />
+          <span>Payment Queue</span>
+          {pendingCount > 0 && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                activeTab === 'payments'
+                  ? 'bg-white text-indigo-700'
+                  : 'bg-amber-100 text-amber-900'
+              }`}
+            >
+              {pendingCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('revenue')}
+          className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+            activeTab === 'revenue'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <BarChart3 className="h-4 w-4" />
+          <span>Revenue &amp; SaaS Metrics</span>
+        </button>
+      </div>
+
+      {activeTab !== 'shops' && (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
+              Loading platform billing view...
+            </div>
+          }
+        >
+          <PlatformBillingTab mode={activeTab === 'revenue' ? 'revenue' : 'payments'} />
+        </Suspense>
+      )}
+
+      {activeTab === 'shops' && (
+        <>
 
       {/* System-Wide KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
@@ -677,6 +764,8 @@ export const PlatformAdminPage: React.FC = () => {
       </div>
 
       {/* Manage Plan Modal */}
+      </>
+      )}
       {selectedShop && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div

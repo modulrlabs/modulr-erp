@@ -339,34 +339,74 @@ export const Layout: React.FC = () => {
           </div>
         )}
 
-        {shop && shop.is_subscription_valid === false && (
-          <div
-            role="alert"
-            className="print:hidden bg-red-600 text-white px-4 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-sm text-center"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>
-              Subscription Expired — Read-only mode active. Contact Modulrlabs to renew.
-            </span>
-          </div>
-        )}
-
-        {shop &&
-          shop.is_subscription_valid !== false &&
-          shop.subscription_status === 'TRIAL' &&
-          shop.days_remaining != null &&
-          shop.days_remaining <= 5 && (
-            <div
-              role="status"
-              className="print:hidden bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-center"
-            >
-              <Clock className="h-4 w-4 shrink-0 text-amber-600" />
-              <span>
-                Free Trial: {shop.days_remaining} day{shop.days_remaining === 1 ? '' : 's'}{' '}
-                remaining — Contact Modulrlabs to activate your subscription
-              </span>
-            </div>
-          )}
+        {(() => {
+          if (!shop || isPurePlatformAdmin) return null;
+          const daysLeft = shop.days_until_expiry ?? shop.days_remaining;
+          if (shop.is_subscription_valid === false) {
+            return (
+              <div
+                role="alert"
+                className="print:hidden bg-red-600 text-white px-4 py-2.5 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-3 shadow-sm text-center"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{t('billing.bannerExpired')}</span>
+                </span>
+                {user?.role === 'OWNER' && (
+                  <NavLink
+                    to="/settings?tab=billing"
+                    className="inline-flex min-h-[36px] items-center rounded-lg bg-white px-3 py-1 text-xs font-extrabold text-red-700 hover:bg-red-50 shadow-2xs"
+                  >
+                    {t('billing.renewNow')}
+                  </NavLink>
+                )}
+              </div>
+            );
+          }
+          if (daysLeft != null && daysLeft <= 3) {
+            return (
+              <div
+                role="status"
+                className="print:hidden bg-orange-600 text-white px-4 py-2 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-3 shadow-sm text-center"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{t('billing.bannerUrgent', { days: daysLeft })}</span>
+                </span>
+                {user?.role === 'OWNER' && (
+                  <NavLink
+                    to="/settings?tab=billing"
+                    className="inline-flex min-h-[36px] items-center rounded-lg bg-white px-3 py-1 text-xs font-extrabold text-orange-700 hover:bg-orange-50 shadow-2xs"
+                  >
+                    {t('billing.renewNow')}
+                  </NavLink>
+                )}
+              </div>
+            );
+          }
+          if (daysLeft != null && daysLeft <= 7) {
+            return (
+              <div
+                role="status"
+                className="print:hidden bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-3 text-center"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+                  <span>{t('billing.bannerWarning', { days: daysLeft })}</span>
+                </span>
+                {user?.role === 'OWNER' && (
+                  <NavLink
+                    to="/settings?tab=billing"
+                    className="inline-flex min-h-[36px] items-center rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    {t('billing.renewNow')}
+                  </NavLink>
+                )}
+              </div>
+            );
+          }
+          return null;
+        })()}
 
         {/* Desktop Slim Utility Header Bar (lg+) */}
         <header className="print:hidden hidden lg:flex h-14 items-center justify-between border-b border-slate-200 bg-white px-6 gap-3">
