@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -13,6 +14,7 @@ import {
   Edit2,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
   PackageCheck,
   PackageMinus,
   Printer,
@@ -24,7 +26,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { BulkImportModal } from '../../components/BulkImportModal';
 import { Can } from '../../components/Can';
+import { EmptyState } from '../../components/EmptyState';
 import { formatLKR, formatQuantityFixed, parseMoney } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
 import type { GRN, Supplier, SupplierPayment, SupplierReturn } from '../../types/erp';
@@ -49,9 +53,12 @@ import { SupplierReturnsTab } from './SupplierReturnsTab';
 type PurchasingTab = 'suppliers' | 'grns' | 'payments' | 'returns' | 'aging';
 
 export const PurchasingPage: React.FC = () => {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
+  const canBulkImportSuppliers = user?.role === 'OWNER' || user?.role === 'MANAGER';
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const canViewAPFinancials =
     user?.role === 'OWNER' || user?.role === 'MANAGER' || user?.role === 'ACCOUNTANT';
   const canReversePayment = user?.role === 'OWNER' || user?.role === 'MANAGER';
@@ -347,14 +354,26 @@ export const PurchasingPage: React.FC = () => {
 
           <Can permission="purchasing.manage">
             {activeTab === 'suppliers' && (
-              <button
-                type="button"
-                onClick={openAddSupplier}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-indigo-700 cursor-pointer"
-              >
-                <UserPlus className="h-4 w-4" />
-                <span>Add Supplier</span>
-              </button>
+              <>
+                {canBulkImportSuppliers && (
+                  <button
+                    type="button"
+                    onClick={() => setIsImportModalOpen(true)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs sm:text-sm font-bold text-emerald-700 shadow-sm hover:bg-emerald-100 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="h-4 w-4" />
+                    <span>{t('purchasing.importExcel')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openAddSupplier}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-indigo-700 cursor-pointer"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span>{t('purchasing.addSupplier')}</span>
+                </button>
+              </>
             )}
 
             {activeTab === 'grns' && (
@@ -521,9 +540,15 @@ export const PurchasingPage: React.FC = () => {
             {suppliersQuery.isLoading && suppliers.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400">Loading suppliers...</div>
             ) : suppliers.length === 0 ? (
-              <div className="py-12 text-center text-slate-400">
-                <Truck className="h-8 w-8 mx-auto text-slate-300 stroke-[1.5]" />
-                <p className="mt-2 text-sm font-semibold text-slate-700">No suppliers found</p>
+              <div className="p-6">
+                <EmptyState
+                  icon={Truck}
+                  title={t('purchasing.emptyTitle')}
+                  description={t('purchasing.emptyDesc')}
+                  ctaLabel={t('purchasing.emptyCta')}
+                  ctaIcon={UserPlus}
+                  onCtaClick={openAddSupplier}
+                />
               </div>
             ) : (
               <>
@@ -1595,6 +1620,15 @@ export const PurchasingPage: React.FC = () => {
         doc={printableDoc}
         shop={shop}
         onClose={() => setPrintableDoc(null)}
+      />
+
+      <BulkImportModal
+        isOpen={isImportModalOpen}
+        moduleType="suppliers"
+        onClose={() => setIsImportModalOpen(false)}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+        }}
       />
     </div>
   );

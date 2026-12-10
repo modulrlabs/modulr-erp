@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import Decimal from 'decimal.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,6 +13,7 @@ import {
   DollarSign,
   Lock,
   Minus,
+  Package,
   Phone,
   Plus,
   RefreshCw,
@@ -29,6 +32,7 @@ import {
 import { getProductByBarcode, getProducts } from '../../api/inventory';
 import { registerPosDevice, syncOfflineBills } from '../../api/offline';
 import { createInvoice, getCustomers } from '../../api/sales';
+import { EmptyState } from '../../components/EmptyState';
 import { PrintReceiptModal } from '../../components/ThermalReceipt';
 import { extractFriendlyApiError } from '../../lib/errors';
 import {
@@ -124,10 +128,38 @@ function extractCheckoutErrorMessage(err: unknown): string {
   return extractFriendlyApiError(err, 'Checkout failed. Unable to process transaction.');
 }
 
+const ProductTour = React.lazy(() => import('../../components/ProductTour'));
+
 export const PosCheckoutPage: React.FC = () => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
   const { shop, user, accessToken, permissions } = useAuthStore();
   const isOnline = useOnline();
   const queryClient = useQueryClient();
+  const [tourReplayCount, setTourReplayCount] = useState<number>(0);
+
+  useEffect(() => {
+    const handler = (evt: Event) => {
+      const custom = evt as CustomEvent<{ tourKey?: string }>;
+      if (custom.detail?.tourKey === 'pos') {
+        setTourReplayCount((c) => c + 1);
+      }
+    };
+    window.addEventListener('modulr:replay-tour', handler);
+    return () => window.removeEventListener('modulr:replay-tour', handler);
+  }, []);
+
+  const catalogCountQuery = useQuery({
+    queryKey: ['products', 'pos-count'],
+    queryFn: () => getProducts({ page: 1 }),
+    enabled: isOnline && Boolean(accessToken),
+    staleTime: 60_000,
+  });
+  const hasZeroProducts =
+    isOnline &&
+    !catalogCountQuery.isLoading &&
+    catalogCountQuery.data !== undefined &&
+    catalogCountQuery.data.count === 0;
 
   const shopPublicId = shop?.public_id;
   const offlineModeEnabled = Boolean(shop?.offline_mode_enabled);
@@ -1274,7 +1306,7 @@ export const PosCheckoutPage: React.FC = () => {
                     setSearchResults([]);
                   }
                 }}
-                placeholder="Search products by name or scan barcode + Enter..."
+                placeholder={t('pos.searchPlaceholder')}
                 className="block w-full min-h-[44px] rounded-lg border border-slate-300 pl-10 pr-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
               />
             </div>
@@ -1350,11 +1382,23 @@ export const PosCheckoutPage: React.FC = () => {
             </div>
 
             {cart.length === 0 ? (
-              <div className="p-12 text-center text-slate-400">
-                <ShoppingCart className="h-10 w-10 mx-auto text-slate-300 stroke-[1.5]" />
-                <p className="mt-2 text-sm font-medium">Cart is currently empty</p>
-                <p className="text-xs">Scan a barcode or search products above to start billing</p>
-              </div>
+              hasZeroProducts ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={Package}
+                    title={t('pos.emptyCatalogTitle')}
+                    description={t('pos.emptyCatalogDesc')}
+                    ctaLabel={t('pos.emptyCatalogCta')}
+                    ctaIcon={Plus}
+                    onCtaClick={() => navigate('/inventory?new=1')}
+                  />
+                </div>
+              ) : (
+                <div className="p-12 text-center text-slate-400">
+                  <ShoppingCart className="h-10 w-10 mx-auto text-slate-300 stroke-[1.5]" />
+                  <p className="mt-2 text-sm font-medium">{t('pos.emptyCart')}</p>
+                </div>
+              )
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm divide-y divide-slate-100">
@@ -1742,7 +1786,7 @@ export const PosCheckoutPage: React.FC = () => {
         isCheckoutSuccess
         autoPrintEnabled={autoPrintEnabled}
         onToggleAutoPrint={handleToggleAutoPrint}
-        primaryActionLabel="New Sale"
+        primaryActionLabel={t('pos.newSale')}
         onClose={() => {
           setCreatedInvoice(null);
           barcodeRef.current?.focus();
@@ -1766,6 +1810,10 @@ export const PosCheckoutPage: React.FC = () => {
           barcodeRef.current?.focus();
         }}
       />
+
+      <Suspense fallback={null}>
+        <ProductTour tourKey="pos" forceOpenCount={tourReplayCount} />
+      </Suspense>
     </>
   );
 };

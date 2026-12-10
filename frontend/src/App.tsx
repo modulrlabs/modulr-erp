@@ -1,10 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { apiClient, syncAuthMe } from './api/client';
 import {
   FeatureGuard,
+  ModeGuard,
   PermissionGuard,
   ProtectedRoute,
   PublicOnlyRoute,
@@ -16,26 +17,59 @@ import { ToastContainer } from './components/ToastContainer';
 import { ChangePasswordPage } from './features/auth/ChangePasswordPage';
 import { ForbiddenPage } from './features/auth/ForbiddenPage';
 import { LoginPage } from './features/auth/LoginPage';
-import { RegisterShopPage } from './features/auth/RegisterShopPage';
-import { ChequesPage } from './features/cheques/ChequesPage';
-import { CustomersPage } from './features/customers/CustomersPage';
-import { DashboardPage } from './features/dashboard/DashboardPage';
-import { ExpensesPage } from './features/expenses/ExpensesPage';
-import { InventoryPage } from './features/inventory/InventoryPage';
-import { InvoicesPage } from './features/invoices/InvoicesPage';
-import { PrivacyPage } from './features/legal/PrivacyPage';
-import { TermsPage } from './features/legal/TermsPage';
-import { LandingPage } from './features/marketing/LandingPage';
-import { PlatformAdminPage } from './features/platform/PlatformAdminPage';
-import { PosCheckoutPage } from './features/pos/PosCheckoutPage';
-import { PurchasingPage } from './features/purchasing/PurchasingPage';
-import { ReportsPage } from './features/reports/ReportsPage';
-import { SettingsPage } from './features/settings/SettingsPage';
-import { StaffPage } from './features/staff/StaffPage';
 import { normalizeShopProfile, useAuthStore } from './stores/authStore';
 import { getStoredOfflineSessionGrant } from './lib/offlineDb';
 import { useOnline } from './hooks/useOnline';
 import type { MeResponse, UserProfile } from './types/erp';
+
+const LandingPage = React.lazy(() =>
+  import('./features/marketing/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
+const RegisterShopPage = React.lazy(() =>
+  import('./features/auth/RegisterShopPage').then((m) => ({ default: m.RegisterShopPage }))
+);
+const TermsPage = React.lazy(() =>
+  import('./features/legal/TermsPage').then((m) => ({ default: m.TermsPage }))
+);
+const PrivacyPage = React.lazy(() =>
+  import('./features/legal/PrivacyPage').then((m) => ({ default: m.PrivacyPage }))
+);
+const DashboardPage = React.lazy(() =>
+  import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const PosCheckoutPage = React.lazy(() =>
+  import('./features/pos/PosCheckoutPage').then((m) => ({ default: m.PosCheckoutPage }))
+);
+const InvoicesPage = React.lazy(() =>
+  import('./features/invoices/InvoicesPage').then((m) => ({ default: m.InvoicesPage }))
+);
+const ReportsPage = React.lazy(() =>
+  import('./features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage }))
+);
+const InventoryPage = React.lazy(() =>
+  import('./features/inventory/InventoryPage').then((m) => ({ default: m.InventoryPage }))
+);
+const PurchasingPage = React.lazy(() =>
+  import('./features/purchasing/PurchasingPage').then((m) => ({ default: m.PurchasingPage }))
+);
+const ExpensesPage = React.lazy(() =>
+  import('./features/expenses/ExpensesPage').then((m) => ({ default: m.ExpensesPage }))
+);
+const CustomersPage = React.lazy(() =>
+  import('./features/customers/CustomersPage').then((m) => ({ default: m.CustomersPage }))
+);
+const ChequesPage = React.lazy(() =>
+  import('./features/cheques/ChequesPage').then((m) => ({ default: m.ChequesPage }))
+);
+const StaffPage = React.lazy(() =>
+  import('./features/staff/StaffPage').then((m) => ({ default: m.StaffPage }))
+);
+const SettingsPage = React.lazy(() =>
+  import('./features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const PlatformAdminPage = React.lazy(() =>
+  import('./features/platform/PlatformAdminPage').then((m) => ({ default: m.PlatformAdminPage }))
+);
 
 const AuthFocusSync: React.FC = () => {
   const isAuthenticated = useAuthStore((s) => Boolean(s.accessToken && s.user));
@@ -113,6 +147,7 @@ export const App: React.FC = () => {
           role: meData.role,
           is_superuser: Boolean(meData.is_superuser),
           must_change_password: meData.must_change_password,
+          preferred_language: meData.preferred_language,
         };
 
         setAuth(
@@ -208,6 +243,13 @@ export const App: React.FC = () => {
       <AuthFocusSync />
       <ToastContainer />
       <BrowserRouter>
+        <Suspense
+          fallback={
+            <div className="flex h-screen w-full items-center justify-center bg-slate-50">
+              <div className="h-9 w-9 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
+            </div>
+          }
+        >
         <Routes>
           {/* Public Marketing, Legal & Zero-Gateway Plan Checkout */}
           <Route path="/" element={<LandingPage />} />
@@ -227,33 +269,64 @@ export const App: React.FC = () => {
             <Route path="/forbidden" element={<ForbiddenPage />} />
             <Route element={<Layout />}>
               <Route element={<TenantShopGuard />}>
-                <Route
-                  element={
-                    <PermissionGuard
-                      anyOf={[
-                        'dashboard.view_owner',
-                        'dashboard.view_operational',
-                        'dashboard.view_profit',
-                        'dashboard.view_cashier',
-                        'dashboard.view_inventory',
-                        'dashboard.view_finance',
-                      ]}
-                    />
-                  }
-                >
-                  <Route path="/dashboard" element={<DashboardPage />} />
+                {/* Advanced-Mode-only Modules */}
+                <Route element={<ModeGuard minMode="ADVANCED" />}>
+                  <Route
+                    element={
+                      <PermissionGuard
+                        anyOf={[
+                          'dashboard.view_owner',
+                          'dashboard.view_operational',
+                          'dashboard.view_profit',
+                          'dashboard.view_cashier',
+                          'dashboard.view_inventory',
+                          'dashboard.view_finance',
+                        ]}
+                      />
+                    }
+                  >
+                    <Route path="/dashboard" element={<DashboardPage />} />
+                  </Route>
+                  <Route
+                    element={
+                      <PermissionGuard
+                        anyOf={['sales.view_all_invoices', 'sales.view_own_invoices']}
+                      />
+                    }
+                  >
+                    <Route path="/invoices" element={<InvoicesPage />} />
+                  </Route>
+                  <Route
+                    element={
+                      <PermissionGuard anyOf={['purchasing.view', 'purchasing.manage']} />
+                    }
+                  >
+                    <Route path="/purchasing" element={<PurchasingPage />} />
+                  </Route>
+                  <Route
+                    element={
+                      <PermissionGuard anyOf={['expenses.view', 'expenses.manage']} />
+                    }
+                  >
+                    <Route path="/expenses" element={<ExpensesPage />} />
+                  </Route>
+                  <Route element={<FeatureGuard feature="enable_credit_module" />}>
+                    <Route element={<PermissionGuard permission="cheques.view" />}>
+                      <Route path="/cheques" element={<ChequesPage />} />
+                    </Route>
+                  </Route>
+                  <Route
+                    element={
+                      <PermissionGuard anyOf={['staff.manage', 'staff.manage_cashiers_only']} />
+                    }
+                  >
+                    <Route path="/staff" element={<StaffPage />} />
+                  </Route>
                 </Route>
+
+                {/* Simple + Advanced Core Store Modules */}
                 <Route element={<PermissionGuard permission="sales.pos_checkout" />}>
                   <Route path="/pos" element={<PosCheckoutPage />} />
-                </Route>
-                <Route
-                  element={
-                    <PermissionGuard
-                      anyOf={['sales.view_all_invoices', 'sales.view_own_invoices']}
-                    />
-                  }
-                >
-                  <Route path="/invoices" element={<InvoicesPage />} />
                 </Route>
                 <Route
                   element={
@@ -272,20 +345,6 @@ export const App: React.FC = () => {
                 <Route element={<PermissionGuard permission="inventory.view_products" />}>
                   <Route path="/inventory" element={<InventoryPage />} />
                 </Route>
-                <Route
-                  element={
-                    <PermissionGuard anyOf={['purchasing.view', 'purchasing.manage']} />
-                  }
-                >
-                  <Route path="/purchasing" element={<PurchasingPage />} />
-                </Route>
-                <Route
-                  element={
-                    <PermissionGuard anyOf={['expenses.view', 'expenses.manage']} />
-                  }
-                >
-                  <Route path="/expenses" element={<ExpensesPage />} />
-                </Route>
                 <Route element={<FeatureGuard feature="enable_credit_module" />}>
                   <Route
                     element={
@@ -296,16 +355,6 @@ export const App: React.FC = () => {
                   >
                     <Route path="/customers" element={<CustomersPage />} />
                   </Route>
-                  <Route element={<PermissionGuard permission="cheques.view" />}>
-                    <Route path="/cheques" element={<ChequesPage />} />
-                  </Route>
-                </Route>
-                <Route
-                  element={
-                    <PermissionGuard anyOf={['staff.manage', 'staff.manage_cashiers_only']} />
-                  }
-                >
-                  <Route path="/staff" element={<StaffPage />} />
                 </Route>
                 <Route
                   element={
@@ -326,6 +375,7 @@ export const App: React.FC = () => {
           {/* Fallback Catch-all Route */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </QueryClientProvider>
   );

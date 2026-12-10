@@ -7,6 +7,30 @@ from core.models import ShopAwareModel, SoftDeleteModelMixin, User
 from .utils import format_internal_ean13
 
 
+class UnitOfMeasure(SoftDeleteModelMixin, ShopAwareModel):
+    """
+    Shop-scoped unit of measure (e.g., pcs, kg, g, L, box) used by onboarding templates and bulk imports.
+    """
+    symbol = models.CharField(max_length=20, help_text="Short UoM code (e.g., pcs, kg, L).")
+    name = models.CharField(max_length=60, help_text="Descriptive unit name (e.g., Pieces, Kilogram).")
+    allow_decimal = models.BooleanField(default=True, help_text="Whether fractional quantities are common.")
+
+    class Meta:
+        verbose_name = 'Unit of Measure'
+        verbose_name_plural = 'Units of Measure'
+        ordering = ['symbol']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'symbol'],
+                condition=models.Q(is_deleted=False),
+                name='unique_active_uom_symbol_per_shop',
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.symbol} ({self.name})"
+
+
 class Category(SoftDeleteModelMixin, ShopAwareModel):
     """
     Categorizes products for a shop (e.g., 'Groceries', 'Beverages', 'Electronics').
@@ -69,6 +93,19 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         db_index=True,
         help_text="Barcode / EAN / UPC for fast POS scanning. Indexed for millisecond lookups.",
     )
+    sku = models.CharField(
+        max_length=64,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text="Optional internal Stock Keeping Unit code, unique per shop when provided.",
+    )
+    unit_of_measure = models.CharField(
+        max_length=20,
+        blank=True,
+        default='pcs',
+        help_text="Selling unit code (e.g., pcs, kg, L, pack).",
+    )
     cost_price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -96,6 +133,10 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         default=False,
         help_text="Flagged True automatically whenever selling_price changes until labels are reprinted.",
     )
+    is_sample = models.BooleanField(
+        default=False,
+        help_text="True if created automatically as a sample starter product during onboarding.",
+    )
 
     class Meta:
         verbose_name = 'Product'
@@ -104,6 +145,7 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
         indexes = [
             models.Index(fields=['shop', 'is_deleted', 'name'], name='inv_prod_shop_del_name_idx'),
             models.Index(fields=['shop', 'is_deleted', 'barcode'], name='inv_prod_shop_del_barc_idx'),
+            models.Index(fields=['shop', 'is_deleted', 'sku'], name='inv_prod_shop_del_sku_idx'),
             models.Index(fields=['shop', 'is_deleted', 'category'], name='inv_prod_shop_del_cat_idx'),
         ]
         constraints = [
@@ -111,7 +153,12 @@ class Product(SoftDeleteModelMixin, ShopAwareModel):
                 fields=['shop', 'barcode'],
                 condition=models.Q(is_deleted=False, barcode__isnull=False),
                 name='unique_active_product_barcode_per_shop',
-            )
+            ),
+            models.UniqueConstraint(
+                fields=['shop', 'sku'],
+                condition=models.Q(is_deleted=False) & ~models.Q(sku=''),
+                name='unique_active_product_sku_per_shop',
+            ),
         ]
 
     def __str__(self):

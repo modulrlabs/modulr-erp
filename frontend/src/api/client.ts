@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import i18n from '../i18n';
 import { normalizeShopProfile, useAuthStore } from '../stores/authStore';
 import { useToastStore } from '../stores/toastStore';
 import type { MeResponse } from '../types/erp';
@@ -66,6 +67,7 @@ export async function syncAuthMe(): Promise<void> {
         role: me.role,
         is_superuser: Boolean(me.is_superuser),
         must_change_password: me.must_change_password,
+        preferred_language: me.preferred_language,
       },
       normalizeShopProfile(me.shop),
       accessToken,
@@ -169,15 +171,15 @@ apiClient.interceptors.response.use(
       if (!isSilentOfflinePos && !originalRequest.url?.includes('/auth/token/refresh/')) {
         useToastStore.getState().showToast({
           kind: 'error',
-          title: 'Connection Issue',
-          message: 'Unable to reach the server. Please check your internet connection and try again.',
+          title: i18n.t('common.offline'),
+          message: i18n.t('errors.network'),
         });
       }
     } else if (error.response.status >= 500) {
       useToastStore.getState().showToast({
         kind: 'error',
         title: 'Server Error',
-        message: 'Something went wrong on our end. Please try again in a moment.',
+        message: i18n.t('errors.server'),
       });
     }
 

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import Decimal from 'decimal.js';
 import { useQuery } from '@tanstack/react-query';
@@ -224,6 +225,7 @@ const DailyProfitChart: React.FC<{ points: DailyProfitPoint[] }> = ({ points }) 
 };
 
 export const ReportsPage: React.FC = () => {
+  const { t } = useTranslation();
   const canViewSummary = useAnyPermission(SUMMARY_REPORT_PERMS);
   const canViewProfit = useAnyPermission(PROFIT_REPORT_PERMS);
 
@@ -300,10 +302,10 @@ export const ReportsPage: React.FC = () => {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-            Sales &amp; Profit Reports
+            {t('reports.title')}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Analyze revenue, tax, payment breakdowns, margins, and export CSV reports
+            {t('reports.subtitle')}
           </p>
         </div>
 
@@ -315,7 +317,7 @@ export const ReportsPage: React.FC = () => {
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${activeQuery.isFetching ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{t('common.refresh')}</span>
           </button>
 
           <button
@@ -326,11 +328,7 @@ export const ReportsPage: React.FC = () => {
           >
             <Download className="h-4 w-4" />
             <span>
-              {isExporting
-                ? 'Exporting...'
-                : effectiveTab === 'profit'
-                ? 'Export Profit CSV'
-                : 'Export Summary CSV'}
+              {isExporting ? t('common.loading') : t('reports.exportCsv')}
             </span>
           </button>
         </div>
@@ -341,9 +339,9 @@ export const ReportsPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: 'today', label: 'Today' },
-              { id: 'last7', label: 'Last 7 Days' },
-              { id: 'month', label: 'This Month' },
+              { id: 'today', label: t('reports.today') },
+              { id: 'last7', label: t('reports.last7Days') },
+              { id: 'month', label: t('reports.thisMonth') },
             ] as const
           ).map((item) => (
             <button

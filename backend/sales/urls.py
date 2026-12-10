@@ -1,6 +1,8 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from core.bulk_import import make_import_views
+
 from .offline_sync import (
     OfflineSyncResolveView,
     OfflineSyncReviewQueueView,
@@ -23,6 +25,8 @@ from .views import (
     StoreExpenseViewSet,
 )
 
+CustomerImportTemplateView, CustomerImportValidateView, CustomerImportCommitView = make_import_views('customers')
+
 router = DefaultRouter()
 router.register('customers', CustomerViewSet, basename='customer')
 router.register('invoices', InvoiceViewSet, basename='invoice')
@@ -33,6 +37,12 @@ router.register('shifts', RegisterShiftViewSet, basename='register-shift')
 router.register('expenses', StoreExpenseViewSet, basename='store-expense')
 
 urlpatterns = [
+    path('customers/import/template/', CustomerImportTemplateView.as_view(), name='customers-import-template'),
+    path('customers/import/validate/', CustomerImportValidateView.as_view(), name='customers-import-validate'),
+    path('customers/import/commit/', CustomerImportCommitView.as_view(), name='customers-import-commit'),
+    path('import/template/', CustomerImportTemplateView.as_view(), name='sales-import-template'),
+    path('import/validate/', CustomerImportValidateView.as_view(), name='sales-import-validate'),
+    path('import/commit/', CustomerImportCommitView.as_view(), name='sales-import-commit'),
     path('dashboard/', DashboardAnalyticsView.as_view(), name='dashboard'),
     path('reports/summary/', SalesSummaryReportView.as_view(), name='sales-report-summary'),
     path('reports/profit/', ProfitReportView.as_view(), name='sales-report-profit'),

@@ -36,7 +36,7 @@ class AuditLogSerializer(serializers.ModelSerializer):
 
 def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
     """
-    Safely resolves shop POS tax, shift, return policy, offline POS, & phone config from ShopSettings.
+    Safely resolves shop POS tax, shift, return policy, offline POS, UI mode & phone config from ShopSettings.
     """
     settings_obj = getattr(shop, 'settings', None) if shop else None
     if not settings_obj:
@@ -51,6 +51,11 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
             'whatsapp_supplier_alerts_enabled': False,
             'offline_mode_enabled': False,
             'allow_offline_credit_sales': False,
+            'business_type': ShopSettings.BusinessType.OTHER_RETAIL,
+            'ui_mode': ShopSettings.UIMode.SIMPLE,
+            'onboarding_completed': False,
+            'enable_batch_expiry': False,
+            'receipt_footer': '',
         }
     return {
         'tax_mode': settings_obj.tax_mode,
@@ -63,6 +68,11 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
         'whatsapp_supplier_alerts_enabled': bool(settings_obj.whatsapp_supplier_alerts_enabled),
         'offline_mode_enabled': bool(settings_obj.offline_mode_enabled),
         'allow_offline_credit_sales': bool(settings_obj.allow_offline_credit_sales),
+        'business_type': settings_obj.business_type,
+        'ui_mode': settings_obj.ui_mode,
+        'onboarding_completed': bool(settings_obj.onboarding_completed),
+        'enable_batch_expiry': bool(settings_obj.enable_batch_expiry),
+        'receipt_footer': settings_obj.receipt_footer or '',
     }
 
 
@@ -104,6 +114,11 @@ class ShopSerializer(serializers.ModelSerializer):
     whatsapp_supplier_alerts_enabled = serializers.SerializerMethodField()
     offline_mode_enabled = serializers.SerializerMethodField()
     allow_offline_credit_sales = serializers.SerializerMethodField()
+    business_type = serializers.SerializerMethodField()
+    ui_mode = serializers.SerializerMethodField()
+    onboarding_completed = serializers.SerializerMethodField()
+    enable_batch_expiry = serializers.SerializerMethodField()
+    receipt_footer = serializers.SerializerMethodField()
     days_remaining = serializers.SerializerMethodField()
     is_subscription_valid = serializers.SerializerMethodField()
     staff_count = serializers.SerializerMethodField()
@@ -144,6 +159,11 @@ class ShopSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'business_type',
+            'ui_mode',
+            'onboarding_completed',
+            'enable_batch_expiry',
+            'receipt_footer',
             'created_at',
             'updated_at',
         )
@@ -174,6 +194,11 @@ class ShopSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'business_type',
+            'ui_mode',
+            'onboarding_completed',
+            'enable_batch_expiry',
+            'receipt_footer',
             'created_at',
             'updated_at',
         )
@@ -220,6 +245,21 @@ class ShopSerializer(serializers.ModelSerializer):
     def get_allow_offline_credit_sales(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['allow_offline_credit_sales'])
 
+    def get_business_type(self, obj) -> str:
+        return str(_get_shop_tax_payload(obj)['business_type'])
+
+    def get_ui_mode(self, obj) -> str:
+        return str(_get_shop_tax_payload(obj)['ui_mode'])
+
+    def get_onboarding_completed(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['onboarding_completed'])
+
+    def get_enable_batch_expiry(self, obj) -> bool:
+        return bool(_get_shop_tax_payload(obj)['enable_batch_expiry'])
+
+    def get_receipt_footer(self, obj) -> str:
+        return str(_get_shop_tax_payload(obj)['receipt_footer'])
+
 
 class UserMeSerializer(serializers.ModelSerializer):
     """
@@ -243,6 +283,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             'is_superuser',
             'must_change_password',
             'has_manager_approval_pin',
+            'preferred_language',
             'is_owner',
             'is_cashier',
             'shop',
@@ -251,6 +292,10 @@ class UserMeSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'id',
             'public_id',
+            'username',
+            'email',
+            'first_name',
+            'last_name',
             'role',
             'is_superuser',
             'must_change_password',
@@ -293,6 +338,11 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'business_type',
+            'ui_mode',
+            'onboarding_completed',
+            'enable_batch_expiry',
+            'receipt_footer',
         )
 
     def validate_return_window_days(self, value):
@@ -644,6 +694,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             'last_name': user.last_name,
             'role': user.role,
             'is_superuser': bool(user.is_superuser),
+            'preferred_language': user.preferred_language,
         }
         data['must_change_password'] = user.must_change_password
         data['permissions'] = sorted(get_effective_permissions(user))
@@ -874,4 +925,21 @@ class PosDeviceRegisterSerializer(serializers.Serializer):
     def validate_device_name(self, value: str) -> str:
         cleaned = (value or '').strip()
         return cleaned[:100] or 'Counter Terminal'
+
+
+class UserLanguageSerializer(serializers.Serializer):
+    """
+    Input serializer for PATCH /api/auth/me/ to persist the signed-in user's UI language.
+    """
+    preferred_language = serializers.ChoiceField(choices=User.Language.choices, required=True)
+
+
+class OnboardingApplySerializer(serializers.Serializer):
+    """
+    Input serializer for POST /api/core/onboarding/apply/ (OWNER only).
+    """
+    business_type = serializers.ChoiceField(choices=ShopSettings.BusinessType.choices, required=True)
+    include_samples = serializers.BooleanField(required=False, default=False)
+    apply_recommended_flags = serializers.BooleanField(required=False, default=True)
+    mark_completed = serializers.BooleanField(required=False, default=True)
 

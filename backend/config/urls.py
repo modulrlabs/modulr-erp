@@ -26,6 +26,8 @@ from rest_framework.routers import DefaultRouter
 
 from core.urls import router as core_router
 from core.views import (
+    OnboardingApplyView,
+    OnboardingTemplatesView,
     PlatformShopListView,
     PlatformShopSubscriptionUpdateView,
     PublicPromoStatusView,
@@ -100,6 +102,16 @@ urlpatterns = [
     path('api/public/promo-status/', PublicPromoStatusView.as_view(), name='public-promo-status'),
     path('api/', include((staff_router.urls, 'staff'))),
     path('api/core/shop-settings/', ShopSettingsView.as_view(), name='shop-settings'),
+    path(
+        'api/core/onboarding/templates/',
+        OnboardingTemplatesView.as_view(),
+        name='onboarding-templates',
+    ),
+    path(
+        'api/core/onboarding/apply/',
+        OnboardingApplyView.as_view(),
+        name='onboarding-apply',
+    ),
     path(
         'api/core/subscription/submit-payment/',
         SubmitSubscriptionPaymentView.as_view(),

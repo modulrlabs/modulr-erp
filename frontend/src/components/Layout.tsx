@@ -1,135 +1,33 @@
-import React from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import React, { Suspense, useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
-  BarChart3,
   ChevronLeft,
   ChevronRight,
   Clock,
-  CreditCard,
-  FileText,
-  LayoutDashboard,
+  HelpCircle,
   LogOut,
   Menu,
-  Package,
-  Receipt,
-  Settings,
-  Shield,
-  ShoppingCart,
   Store,
-  Truck,
   User,
-  UserCog,
-  Users,
   WifiOff,
   X,
-  type LucideIcon,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
+import { NAV_CONFIG, isUiModeAllowed } from '../config/navConfig';
 import { useIdleTimeout } from '../hooks/useIdleTimeout';
 import { useOnline } from '../hooks/useOnline';
 import { useAuthStore } from '../stores/authStore';
-import type { ShopFeatures } from '../types/erp';
 import { Can } from './Can';
+import { HelpDrawer } from './HelpDrawer';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: LucideIcon;
-  permission?: string;
-  anyOf?: string[];
-  feature?: keyof ShopFeatures;
-  superUserOnly?: boolean;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  {
-    to: '/dashboard',
-    label: 'Dashboard',
-    icon: LayoutDashboard,
-    anyOf: [
-      'dashboard.view_owner',
-      'dashboard.view_operational',
-      'dashboard.view_profit',
-      'dashboard.view_cashier',
-      'dashboard.view_inventory',
-      'dashboard.view_finance',
-    ],
-  },
-  {
-    to: '/pos',
-    label: 'POS Billing',
-    icon: ShoppingCart,
-    permission: 'sales.pos_checkout',
-  },
-  {
-    to: '/invoices',
-    label: 'Invoices',
-    icon: FileText,
-    anyOf: ['sales.view_all_invoices', 'sales.view_own_invoices'],
-  },
-  {
-    to: '/reports',
-    label: 'Reports',
-    icon: BarChart3,
-    anyOf: [
-      'dashboard.view_owner',
-      'dashboard.view_operational',
-      'dashboard.view_finance',
-      'dashboard.view_profit',
-    ],
-  },
-  {
-    to: '/inventory',
-    label: 'Inventory',
-    icon: Package,
-    permission: 'inventory.view_products',
-  },
-  {
-    to: '/purchasing',
-    label: 'Purchasing',
-    icon: Truck,
-    anyOf: ['purchasing.view', 'purchasing.manage'],
-  },
-  {
-    to: '/expenses',
-    label: 'Expenses',
-    icon: Receipt,
-    anyOf: ['expenses.view', 'expenses.manage'],
-  },
-  {
-    to: '/customers',
-    label: 'Customers',
-    icon: Users,
-    anyOf: ['credit.view_customers', 'credit.lookup_customers'],
-    feature: 'enable_credit_module',
-  },
-  {
-    to: '/cheques',
-    label: 'PD Cheques',
-    icon: CreditCard,
-    permission: 'cheques.view',
-    feature: 'enable_credit_module',
-  },
-  {
-    to: '/staff',
-    label: 'Staff',
-    icon: UserCog,
-    anyOf: ['staff.manage', 'staff.manage_cashiers_only'],
-  },
-  {
-    to: '/settings',
-    label: 'Settings',
-    icon: Settings,
-    anyOf: ['settings.manage_shop', 'audit.view_all', 'audit.view_staff'],
-  },
-  {
-    to: '/platform-admin',
-    label: 'Tenant Management',
-    icon: Shield,
-    superUserOnly: true,
-  },
-];
+const OnboardingWizardModal = React.lazy(() =>
+  import('../features/onboarding/OnboardingWizardModal').then((m) => ({
+    default: m.OnboardingWizardModal,
+  }))
+);
 
 function getRoleBadgeColor(role?: string, isPurePlatformAdmin = false): string {
   if (isPurePlatformAdmin) return 'bg-purple-100 text-purple-800 border border-purple-200';
@@ -141,15 +39,33 @@ function getRoleBadgeColor(role?: string, isPurePlatformAdmin = false): string {
 }
 
 export const Layout: React.FC = () => {
+  const { t } = useTranslation();
   const { user, shop, clearAuth } = useAuthStore();
   const isPurePlatformAdmin = Boolean(user?.is_superuser && !shop);
   const navigate = useNavigate();
-  const [isLoggingOut, setIsLoggingOut] = React.useState(false);
-  const [isCollapsed, setIsCollapsed] = React.useState(false);
-  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = React.useState(false);
+  const location = useLocation();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [wizardOpenOverride, setWizardOpenOverride] = useState<boolean | null>(null);
   const isOnline = useOnline();
 
   useIdleTimeout();
+
+  useEffect(() => {
+    const handler = () => setWizardOpenOverride(true);
+    window.addEventListener('modulr:open-onboarding', handler);
+    return () => window.removeEventListener('modulr:open-onboarding', handler);
+  }, []);
+
+  const shouldAutoShowWizard =
+    !isPurePlatformAdmin &&
+    user?.role === 'OWNER' &&
+    Boolean(shop) &&
+    shop?.onboarding_completed === false;
+
+  const isWizardOpen = wizardOpenOverride ?? shouldAutoShowWizard;
 
   const handleLogout = async () => {
     try {
@@ -175,8 +91,8 @@ export const Layout: React.FC = () => {
 
   const renderNavLinks = (collapsed: boolean, onItemClick?: () => void) => {
     const visibleItems = isPurePlatformAdmin
-      ? NAV_ITEMS.filter((item) => item.superUserOnly)
-      : NAV_ITEMS;
+      ? NAV_CONFIG.filter((item) => item.superUserOnly)
+      : NAV_CONFIG.filter((item) => isUiModeAllowed(shop?.ui_mode, item.minMode));
 
     return (
       <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
@@ -185,12 +101,13 @@ export const Layout: React.FC = () => {
             return null;
           }
           const Icon = item.icon;
+          const label = t(item.labelKey, { defaultValue: item.fallbackLabel });
           const linkEl = (
             <NavLink
               key={item.to}
               to={item.to}
               onClick={onItemClick}
-              title={collapsed ? item.label : undefined}
+              title={collapsed ? label : undefined}
               className={({ isActive }) =>
                 `flex min-h-[44px] items-center rounded-xl text-sm font-semibold whitespace-nowrap transition-colors ${
                   collapsed ? 'justify-center px-2' : 'gap-3 px-3'
@@ -202,7 +119,7 @@ export const Layout: React.FC = () => {
               }
             >
               <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
+              {!collapsed && <span>{label}</span>}
             </NavLink>
           );
           if (item.superUserOnly) {
@@ -311,7 +228,7 @@ export const Layout: React.FC = () => {
             }`}
           >
             <LogOut className="h-4 w-4 shrink-0" />
-            {!isCollapsed && <span>{isLoggingOut ? 'Signing out...' : 'Logout'}</span>}
+            {!isCollapsed && <span>{isLoggingOut ? t('common.signingOut') : t('common.signOut')}</span>}
           </button>
         </div>
       </aside>
@@ -393,7 +310,7 @@ export const Layout: React.FC = () => {
                 className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-red-50 hover:border-red-200 hover:text-red-600 transition-colors disabled:opacity-50"
               >
                 <LogOut className="h-4 w-4 shrink-0" />
-                <span>{isLoggingOut ? 'Signing out...' : 'Logout'}</span>
+                <span>{isLoggingOut ? t('common.signingOut') : t('common.signOut')}</span>
               </button>
             </div>
           </aside>
@@ -451,9 +368,42 @@ export const Layout: React.FC = () => {
             </div>
           )}
 
-        {/* Mobile Compact Top Header (< lg) */}
-        <header className="print:hidden lg:hidden sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 gap-2">
+        {/* Desktop Slim Utility Header Bar (lg+) */}
+        <header className="print:hidden hidden lg:flex h-14 items-center justify-between border-b border-slate-200 bg-white px-6 gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
+            {!isPurePlatformAdmin && shop && (
+              <span
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  shop.ui_mode === 'ADVANCED'
+                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {shop.ui_mode === 'ADVANCED'
+                  ? t('nav.advancedModeBadge')
+                  : t('nav.simpleModeBadge')}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <LanguageSwitcher compact />
+            <button
+              type="button"
+              onClick={() => setIsHelpOpen(true)}
+              aria-label={t('help.buttonLabel')}
+              aria-expanded={isHelpOpen}
+              aria-controls="help-drawer"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <HelpCircle className="h-4 w-4 text-indigo-600" />
+              <span>{t('help.buttonLabel')}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Compact Top Header (< lg) */}
+        <header className="print:hidden lg:hidden sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 backdrop-blur-md px-3 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileDrawerOpen(true)}
@@ -486,36 +436,55 @@ export const Layout: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {user && (
-              <span
-                className={`hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-md ${getRoleBadgeColor(
-                  user.role,
-                  isPurePlatformAdmin
-                )}`}
-              >
-                {isPurePlatformAdmin ? 'SUPERADMIN' : user.role}
-              </span>
-            )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <LanguageSwitcher compact />
+            <button
+              type="button"
+              onClick={() => setIsHelpOpen(true)}
+              aria-label={t('help.buttonLabel')}
+              aria-expanded={isHelpOpen}
+              aria-controls="help-drawer"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-200 bg-white text-indigo-600 hover:bg-indigo-50"
+            >
+              <HelpCircle className="h-5 w-5" />
+            </button>
             <button
               type="button"
               onClick={handleLogout}
               disabled={isLoggingOut}
-              aria-label="Logout"
-              title="Sign out of Modulr ERP"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-50"
+              aria-label={t('common.signOut')}
+              title={t('common.signOut')}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-red-50 hover:border-red-200 hover:text-red-600 disabled:opacity-50"
             >
               <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">Logout</span>
+              <span className="hidden sm:inline">{t('common.signOut')}</span>
             </button>
           </div>
         </header>
 
         {/* Main Page Content */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 py-6 sm:px-6 lg:px-8">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-3 py-5 sm:px-6 lg:px-8">
           <Outlet />
         </main>
       </div>
+
+      <HelpDrawer
+        open={isHelpOpen}
+        pathname={location.pathname}
+        onClose={() => setIsHelpOpen(false)}
+        onReplayTour={(tourKey) => {
+          window.dispatchEvent(new CustomEvent('modulr:replay-tour', { detail: { tourKey } }));
+        }}
+      />
+
+      {isWizardOpen && (
+        <Suspense fallback={null}>
+          <OnboardingWizardModal
+            isOpen={isWizardOpen}
+            onDismiss={() => setWizardOpenOverride(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

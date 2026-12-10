@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -11,22 +12,26 @@ import {
   ChevronUp,
   ClipboardList,
   CreditCard,
+  Globe,
   KeyRound,
   MonitorSmartphone,
   Percent,
   Save,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Sparkles,
+  Wand2,
   WifiOff,
 } from 'lucide-react';
 import { syncAuthMe } from '../../api/client';
 import { getPosDevices, revokePosDevice } from '../../api/offline';
 import { Can } from '../../components/Can';
+import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
 import { getPlanDisplayName } from '../../lib/pricing';
 import { useAuthStore } from '../../stores/authStore';
-import type { ShopSettings, TaxMode } from '../../types/erp';
+import type { BusinessType, ShopSettings, TaxMode, UIMode } from '../../types/erp';
 import { UpgradePlanModal } from '../marketing/UpgradePlanModal';
 import {
   getAuditLogs,
@@ -35,7 +40,27 @@ import {
   updateShopSettings,
 } from './settings.api';
 
-type SettingsTab = 'tax' | 'managers' | 'devices' | 'audit';
+type SettingsTab = 'general' | 'tax' | 'managers' | 'devices' | 'audit';
+
+const BUSINESS_TYPE_OPTIONS: { value: BusinessType; label: string }[] = [
+  { value: 'GROCERIES', label: 'Groceries & Mini-Mart' },
+  { value: 'FRUITS_VEGETABLES', label: 'Fruits & Vegetables' },
+  { value: 'BAKERY_SWEETS', label: 'Bakery & Sweets' },
+  { value: 'CLOTHING_FASHION', label: 'Clothing & Fashion' },
+  { value: 'BEAUTY_COSMETICS', label: 'Beauty & Cosmetics' },
+  { value: 'MOBILE_ACCESSORIES', label: 'Mobile Phones & Accessories' },
+  { value: 'ELECTRONICS_GADGETS', label: 'Electronics & Gadgets' },
+  { value: 'COMPUTERS_IT', label: 'Computers & IT' },
+  { value: 'HOME_FURNITURE', label: 'Home & Furniture' },
+  { value: 'HARDWARE_CONSTRUCTION', label: 'Hardware & Construction' },
+  { value: 'VEHICLE_SPARE_PARTS', label: 'Vehicle Spare Parts' },
+  { value: 'AGRICULTURE_FARMING', label: 'Agriculture & Farming' },
+  { value: 'PETS_ANIMALS', label: 'Pets & Animal Supplies' },
+  { value: 'KIDS_BABY', label: 'Kids & Baby Store' },
+  { value: 'SPORTS_OUTDOOR', label: 'Sports & Outdoor' },
+  { value: 'BOOKS_STATIONERY', label: 'Books & Stationery' },
+  { value: 'OTHER_RETAIL', label: 'Other Retail' },
+];
 
 const MANAGER_TOGGLES: {
   key: keyof Pick<
@@ -77,8 +102,10 @@ const MANAGER_TOGGLES: {
 ];
 
 export const SettingsPage: React.FC = () => {
+  const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
+  const isOwner = user?.role === 'OWNER';
   const canManageShop = usePermission('settings.manage_shop');
   const canManagePosDevices = user?.role === 'OWNER' || user?.role === 'MANAGER';
   const canViewAudit = useAnyPermission(['audit.view_all', 'audit.view_staff']);
@@ -90,7 +117,7 @@ export const SettingsPage: React.FC = () => {
   }, []);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(() =>
-    canManageShop ? 'tax' : 'audit'
+    canManageShop ? 'general' : 'audit'
   );
   const [draft, setDraft] = useState<ShopSettings | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -221,6 +248,17 @@ export const SettingsPage: React.FC = () => {
       }
     },
   });
+
+  const handleSaveGeneralSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    setSaveError(null);
+    updateMutation.mutate({
+      business_type: form.business_type ?? 'OTHER_RETAIL',
+      ui_mode: form.ui_mode ?? 'SIMPLE',
+      receipt_footer: form.receipt_footer ?? '',
+    });
+  };
 
   const handleSaveTaxSettings = (e: React.FormEvent) => {
     e.preventDefault();
@@ -471,6 +509,19 @@ export const SettingsPage: React.FC = () => {
         <Can permission="settings.manage_shop">
           <button
             type="button"
+            onClick={() => setActiveTab('general')}
+            className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              activeTab === 'general'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Sliders className="h-4 w-4" />
+            <span>{t('settings.tabGeneral')}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('tax')}
             className={`min-h-[44px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
               activeTab === 'tax'
@@ -479,7 +530,7 @@ export const SettingsPage: React.FC = () => {
             }`}
           >
             <Percent className="h-4 w-4" />
-            <span>Tax &amp; POS Rules</span>
+            <span>{t('settings.tabTax')}</span>
           </button>
 
           <button
@@ -539,6 +590,130 @@ export const SettingsPage: React.FC = () => {
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs sm:text-sm font-semibold text-red-700 flex items-center gap-2">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{saveError}</span>
+        </div>
+      )}
+
+      {/* TAB 0: Store Mode, Business Type, Receipt Footer & Wizard */}
+      {activeTab === 'general' && canManageShop && (
+        <div className="space-y-5 max-w-2xl">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex items-center gap-2">
+              <Globe className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-sm font-bold text-slate-900">{t('settings.languageTitle')}</h2>
+            </div>
+            <p className="text-xs text-slate-500">{t('settings.languageDesc')}</p>
+            <div>
+              <LanguageSwitcher />
+            </div>
+          </div>
+
+          {isLoadingSettings ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+              {t('common.loading')}
+            </div>
+          ) : form ? (
+            <form
+              onSubmit={handleSaveGeneralSettings}
+              className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-5"
+            >
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">{t('settings.uiModeTitle')}</h2>
+                <p className="text-xs text-slate-500 mt-0.5">{t('settings.uiModeSubtitle')}</p>
+
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(['SIMPLE', 'ADVANCED'] as UIMode[]).map((mode) => {
+                    const active = (form.ui_mode ?? 'SIMPLE') === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        disabled={!isOwner}
+                        onClick={() => updateField('ui_mode', mode)}
+                        className={`flex flex-col items-start rounded-xl border p-4 text-left transition-colors ${
+                          active
+                            ? 'border-indigo-600 bg-indigo-50/70 ring-2 ring-indigo-600/20'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="text-sm font-bold text-slate-900">
+                          {mode === 'SIMPLE'
+                            ? t('settings.uiModeSimpleTitle')
+                            : t('settings.uiModeAdvancedTitle')}
+                        </span>
+                        <span className="mt-1 text-xs text-slate-600 leading-relaxed">
+                          {mode === 'SIMPLE'
+                            ? t('settings.uiModeSimpleDesc')
+                            : t('settings.uiModeAdvancedDesc')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  {t('settings.businessTypeLabel')}
+                </label>
+                <select
+                  value={form.business_type ?? 'OTHER_RETAIL'}
+                  disabled={!isOwner}
+                  onChange={(e) => updateField('business_type', e.target.value as BusinessType)}
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                >
+                  {BUSINESS_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  {t('settings.receiptFooterLabel')}
+                </label>
+                <input
+                  type="text"
+                  maxLength={255}
+                  value={form.receipt_footer ?? ''}
+                  onChange={(e) => updateField('receipt_footer', e.target.value)}
+                  placeholder={t('settings.receiptFooterPlaceholder')}
+                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={updateMutation.isPending}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="h-4 w-4" />
+                <span>
+                  {updateMutation.isPending ? t('settings.saving') : t('settings.saveStoreSettings')}
+                </span>
+              </button>
+            </form>
+          ) : null}
+
+          {isOwner && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {t('settings.reopenWizardTitle')}
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">{t('settings.reopenWizardDesc')}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('modulr:open-onboarding'))}
+                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <Wand2 className="h-4 w-4" />
+                <span>{t('settings.reopenWizardBtn')}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
