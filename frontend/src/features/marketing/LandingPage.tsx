@@ -21,9 +21,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { getBankDetails } from '../../api/billing';
 import {
   FOUNDER_COUPON_CODE,
-  MODULR_WHATSAPP_DISPLAY,
   PAYG_ADDONS,
   PRICING_PLANS,
   buildModulrWhatsAppUrl,
@@ -97,8 +97,8 @@ const FAQS = [
     a: 'Yes! Any standard 80mm or 58mm thermal printer and USB/Bluetooth HID keyboard-wedge barcode scanner works directly from Chrome or Edge on Windows, Android tablets, and laptops.',
   },
   {
-    q: 'Can I add extra cashiers or branches without jumping to a huge plan?',
-    a: 'Yes! With our Pay-As-You-Go add-ons, you can add extra staff seats for Rs. 400/mo or additional branches for Rs. 2,500/mo anytime.',
+    q: 'Can I add extra cashiers or get catalog import help without jumping plans?',
+    a: 'Yes! With our Pay-As-You-Go add-ons, you can add extra staff seats for Rs. 400/mo anytime, or request one-time white-glove Excel catalog import & thermal hardware setup for Rs. 3,500.',
   },
 ];
 
@@ -112,6 +112,13 @@ export const LandingPage: React.FC = () => {
   const { data: promo } = useQuery({
     queryKey: ['public', 'promo-status', FOUNDER_COUPON_CODE],
     queryFn: () => getPromoStatus(FOUNDER_COUPON_CODE),
+    staleTime: 60_000,
+    retry: 1,
+  });
+
+  const { data: bankStatus } = useQuery({
+    queryKey: ['public', 'bank-details'],
+    queryFn: getBankDetails,
     staleTime: 60_000,
     retry: 1,
   });
@@ -141,10 +148,12 @@ export const LandingPage: React.FC = () => {
   };
 
   const heroWhatsAppUrl = buildModulrWhatsAppUrl(
-    "Hi Modulrlabs, I'd like to claim the FOUNDER50 offer for BiznezzERP."
+    "Hi Modulrlabs, I'd like to claim the FOUNDER50 offer for BiznezzERP.",
+    bankStatus?.whatsapp_intl
   );
   const paygWhatsAppUrl = buildModulrWhatsAppUrl(
-    'Hi Modulrlabs, I want to ask about Pay-As-You-Go add-ons (extra branch / staff / hardware setup) for BiznezzERP.'
+    'Hi Modulrlabs, I want to ask about Pay-As-You-Go add-ons (extra staff / catalog import / hardware setup) for BiznezzERP.',
+    bankStatus?.whatsapp_intl
   );
 
   return (
@@ -691,8 +700,8 @@ export const LandingPage: React.FC = () => {
                 Only Pay for Extra Capacity When You Need It
               </h2>
               <p className="mt-2 text-sm sm:text-base text-slate-600">
-                Add extra cashiers, branches, message packs, or white-glove hardware onboarding to
-                any Starter, Growth, or Business Pro plan.
+                Add extra staff seats or white-glove data import &amp; hardware onboarding to any
+                Starter, Growth, or Business Pro plan.
               </p>
             </div>
 
@@ -707,7 +716,7 @@ export const LandingPage: React.FC = () => {
             </a>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 max-w-4xl mx-auto gap-5">
             {PAYG_ADDONS.map((addon) => (
               <div
                 key={addon.id}
@@ -813,7 +822,11 @@ export const LandingPage: React.FC = () => {
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600/20 border border-emerald-500/40 px-4 py-2 text-emerald-300 hover:bg-emerald-600/30"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>WhatsApp Support: {MODULR_WHATSAPP_DISPLAY}</span>
+              <span>
+                {bankStatus?.whatsapp_display
+                  ? `WhatsApp Support: ${bankStatus.whatsapp_display}`
+                  : 'Contact WhatsApp Support'}
+              </span>
             </a>
             <Link
               to="/login"

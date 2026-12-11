@@ -33,7 +33,7 @@ from rest_framework.views import APIView
 
 from core.audit import log_audit_event
 from core.permissions import EnforcePasswordChange, HasActiveSubscription
-from inventory.models import Category, Product, ProductUnit, StockAdjustment, StockMovement, UnitOfMeasure
+from inventory.models import Category, Product, ProductUnit, StockAdjustment, UnitOfMeasure
 from purchasing.models import Supplier
 from sales.models import Customer, PriceList, PriceListItem
 
@@ -601,27 +601,16 @@ def _commit_product_rows(*, shop, user, valid_rows: list[dict], unknown_category
 
         opening_qty = Decimal(clean['opening_stock'])
         if opening_qty > Decimal('0.000'):
-            locked_product = Product.objects.select_for_update().get(pk=product.pk, shop=shop)
-            adj = StockAdjustment.objects.create(
+            from inventory.services import apply_stock_adjustment
+
+            apply_stock_adjustment(
                 shop=shop,
-                product=locked_product,
+                actor=user,
+                product=product,
+                qty_change=opening_qty,
                 adjustment_type=StockAdjustment.AdjustmentType.AUDIT_CORRECTION,
-                quantity_change=opening_qty,
                 reason='Opening stock from Excel/CSV bulk import',
-                adjusted_by=user,
-            )
-            locked_product.stock_quantity = opening_qty
-            locked_product.save(update_fields=['stock_quantity', 'updated_at'])
-            StockMovement.objects.create(
-                shop=shop,
-                product=locked_product,
-                movement_type=StockMovement.MovementType.ADJUSTMENT,
-                quantity_change=opening_qty,
-                balance_after=opening_qty,
-                reference_type='StockAdjustment',
-                reference_id=str(adj.public_id),
-                notes='Opening stock from Excel/CSV bulk import',
-                performed_by=user,
+                movement_notes='Opening stock from Excel/CSV bulk import',
             )
 
         created_count += 1

@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import axios from 'axios';
 import Decimal from 'decimal.js';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, X } from 'lucide-react';
 import { getProducts } from '../../api/inventory';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { formatQuantityFixed, parseQuantity } from '../../lib/money';
-import type { StockAdjustmentType } from '../../types/erp';
+import type { Product, ProductBatch, StockAdjustmentType } from '../../types/erp';
 import { createStockAdjustment, getProductBatches } from './inventory.api';
 
 interface NewAdjustmentModalProps {
@@ -37,36 +38,12 @@ export const NewAdjustmentModal: React.FC<NewAdjustmentModalProps> = ({
   const queryClient = useQueryClient();
 
   const [productId, setProductId] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [batchId, setBatchId] = useState('');
   const [adjustmentType, setAdjustmentType] = useState<StockAdjustmentType>('DAMAGE');
   const [qtyInput, setQtyInput] = useState('');
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-
-  const productsQuery = useQuery({
-    queryKey: ['products', { page_size: 100 }],
-    queryFn: () => getProducts({ page_size: 100 }),
-    enabled: isOpen,
-  });
-
-  const products = useMemo(() => productsQuery.data?.results ?? [], [productsQuery.data]);
-  const selectedProduct = useMemo(
-    () => products.find((p) => String(p.id) === productId) ?? null,
-    [products, productId]
-  );
-
-  const batchesQuery = useQuery({
-    queryKey: ['batches', { product: selectedProduct?.public_id, has_stock: true, page_size: 100 }],
-    queryFn: () =>
-      getProductBatches({
-        product: selectedProduct!.public_id,
-        has_stock: true,
-        page_size: 100,
-      }),
-    enabled: isOpen && Boolean(selectedProduct?.public_id),
-  });
-
-  const batches = batchesQuery.data?.results ?? [];
 
   const createMutation = useMutation({
     mutationFn: createStockAdjustment,
@@ -97,6 +74,7 @@ export const NewAdjustmentModal: React.FC<NewAdjustmentModalProps> = ({
 
   function resetForm() {
     setProductId('');
+    setSelectedProduct(null);
     setBatchId('');
     setAdjustmentType('DAMAGE');
     setQtyInput('');
@@ -181,22 +159,26 @@ export const NewAdjustmentModal: React.FC<NewAdjustmentModalProps> = ({
             <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
               Product *
             </label>
-            <select
-              required
+            <AsyncSearchableSelect<Product>
+              ariaLabel="Select Product"
               value={productId}
-              onChange={(e) => {
-                setProductId(e.target.value);
+              onChange={(nextId, picked) => {
+                setProductId(nextId);
+                setSelectedProduct(picked);
                 setBatchId('');
               }}
-              className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
-            >
-              <option value="">-- Select Product --</option>
-              {products.map((p) => (
-                <option key={p.public_id} value={p.id}>
-                  {p.name} (Stock: {formatQuantityFixed(p.stock_quantity)})
-                </option>
-              ))}
-            </select>
+              fetchPage={({ page: p, pageSize, search }) =>
+                getProducts({ page: p, page_size: pageSize, search: search || undefined })
+              }
+              queryKeyPrefix={['products', 'async-select']}
+              getOptionValue={(p) => String(p.id)}
+              getOptionLabel={(p) => p.name}
+              getOptionSublabel={(p) =>
+                `Stock: ${formatQuantityFixed(p.stock_quantity)} ${p.unit_of_measure || 'pcs'}`
+              }
+              placeholder="-- Select Product --"
+              searchPlaceholder="Search products by name, SKU, barcode..."
+            />
           </div>
 
           {selectedProduct && (
@@ -204,19 +186,33 @@ export const NewAdjustmentModal: React.FC<NewAdjustmentModalProps> = ({
               <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
                 Batch (Optional — In-Stock Lots)
               </label>
-              <select
+              <AsyncSearchableSelect<ProductBatch>
+                ariaLabel="Select Batch"
                 value={batchId}
-                onChange={(e) => setBatchId(e.target.value)}
-                className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
-              >
-                <option value="">-- No Specific Batch --</option>
-                {batches.map((b) => (
-                  <option key={b.public_id} value={b.id}>
-                    {b.batch_number} (Rem: {formatQuantityFixed(b.quantity_remaining)}
-                    {b.expiry_date ? ` • Exp: ${b.expiry_date}` : ''})
-                  </option>
-                ))}
-              </select>
+                onChange={(nextBatchId) => setBatchId(nextBatchId)}
+                fetchPage={({ page: p, pageSize, search }) =>
+                  getProductBatches({
+                    page: p,
+                    page_size: pageSize,
+                    search: search || undefined,
+                    product: selectedProduct.public_id,
+                    has_stock: true,
+                  })
+                }
+                queryKeyPrefix={['batches', 'async-select', { product: selectedProduct.public_id }]}
+                getOptionValue={(b) => String(b.id)}
+                getOptionLabel={(b) => b.batch_number}
+                getOptionSublabel={(b) =>
+                  `Rem: ${formatQuantityFixed(b.quantity_remaining)}${
+                    b.expiry_date ? ` • Exp: ${b.expiry_date}` : ''
+                  }`
+                }
+                allowClear
+                placeholder="-- No Specific Batch --"
+                clearLabel="-- No Specific Batch --"
+                searchPlaceholder="Search by batch number..."
+                emptyMessage="No in-stock batches for this product."
+              />
             </div>
           )}
 

@@ -164,36 +164,56 @@ class AuditLogTriggerTests(APITestCase):
         self.assertEqual(price_log.before_state["selling_price"], "150.00")
         self.assertEqual(price_log.after_state["selling_price"], "180.00")
 
-        # 2. Stock update
+        # 2. Direct PATCH of stock_quantity is ignored (read-only); adjust-stock creates STOCK_ADJUSTED audit log
         res = self.client.patch(
             f"/api/inventory/products/{self.product.public_id}/",
             data={"stock_quantity": 75},
             format="json"
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, 50)
 
-        stock_log = AuditLog.objects.filter(action="PRODUCT_STOCK_CHANGED").first()
+        adj_res = self.client.post(
+            f"/api/inventory/products/{self.product.public_id}/adjust-stock/",
+            data={"stock_quantity": "75.000", "notes": "Physical stock audit update"},
+            format="json",
+        )
+        self.assertEqual(adj_res.status_code, status.HTTP_200_OK)
+
+        stock_log = AuditLog.objects.filter(action="STOCK_ADJUSTED").first()
         self.assertIsNotNone(stock_log)
         self.assertEqual(stock_log.before_state["stock_quantity"], "50.000")
         self.assertEqual(stock_log.after_state["stock_quantity"], "75.000")
 
     def test_csv_import_trigger(self):
-        """Bulk CSV upload must emit CSV_IMPORT audit record with summary metrics."""
+        """Legacy CSV upload returns 410 Gone; Stage 13 bulk import emits BULK_IMPORT_PRODUCTS audit record."""
         self.client.force_authenticate(user=self.owner)
 
         csv_content = (
             "name,barcode,category,cost_price,selling_price,stock_quantity,reorder_level\n"
-            "Item One,BC-101,Groceries,20.00,30.00,10,2\n"
-            "Item Two,BC-102,Groceries,40.00,60.00,20,5\n"
+            "Item One,4791001001011,Groceries,20.00,30.00,10,2\n"
+            "Item Two,4791001001028,Groceries,40.00,60.00,20,5\n"
         )
-        csv_file = SimpleUploadedFile("inventory.csv", csv_content.encode("utf-8"), content_type="text/csv")
+        legacy_file = SimpleUploadedFile("inventory.csv", csv_content.encode("utf-8"), content_type="text/csv")
+        legacy_res = self.client.post(
+            "/api/inventory/products/upload-csv/",
+            data={"file": legacy_file},
+            format="multipart",
+        )
+        self.assertEqual(legacy_res.status_code, status.HTTP_410_GONE)
 
-        res = self.client.post("/api/inventory/products/upload-csv/", data={"file": csv_file}, format="multipart")
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        import_file = SimpleUploadedFile("inventory.csv", csv_content.encode("utf-8"), content_type="text/csv")
+        res = self.client.post(
+            "/api/inventory/import/commit/",
+            data={"file": import_file, "unknown_category_policy": "create"},
+            format="multipart",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
 
-        csv_log = AuditLog.objects.filter(action="CSV_IMPORT").first()
+        csv_log = AuditLog.objects.filter(action="BULK_IMPORT_PRODUCTS").first()
         self.assertIsNotNone(csv_log)
-        self.assertEqual(csv_log.after_state["created_count"], 2)
+        self.assertEqual(csv_log.after_state["imported_count"], 2)
 
     def test_invoice_creation_and_discount_triggers(self):
         """POS Checkout with discount must generate INVOICE_CREATED and DISCOUNT_APPLIED logs."""

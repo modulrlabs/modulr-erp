@@ -58,8 +58,14 @@ PURCHASING_ACTION_PERMISSIONS = {
 
 def _assert_financial_ap_role(user, *, allow_inventory_manager: bool = False):
     """
-    Enforces strict AP role access (`OWNER`, `MANAGER`, `ACCOUNTANT`, and optionally `INVENTORY_MANAGER`),
-    always denying `CASHIER`.
+    Enforces strict Accounts Payable separation-of-duties role checks:
+    - Financial AP workflows (`SupplierPaymentViewSet`, `SupplierLedgerEntryViewSet`,
+      `PayablesAgingReportView`) require `OWNER`, `MANAGER`, or `ACCOUNTANT`
+      (`allow_inventory_manager=False`), blocking `INVENTORY_MANAGER` from issuing
+      supplier payments or outgoing PD cheques.
+    - Operational stock returns (`SupplierReturnViewSet`) permit `INVENTORY_MANAGER`
+      (`allow_inventory_manager=True`) because returning damaged/expired stock
+      deducts physical `ProductBatch` and `Product.stock_quantity` inventory.
     """
     allowed = {'OWNER', 'MANAGER', 'ACCOUNTANT'}
     if allow_inventory_manager:
@@ -221,11 +227,15 @@ class SupplierPaymentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
         return SupplierPaymentSerializer
 
     def list(self, request, *args, **kwargs):
-        _assert_financial_ap_role(request.user, allow_inventory_manager=True)
+        _assert_financial_ap_role(request.user)
         return super().list(request, *args, **kwargs)
 
+    def retrieve(self, request, *args, **kwargs):
+        _assert_financial_ap_role(request.user)
+        return super().retrieve(request, *args, **kwargs)
+
     def create(self, request, *args, **kwargs):
-        _assert_financial_ap_role(request.user, allow_inventory_manager=True)
+        _assert_financial_ap_role(request.user)
         serializer = SupplierPaymentCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         payment = serializer.save()
@@ -285,7 +295,18 @@ class SupplierReturnViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
             return SupplierReturnCreateSerializer
         return SupplierReturnSerializer
 
+    def list(self, request, *args, **kwargs):
+        # INVENTORY_MANAGER may inspect operational goods-return notes alongside GRNs.
+        _assert_financial_ap_role(request.user, allow_inventory_manager=True)
+        return super().list(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        _assert_financial_ap_role(request.user, allow_inventory_manager=True)
+        return super().retrieve(request, *args, **kwargs)
+
     def create(self, request, *args, **kwargs):
+        # Remains open to INVENTORY_MANAGER for physical damaged/expired stock returns;
+        # financial AP payments & outgoing PD cheques remain strictly locked above.
         _assert_financial_ap_role(request.user, allow_inventory_manager=True)
         serializer = SupplierReturnCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)

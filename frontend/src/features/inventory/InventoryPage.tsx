@@ -38,11 +38,12 @@ import {
 import { BulkImportModal } from '../../components/BulkImportModal';
 import { EmptyState } from '../../components/EmptyState';
 import { useAnyPermission, usePermission } from '../../hooks/usePermission';
-import { formatLKR, formatMoneyFixed, formatQuantityFixed } from '../../lib/money';
+import { formatLKR, formatMoneyFixed, formatQuantityFixed, parseQuantity } from '../../lib/money';
 import { useAuthStore } from '../../stores/authStore';
 import type { Category, Product, ProductUnit } from '../../types/erp';
 import { AdjustmentsTab } from './AdjustmentsTab';
 import { BatchesTab } from './BatchesTab';
+import { createStockAdjustment } from './inventory.api';
 import { LabelPrintModal } from './LabelPrintModal';
 import { ProductUnitsManager, type DraftProductUnit } from './ProductUnitsManager';
 
@@ -167,7 +168,7 @@ export const InventoryPage: React.FC = () => {
 
   const fetchCategories = useCallback(async () => {
     try {
-      const data = await getCategories(100);
+      const data = await getCategories();
       setCategories(data.results);
     } catch {
       // Ignore category fetch error silently
@@ -227,6 +228,7 @@ export const InventoryPage: React.FC = () => {
       return;
     }
 
+    const openingStockDec = parseQuantity(newProduct.stock_quantity || '0');
     const payload: CreateProductPayload = {
       name: newProduct.name.trim(),
       barcode: newProduct.barcode.trim() || null,
@@ -234,7 +236,7 @@ export const InventoryPage: React.FC = () => {
       unit_of_measure: newProduct.unit_of_measure.trim() || 'pcs',
       category: newProduct.category ? parseInt(newProduct.category, 10) : null,
       selling_price: formatMoneyFixed(newProduct.selling_price),
-      stock_quantity: formatQuantityFixed(newProduct.stock_quantity || '0'),
+      stock_quantity: '0.000',
       reorder_level: formatQuantityFixed(newProduct.reorder_level || '5'),
     };
 
@@ -245,7 +247,28 @@ export const InventoryPage: React.FC = () => {
     try {
       setIsSubmitting(true);
       const created = await createProduct(payload);
-      const failedUnitErrors: string[] = [];
+      const warnings: string[] = [];
+      if (openingStockDec.gt(0)) {
+        try {
+          await createStockAdjustment({
+            product: created.id,
+            adjustment_type: 'AUDIT_CORRECTION',
+            quantity_change: formatQuantityFixed(openingStockDec),
+            reason: 'Initial stock on product creation',
+          });
+        } catch (adjErr: unknown) {
+          if (axios.isAxiosError(adjErr)) {
+            const aData = adjErr.response?.data as Record<string, string | string[]> | undefined;
+            const firstKey = aData ? Object.keys(aData)[0] : '';
+            const firstVal = firstKey && aData ? aData[firstKey] : 'Opening stock adjustment failed';
+            warnings.push(
+              `Opening stock: ${Array.isArray(firstVal) ? firstVal[0] : firstVal}`
+            );
+          } else {
+            warnings.push('Opening stock adjustment failed');
+          }
+        }
+      }
       if (multiUnitEnabled && draftUnits.length > 0) {
         for (const du of draftUnits) {
           try {
@@ -261,11 +284,11 @@ export const InventoryPage: React.FC = () => {
               const uData = unitErr.response?.data as Record<string, string | string[]> | undefined;
               const firstKey = uData ? Object.keys(uData)[0] : '';
               const firstVal = firstKey && uData ? uData[firstKey] : 'Invalid unit';
-              failedUnitErrors.push(
+              warnings.push(
                 `${du.name}: ${Array.isArray(firstVal) ? firstVal[0] : firstVal}`
               );
             } else {
-              failedUnitErrors.push(`${du.name}: failed to save`);
+              warnings.push(`${du.name}: failed to save`);
             }
           }
         }
@@ -284,9 +307,9 @@ export const InventoryPage: React.FC = () => {
       });
       setDraftUnits([]);
       fetchProducts();
-      if (failedUnitErrors.length > 0) {
+      if (warnings.length > 0) {
         setError(
-          `Product '${created.name}' was saved, but some pack units failed: ${failedUnitErrors.join('; ')}`
+          `Product '${created.name}' was saved, but some follow-up updates failed: ${warnings.join('; ')}`
         );
       }
     } catch (err: unknown) {
@@ -615,7 +638,7 @@ export const InventoryPage: React.FC = () => {
           >
             <option value="">All Categories</option>
             {categories.map((c) => (
-              <option key={c.id} value={c.id}>
+              <option key={c.public_id} value={c.public_id}>
                 {c.name}
               </option>
             ))}

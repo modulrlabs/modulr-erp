@@ -35,7 +35,8 @@ import {
 } from 'lucide-react';
 import { getProductByBarcode, getProducts } from '../../api/inventory';
 import { getOfflineCatalog, registerPosDevice, syncOfflineBills } from '../../api/offline';
-import { createInvoice, getCustomers, previewCartPrices } from '../../api/sales';
+import { createInvoice, getAllCustomers, previewCartPrices } from '../../api/sales';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { EmptyState } from '../../components/EmptyState';
 import { PrintReceiptModal } from '../../components/ThermalReceipt';
 import { extractFriendlyApiError } from '../../lib/errors';
@@ -77,6 +78,7 @@ import type {
   Customer,
   InvoiceResponse,
   PaymentMethod,
+  PriceList,
   PricePreviewResponse,
   Product,
   ProductUnit,
@@ -84,6 +86,7 @@ import type {
   RegisterShift,
   SplitPaymentsInput,
 } from '../../types/erp';
+import { getCustomers as fetchCustomersPage } from '../customers/customers.api';
 import { getPriceLists } from '../sales/priceLists.api';
 import { ManagerApprovalModal } from './ManagerApprovalModal';
 import { CloseShiftModal, OpenShiftModal } from './ShiftModals';
@@ -243,7 +246,9 @@ export const PosCheckoutPage: React.FC = () => {
   const [paymentReference, setPaymentReference] = useState<string>('');
   const [confirmedByCashier, setConfirmedByCashier] = useState<boolean>(true);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
+  const [selectedCustomerObj, setSelectedCustomerObj] = useState<Customer | null>(null);
   const [selectedPriceListId, setSelectedPriceListId] = useState<number | null>(null);
+  const [selectedPriceListObj, setSelectedPriceListObj] = useState<PriceList | null>(null);
   const [cachedPriceLists, setCachedPriceLists] = useState<OfflineCachedPriceLists | null>(null);
   const [previewState, setPreviewState] = useState<{
     signature: string;
@@ -308,31 +313,18 @@ export const PosCheckoutPage: React.FC = () => {
     barcodeRef.current?.focus();
   }, []);
 
-  // Fetch price lists when priceListsEnabled & user can manage lists (OWNER / MANAGER)
-  const priceListsQuery = useQuery({
-    queryKey: ['price-lists', 'pos-active'],
-    queryFn: () => getPriceLists({ page_size: 100 }),
-    enabled: isOnline && Boolean(accessToken) && priceListsEnabled && canManagePriceLists,
-    staleTime: 60_000,
-  });
-  const activePriceLists = useMemo(
-    () => (priceListsQuery.data?.results ?? []).filter((pl) => pl.is_active),
-    [priceListsQuery.data]
-  );
-
-  // Fetch customers if credit module is enabled (online or offline cached)
+  // Preload/read customers ONLY for offline mode cache (online search uses AsyncSearchableSelect)
   useEffect(() => {
-    if (!shop?.features.enable_credit_module) return;
+    if (!offlineModeEnabled) return;
+    if (!shop?.features.enable_credit_module && !priceListsEnabled) return;
     if (isOnline && accessToken) {
-      getCustomers(100)
-        .then((data) => {
-          setCustomers(data.results);
-          if (offlineModeEnabled) {
-            void syncCustomersToIndexedDB(data.results, allowOfflineCredit);
-          }
+      getAllCustomers()
+        .then((allCustomers) => {
+          setCustomers(allCustomers);
+          void syncCustomersToIndexedDB(allCustomers, allowOfflineCredit);
         })
         .catch(() => {});
-    } else if (offlineModeEnabled && (allowOfflineCredit || priceListsEnabled)) {
+    } else if (allowOfflineCredit || priceListsEnabled) {
       void getCachedCustomers().then(setCustomers).catch(() => {});
     }
   }, [
@@ -514,10 +506,13 @@ export const PosCheckoutPage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchQuery, isOnline, offlineModeEnabled, multiUnitEnabled]);
 
-  const selectedCustomer = useMemo(
-    () => (selectedCustomerId ? customers.find((c) => c.id === selectedCustomerId) ?? null : null),
-    [selectedCustomerId, customers]
-  );
+  const selectedCustomer = useMemo(() => {
+    if (!selectedCustomerId) return null;
+    if (selectedCustomerObj && selectedCustomerObj.id === selectedCustomerId) {
+      return selectedCustomerObj;
+    }
+    return customers.find((c) => c.id === selectedCustomerId) ?? null;
+  }, [selectedCustomerId, selectedCustomerObj, customers]);
 
   // ---------------------------------------------------------------------------
   // Cart Actions (Unit & Price-List Aware)
@@ -718,7 +713,9 @@ export const PosCheckoutPage: React.FC = () => {
     setPaymentReference('');
     setConfirmedByCashier(true);
     setSelectedCustomerId(null);
+    setSelectedCustomerObj(null);
     setSelectedPriceListId(null);
+    setSelectedPriceListObj(null);
     setPreviewState(null);
     setIsApprovalModalOpen(false);
     setApprovalError(null);
@@ -1047,7 +1044,6 @@ export const PosCheckoutPage: React.FC = () => {
   const belowCostWarning = Boolean(syncedPreview?.below_cost_warning);
   const blockedBelowCost = Boolean(syncedPreview?.blocked_below_cost);
 
-  const selectedPriceListObj = activePriceLists.find((pl) => pl.id === selectedPriceListId) ?? null;
   const activeLineListName =
     displayCartLines.find((l) => Boolean(l.priceListName))?.priceListName ??
     selectedPriceListObj?.name ??
@@ -2130,7 +2126,7 @@ export const PosCheckoutPage: React.FC = () => {
               )}
             </div>
 
-            {priceListsEnabled && canManagePriceLists && activePriceLists.length > 0 && (
+            {priceListsEnabled && canManagePriceLists && isOnline && (
               <div>
                 <label
                   htmlFor="posPriceListSelect"
@@ -2138,22 +2134,36 @@ export const PosCheckoutPage: React.FC = () => {
                 >
                   {t('pos.priceListLabel')}
                 </label>
-                <select
+                <AsyncSearchableSelect<PriceList>
                   id="posPriceListSelect"
-                  value={selectedPriceListId ?? ''}
-                  onChange={(e) => {
-                    const next = e.target.value ? parseInt(e.target.value, 10) : null;
+                  ariaLabel={t('pos.priceListLabel')}
+                  value={selectedPriceListId ? String(selectedPriceListId) : ''}
+                  onChange={(val, picked) => {
+                    const next = val ? parseInt(val, 10) : null;
                     setSelectedPriceListId(next);
+                    setSelectedPriceListObj(picked);
                   }}
-                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none"
-                >
-                  <option value="">{t('pos.priceListAuto')}</option>
-                  {activePriceLists.map((pl) => (
-                    <option key={pl.public_id} value={pl.id}>
-                      {pl.name} ({pl.kind_display || pl.kind})
-                    </option>
-                  ))}
-                </select>
+                  fetchPage={async ({ page: p, pageSize, search }) => {
+                    const res = await getPriceLists({
+                      page: p,
+                      page_size: pageSize,
+                      search: search || undefined,
+                    });
+                    return {
+                      ...res,
+                      results: res.results.filter((pl) => pl.is_active),
+                    };
+                  }}
+                  queryKeyPrefix={['price-lists', 'async-select']}
+                  getOptionValue={(pl) => String(pl.id)}
+                  getOptionLabel={(pl) => pl.name}
+                  getOptionSublabel={(pl) => pl.kind_display || pl.kind}
+                  selectedLabelFallback={selectedPriceListObj?.name}
+                  allowClear
+                  placeholder={t('pos.priceListAuto')}
+                  clearLabel={t('pos.priceListAuto')}
+                  searchPlaceholder="Search price lists..."
+                />
               </div>
             )}
 
@@ -2303,29 +2313,59 @@ export const PosCheckoutPage: React.FC = () => {
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
                   Customer {paymentMethod === 'CREDIT' || creditDebtDec.gt(0) ? '*' : '(Optional)'}
                 </label>
-                <select
-                  value={selectedCustomerId || ''}
-                  onChange={(e) => {
-                    const nextId = e.target.value ? parseInt(e.target.value, 10) : null;
-                    setSelectedCustomerId(nextId);
-                    if (nextId) {
-                      const matched = customers.find((c) => c.id === nextId);
-                      setCustomerPhone(matched?.phone || '');
-                    } else {
-                      setCustomerPhone('');
+                {isOnline ? (
+                  <AsyncSearchableSelect<Customer>
+                    ariaLabel="Select Customer"
+                    value={selectedCustomerId ? String(selectedCustomerId) : ''}
+                    onChange={(val, picked) => {
+                      const nextId = val ? parseInt(val, 10) : null;
+                      setSelectedCustomerId(nextId);
+                      setSelectedCustomerObj(picked);
+                      setCustomerPhone(picked?.phone || '');
+                    }}
+                    fetchPage={({ page: p, pageSize, search }) =>
+                      fetchCustomersPage({
+                        page: p,
+                        page_size: pageSize,
+                        search: search || undefined,
+                      })
                     }
-                  }}
-                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 py-2 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600 bg-white"
-                >
-                  <option value="">-- Select Customer / Pay Later Client --</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.phone || 'No phone'})
-                      {c.price_list_name ? ` [${c.price_list_name}]` : ''}
-                      {' '}- Debt: {formatLKR(c.total_credit_balance)}
-                    </option>
-                  ))}
-                </select>
+                    queryKeyPrefix={['customers', 'async-select']}
+                    getOptionValue={(c) => String(c.id)}
+                    getOptionLabel={(c) => c.name}
+                    getOptionSublabel={(c) =>
+                      `${c.phone || 'No phone'}${
+                        c.price_list_name ? ` • ${c.price_list_name}` : ''
+                      } • Debt: ${formatLKR(c.total_credit_balance)}`
+                    }
+                    selectedLabelFallback={selectedCustomer?.name}
+                    allowClear
+                    placeholder="-- Select Customer / Pay Later Client --"
+                    clearLabel="-- Walk-in / No Customer --"
+                    searchPlaceholder="Search customers by name or phone..."
+                  />
+                ) : (
+                  <select
+                    value={selectedCustomerId || ''}
+                    onChange={(e) => {
+                      const nextId = e.target.value ? parseInt(e.target.value, 10) : null;
+                      setSelectedCustomerId(nextId);
+                      const matched = nextId ? customers.find((c) => c.id === nextId) ?? null : null;
+                      setSelectedCustomerObj(matched);
+                      setCustomerPhone(matched?.phone || '');
+                    }}
+                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 py-2 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600 bg-white"
+                  >
+                    <option value="">-- Select Customer / Pay Later Client --</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} ({c.phone || 'No phone'})
+                        {c.price_list_name ? ` [${c.price_list_name}]` : ''}
+                        {' '}- Debt: {formatLKR(c.total_credit_balance)}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
 

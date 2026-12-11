@@ -2,6 +2,7 @@ import { apiClient } from './client';
 import type {
   InvoiceResponse,
   OfflineCatalogResponse,
+  OfflineCreditAction,
   OfflineSyncBatchResponse,
   OfflineSyncBillPayload,
   PaginatedResponse,
@@ -21,10 +22,24 @@ export async function registerPosDevice(
 }
 
 export async function getPosDevices(): Promise<PaginatedResponse<PosDevice>> {
-  const response = await apiClient.get<PaginatedResponse<PosDevice>>('/core/pos-devices/', {
-    params: { page_size: 100 },
+  const firstPage = await apiClient.get<PaginatedResponse<PosDevice>>('/core/pos-devices/', {
+    params: { page: 1, page_size: 50 },
   });
-  return response.data;
+  const aggregated = [...firstPage.data.results];
+  let nextUrl = firstPage.data.next;
+  let page = 2;
+  while (nextUrl && page <= 10) {
+    const nextPage = await apiClient.get<PaginatedResponse<PosDevice>>('/core/pos-devices/', {
+      params: { page, page_size: 50 },
+    });
+    aggregated.push(...nextPage.data.results);
+    nextUrl = nextPage.data.next;
+    page += 1;
+  }
+  return {
+    ...firstPage.data,
+    results: aggregated,
+  };
 }
 
 export async function revokePosDevice(publicId: string, reason?: string): Promise<PosDevice> {
@@ -62,13 +77,20 @@ export async function getOfflineReviewQueue(params: {
   return response.data;
 }
 
+export interface ResolveOfflineInvoicePayload {
+  notes: string;
+  action?: Exclude<OfflineCreditAction, ''>;
+}
+
 export async function resolveOfflineInvoice(
   publicId: string,
-  notes: string
+  payload: ResolveOfflineInvoicePayload | string
 ): Promise<InvoiceResponse> {
+  const body: ResolveOfflineInvoicePayload =
+    typeof payload === 'string' ? { notes: payload } : payload;
   const response = await apiClient.post<InvoiceResponse>(
     `/sales/offline-sync/${publicId}/resolve/`,
-    { notes }
+    body
   );
   return response.data;
 }

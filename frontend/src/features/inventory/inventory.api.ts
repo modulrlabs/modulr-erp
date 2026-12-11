@@ -10,6 +10,7 @@ import type {
 export interface ProductBatchQueryParams {
   page?: number;
   page_size?: number;
+  search?: string;
   product?: string; // product public_id UUID
   has_stock?: boolean;
   expiring_within_days?: number;
@@ -28,6 +29,7 @@ export async function getProductBatches(
   const cleanParams: Record<string, string | number | boolean> = {};
   if (params.page) cleanParams.page = params.page;
   if (params.page_size) cleanParams.page_size = params.page_size;
+  if (params.search?.trim()) cleanParams.search = params.search.trim();
   if (params.product) cleanParams.product = params.product;
   if (params.has_stock !== undefined) cleanParams.has_stock = params.has_stock;
   if (params.expiring_within_days !== undefined) {

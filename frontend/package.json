@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "i18n:check": "node scripts/check-i18n.mjs",
+    "check:bank-details": "node --test tests/integrity.test.mjs",
+    "test": "node --test tests/integrity.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

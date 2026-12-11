@@ -136,10 +136,12 @@ class SalesAndProfitReportsTests(APITestCase):
         )
         self.client.force_authenticate(user=self.owner)
         ret_res = self.client.post(
-            f"/api/sales/invoices/{inv2['public_id']}/return/",
+            '/api/sales/returns/',
             data={
+                'invoice': inv2['id'],
+                'refund_method': 'CASH',
                 'reason': 'Damaged pack',
-                'items': [{'product_id': self.sugar.id, 'quantity': '1.000'}],
+                'items': [{'invoice_item_id': inv2['items'][0]['id'], 'return_qty': '1.000', 'condition': 'RESTOCK'}],
             },
             format='json',
         )
@@ -204,10 +206,12 @@ class SalesAndProfitReportsTests(APITestCase):
         )
         self.client.force_authenticate(user=self.owner)
         self.client.post(
-            f"/api/sales/invoices/{inv2['public_id']}/return/",
+            '/api/sales/returns/',
             data={
+                'invoice': inv2['id'],
+                'refund_method': 'CASH',
                 'reason': 'Return 1 unit',
-                'items': [{'product_id': self.sugar.id, 'quantity': '1.000'}],
+                'items': [{'invoice_item_id': inv2['items'][0]['id'], 'return_qty': '1.000', 'condition': 'RESTOCK'}],
             },
             format='json',
         )

@@ -96,6 +96,7 @@ export interface ShopProfile {
   whatsapp_supplier_alerts_enabled?: boolean;
   offline_mode_enabled?: boolean;
   allow_offline_credit_sales?: boolean;
+  lock_device_after_broken_chain?: number;
   multi_unit_enabled?: boolean;
   price_lists_enabled?: boolean;
   qr_payments_enabled?: boolean;
@@ -129,6 +130,7 @@ export interface ShopSettings {
   whatsapp_supplier_alerts_enabled?: boolean;
   offline_mode_enabled?: boolean;
   allow_offline_credit_sales?: boolean;
+  lock_device_after_broken_chain?: number;
   multi_unit_enabled?: boolean;
   price_lists_enabled?: boolean;
   qr_payments_enabled?: boolean;
@@ -361,6 +363,12 @@ export type SyncReviewStatus =
   | 'STOCK_CONFLICT'
   | 'RESOLVED';
 
+export type OfflineCreditAction =
+  | ''
+  | 'APPROVE_AND_POST_CREDIT'
+  | 'RECLASSIFY_AS_CASH'
+  | 'REJECT_FOR_MANUAL_HANDLING';
+
 export interface InvoiceResponse {
   id: number;
   public_id: string;
@@ -411,7 +419,10 @@ export interface InvoiceResponse {
   sync_review_status?: SyncReviewStatus;
   sync_review_status_display?: string;
   sync_flags?: string[];
+  resolved_flags?: string[];
   sync_flag_details?: string;
+  offline_credit_posted?: boolean;
+  offline_credit_action?: OfflineCreditAction;
   sync_resolved_by_name?: string | null;
   sync_resolved_at?: string | null;
   sync_resolution_notes?: string;
@@ -439,6 +450,7 @@ export interface PosDevice {
   last_seen_at: string;
   last_sequence_number: number;
   last_bill_hash: string;
+  broken_chain_count?: number;
   created_at: string;
   server_time?: string;
 }
@@ -518,6 +530,8 @@ export interface Stage9SalesReturnPayload {
   original_invoice: string;
   refund_method: ReturnMethod;
   qr_reference?: string;
+  payment_reference?: string;
+  qr_provider?: QrProvider | '';
   reason?: string;
   items: {
     invoice_item_id: number;
@@ -1442,8 +1456,16 @@ export interface SubscriptionPlanItem {
 
 export interface BillingPlansConfigResponse {
   plans: SubscriptionPlanItem[];
-  bank_details: BankTransferDetails;
+  configured?: boolean;
+  bank_details: BankTransferDetails | null;
   payhere_enabled: boolean;
+}
+
+export interface BankDetailsStatusResponse {
+  configured: boolean;
+  bank_details: BankTransferDetails | null;
+  whatsapp_intl: string;
+  whatsapp_display: string;
 }
 
 export interface BillingQuoteResponse {

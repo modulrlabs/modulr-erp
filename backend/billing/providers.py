@@ -39,17 +39,58 @@ class WebhookVerificationResult:
     message: str = ''
 
 
+PLACEHOLDER_ACCOUNT_NUMBERS = frozenset({
+    '',
+    '8001234567',
+    '1000-XXXX-XXXX',
+})
+
+
 def get_bank_transfer_details() -> dict[str, str]:
     """
     Reads configured settlement bank account and billing WhatsApp support info from settings.
     """
     return {
-        'bank_name': getattr(settings, 'BILLING_BANK_NAME', 'Commercial Bank of Ceylon PLC'),
-        'branch': getattr(settings, 'BILLING_BANK_BRANCH', 'Colombo Head Office'),
-        'account_name': getattr(settings, 'BILLING_BANK_ACCOUNT_NAME', 'Modulrlabs (Pvt) Ltd'),
-        'account_number': getattr(settings, 'BILLING_BANK_ACCOUNT_NUMBER', '8001234567'),
-        'whatsapp_intl': getattr(settings, 'BILLING_WHATSAPP_INTL', '94742084292'),
-        'whatsapp_display': getattr(settings, 'BILLING_WHATSAPP_DISPLAY', '074 208 4292'),
+        'bank_name': (getattr(settings, 'BILLING_BANK_NAME', '') or '').strip(),
+        'branch': (getattr(settings, 'BILLING_BANK_BRANCH', '') or '').strip(),
+        'account_name': (getattr(settings, 'BILLING_BANK_ACCOUNT_NAME', '') or '').strip(),
+        'account_number': (getattr(settings, 'BILLING_BANK_ACCOUNT_NUMBER', '') or '').strip(),
+        'whatsapp_intl': (getattr(settings, 'BILLING_WHATSAPP_INTL', '') or '').strip(),
+        'whatsapp_display': (getattr(settings, 'BILLING_WHATSAPP_DISPLAY', '') or '').strip(),
+    }
+
+
+def is_bank_details_configured(details: dict[str, str] | None = None) -> bool:
+    """
+    Returns True only when bank settlement fields are populated with non-placeholder values.
+    """
+    info = details or get_bank_transfer_details()
+    bank_name = (info.get('bank_name') or '').strip()
+    branch = (info.get('branch') or '').strip()
+    account_name = (info.get('account_name') or '').strip()
+    account_number = (info.get('account_number') or '').strip()
+
+    if not all((bank_name, branch, account_name, account_number)):
+        return False
+    if account_number in PLACEHOLDER_ACCOUNT_NUMBERS or 'xxxx' in account_number.lower():
+        return False
+    if 'placeholder' in bank_name.lower() or 'placeholder' in account_name.lower():
+        return False
+    return True
+
+
+def get_bank_transfer_public_payload() -> dict[str, object]:
+    """
+    Returns `{configured: bool, bank_details: ...}` for public & checkout bank info endpoints.
+    Never returns unconfigured/placeholder account numbers when `configured` is False.
+    """
+    details = get_bank_transfer_details()
+    configured = is_bank_details_configured(details)
+    return {
+        'configured': configured,
+        'bank_details': details if configured else None,
+        'whatsapp_intl': details['whatsapp_intl'],
+        'whatsapp_display': details['whatsapp_display'],
     }
 
 

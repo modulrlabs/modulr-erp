@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   createOwnerPayment,
+  getBankDetails,
   getBillingPlans,
   getBillingQuote,
 } from '../../api/billing';
@@ -67,6 +68,12 @@ export const BillingUpgradePanel: React.FC<BillingUpgradePanelProps> = ({
     queryFn: getBillingPlans,
   });
 
+  const bankDetailsQuery = useQuery({
+    queryKey: ['public', 'bank-details'],
+    queryFn: getBankDetails,
+    staleTime: 60_000,
+  });
+
   const paidPlans = useMemo(
     () => (plansQuery.data?.plans ?? []).filter((p) => !p.is_trial && p.is_active),
     [plansQuery.data?.plans]
@@ -102,7 +109,15 @@ export const BillingUpgradePanel: React.FC<BillingUpgradePanelProps> = ({
     ? extractFriendlyApiError(quoteQuery.error, 'Invalid or unavailable promo code.')
     : null;
 
-  const bankDetails = plansQuery.data?.bank_details;
+  const bankStatus = bankDetailsQuery.data;
+  const isBankConfigured = Boolean(
+    bankStatus ? bankStatus.configured && bankStatus.bank_details : plansQuery.data?.configured && plansQuery.data?.bank_details
+  );
+  const bankDetails = isBankConfigured
+    ? (bankStatus?.bank_details ?? plansQuery.data?.bank_details ?? null)
+    : null;
+  const whatsappDisplay =
+    bankStatus?.whatsapp_display || plansQuery.data?.bank_details?.whatsapp_display || '';
   const payHereEnabled = Boolean(plansQuery.data?.payhere_enabled);
 
   const copyText = async (key: string, value: string) => {
@@ -236,7 +251,11 @@ export const BillingUpgradePanel: React.FC<BillingUpgradePanelProps> = ({
               className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-emerald-700"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>Send Slip on WhatsApp ({bankDetails?.whatsapp_display ?? '074 208 4292'})</span>
+              <span>
+                {whatsappDisplay
+                  ? `Send Slip on WhatsApp (${whatsappDisplay})`
+                  : 'Send Slip on WhatsApp'}
+              </span>
             </a>
           )}
           <button
@@ -364,7 +383,7 @@ export const BillingUpgradePanel: React.FC<BillingUpgradePanelProps> = ({
       </div>
 
       {/* Bank Transfer Account Box & Totals */}
-      {bankDetails && (
+      {bankDetails ? (
         <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-indigo-900 inline-flex items-center gap-1.5">
@@ -420,6 +439,23 @@ export const BillingUpgradePanel: React.FC<BillingUpgradePanelProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-amber-950 inline-flex items-center gap-1.5">
+              <Building2 className="h-4 w-4 text-amber-700" />
+              Contact us to complete payment
+            </span>
+            <span className="text-sm font-extrabold text-amber-900">
+              Total Due: {formatLKR(displayedTotal)}
+            </span>
+          </div>
+          <p className="text-[11px] text-amber-900">
+            Settlement bank transfer details are not yet configured for direct display. Submit your
+            request below or contact support
+            {whatsappDisplay ? ` via WhatsApp (${whatsappDisplay})` : ''} to complete payment.
+          </p>
         </div>
       )}
 

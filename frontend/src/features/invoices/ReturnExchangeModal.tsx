@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import Decimal from 'decimal.js';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -36,6 +37,7 @@ import { useAuthStore } from '../../stores/authStore';
 import type {
   InvoiceResponse,
   Product,
+  QrProvider,
   ReturnItemCondition,
   ReturnMethod,
   SalesReturnResponse,
@@ -84,6 +86,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
   initialCreditNote = null,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const shop = useAuthStore((s) => s.shop);
   const queryClient = useQueryClient();
@@ -121,6 +124,8 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
   const [isSearchingExchange, setIsSearchingExchange] = useState(false);
   const [exchangeCart, setExchangeCart] = useState<ExchangeCartLine[]>([]);
   const [exchangePayMethod, setExchangePayMethod] = useState<'CASH' | 'CARD' | 'QR'>('CASH');
+  const [exchangeQrProvider, setExchangeQrProvider] = useState<QrProvider>('LANKAQR');
+  const [exchangeQrReference, setExchangeQrReference] = useState('');
 
   useEffect(() => {
     if (refundMethod !== 'EXCHANGE' || !exchangeSearch.trim()) {
@@ -223,6 +228,7 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['reports'] });
       queryClient.invalidateQueries({ queryKey: ['sales-returns'] });
+      queryClient.invalidateQueries({ queryKey: ['qr-reuse-alerts'] });
       setFormError(null);
       setCompletedReturn(created);
     },
@@ -340,6 +346,17 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
       }
     }
 
+    const collectExchangeQr =
+      refundMethod === 'EXCHANGE' && netExchangeDiff.gt(0) && exchangePayMethod === 'QR';
+    if (
+      collectExchangeQr &&
+      (shop?.require_qr_reference ?? true) &&
+      !exchangeQrReference.trim()
+    ) {
+      setFormError(t('pos.qrRefRequiredError'));
+      return;
+    }
+
     const payload: Stage9SalesReturnPayload = {
       original_invoice: invoice.public_id,
       refund_method: refundMethod,
@@ -358,6 +375,12 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
         ? {
             exchange_items: exchangeItemsPayload,
             exchange_payment_method: exchangePayMethod,
+            ...(collectExchangeQr
+              ? {
+                  payment_reference: exchangeQrReference.trim(),
+                  qr_provider: exchangeQrProvider,
+                }
+              : {}),
           }
         : {}),
     };
@@ -826,22 +849,71 @@ export const ReturnExchangeModal: React.FC<ReturnExchangeModalProps> = ({
                 </div>
 
                 {netExchangeDiff.gt(0) && (
-                  <div className="pt-2 flex items-center gap-2">
-                    <span className="text-[11px] font-semibold text-slate-600">Collect via:</span>
-                    {(['CASH', 'CARD', 'QR'] as const).map((pm) => (
-                      <button
-                        key={pm}
-                        type="button"
-                        onClick={() => setExchangePayMethod(pm)}
-                        className={`min-h-[44px] px-3 rounded-lg border text-[11px] font-bold cursor-pointer ${
-                          exchangePayMethod === pm
-                            ? 'bg-indigo-600 border-indigo-600 text-white'
-                            : 'bg-slate-50 border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {pm}
-                      </button>
-                    ))}
+                  <div className="space-y-2.5 pt-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-slate-600">Collect via:</span>
+                      {(['CASH', 'CARD', 'QR'] as const)
+                        .filter((pm) => pm !== 'QR' || (shop?.qr_payments_enabled ?? true))
+                        .map((pm) => (
+                          <button
+                            key={pm}
+                            type="button"
+                            onClick={() => setExchangePayMethod(pm)}
+                            className={`min-h-[44px] px-3 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                              exchangePayMethod === pm
+                                ? 'bg-indigo-600 border-indigo-600 text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {pm}
+                          </button>
+                        ))}
+                    </div>
+
+                    {exchangePayMethod === 'QR' && (
+                      <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { value: 'LANKAQR', label: 'LankaQR' },
+                              { value: 'BANK_APP', label: 'Bank App' },
+                              { value: 'WALLET', label: 'Wallet' },
+                              { value: 'OTHER', label: 'Other' },
+                            ] as { value: QrProvider; label: string }[]
+                          ).map((prov) => (
+                            <button
+                              key={prov.value}
+                              type="button"
+                              onClick={() => setExchangeQrProvider(prov.value)}
+                              className={`min-h-[36px] px-2.5 rounded-md border text-[11px] font-bold cursor-pointer ${
+                                exchangeQrProvider === prov.value
+                                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                                  : 'bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {prov.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                            {t('pos.qrReferenceLabel')}
+                            {(shop?.require_qr_reference ?? true) ? ' *' : ''}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={40}
+                            value={exchangeQrReference}
+                            onChange={(e) => setExchangeQrReference(e.target.value)}
+                            placeholder={t('pos.qrReferencePlaceholder')}
+                            className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-600 focus:outline-none"
+                          />
+                        </div>
+                        <p className="text-[11px] font-medium text-indigo-900">
+                          {t('pos.qrNotice')}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

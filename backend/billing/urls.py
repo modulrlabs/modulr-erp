@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    BankDetailsView,
     BillingPlansView,
     BillingQuoteView,
     OwnerInvoiceDetailView,
@@ -19,6 +20,7 @@ from .views import (
 
 urlpatterns = [
     path('plans/', BillingPlansView.as_view(), name='billing-plans'),
+    path('bank-details/', BankDetailsView.as_view(), name='billing-bank-details'),
     path('quote/', BillingQuoteView.as_view(), name='billing-quote'),
     path('payments/', OwnerPaymentListCreateView.as_view(), name='billing-payment-list'),
     path('payments/<uuid:public_id>/', OwnerPaymentDetailView.as_view(), name='billing-payment-detail'),

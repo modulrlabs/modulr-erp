@@ -10,9 +10,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { getProducts } from '../../api/inventory';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { Can } from '../../components/Can';
 import { formatQuantityFixed, parseQuantity } from '../../lib/money';
-import type { StockAdjustmentType } from '../../types/erp';
+import type { Product, StockAdjustmentType } from '../../types/erp';
 import { getStockAdjustments } from './inventory.api';
 import { NewAdjustmentModal } from './NewAdjustmentModal';
 
@@ -37,11 +38,6 @@ export const AdjustmentsTab: React.FC<{ onAdjusted?: () => void }> = ({ onAdjust
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const productsQuery = useQuery({
-    queryKey: ['products', { page_size: 100 }],
-    queryFn: () => getProducts({ page_size: 100 }),
-  });
-
   const adjustmentsQuery = useQuery({
     queryKey: ['stock-adjustments', { page, productUuid, adjustmentType }],
     queryFn: () =>
@@ -52,7 +48,6 @@ export const AdjustmentsTab: React.FC<{ onAdjusted?: () => void }> = ({ onAdjust
       }),
   });
 
-  const products = productsQuery.data?.results ?? [];
   const adjustments = adjustmentsQuery.data?.results ?? [];
   const totalCount = adjustmentsQuery.data?.count ?? 0;
   const hasNext = Boolean(adjustmentsQuery.data?.next);
@@ -69,23 +64,28 @@ export const AdjustmentsTab: React.FC<{ onAdjusted?: () => void }> = ({ onAdjust
 
       {/* Filter & Action Toolbar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm flex flex-col lg:flex-row gap-3">
-        <div className="flex-1">
-          <select
-            aria-label="Filter adjustments by product"
+        <div className="flex-1 min-w-0">
+          <AsyncSearchableSelect<Product>
+            ariaLabel="Filter adjustments by product"
             value={productUuid}
-            onChange={(e) => {
-              setProductUuid(e.target.value);
+            onChange={(nextUuid) => {
+              setProductUuid(nextUuid);
               setPage(1);
             }}
-            className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm text-slate-700 bg-white focus:border-indigo-600 focus:outline-none"
-          >
-            <option value="">All Products</option>
-            {products.map((p) => (
-              <option key={p.public_id} value={p.public_id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            fetchPage={({ page: p, pageSize, search }) =>
+              getProducts({ page: p, page_size: pageSize, search: search || undefined })
+            }
+            queryKeyPrefix={['products', 'async-select']}
+            getOptionValue={(p) => p.public_id}
+            getOptionLabel={(p) => p.name}
+            getOptionSublabel={(p) =>
+              `Stock: ${formatQuantityFixed(p.stock_quantity)} ${p.unit_of_measure || 'pcs'}`
+            }
+            allowClear
+            placeholder="All Products"
+            clearLabel="All Products"
+            searchPlaceholder="Search products by name, SKU, barcode..."
+          />
         </div>
 
         <div className="sm:w-56">

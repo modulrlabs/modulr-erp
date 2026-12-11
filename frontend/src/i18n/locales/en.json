@@ -176,7 +176,8 @@
     "managerApprovalTitle": "Owner / Manager Approval",
     "approverUsername": "Approver Username",
     "approverPinOrPass": "Approval PIN or Password",
-    "approveAndCharge": "Authorize & Complete Sale"
+    "approveAndCharge": "Authorize & Complete Sale",
+    "qrRefRequiredError": "Please enter a QR / bank transfer reference code before completing QR payment."
   },
   "inventory": {
     "title": "Inventory & Stock",
@@ -254,7 +255,23 @@
     "tabQrAlerts": "QR Reference Alerts",
     "qrAlertsTitle": "Flagged QR Reference Reuse (48h)",
     "qrAlertsDesc": "Invoices where the same QR reference ID appeared more than once within 48 hours.",
-    "qrMarkResolved": "Mark Reviewed"
+    "qrMarkResolved": "Mark Reviewed",
+    "offlineResolve": {
+      "creditHeldBadge": "Credit Held (Not Posted)",
+      "openModalBtn": "Reconcile / Resolve",
+      "actionLabel": "Offline Credit Reconciliation Action",
+      "actionApproveTitle": "Approve & Post Credit to Customer Ledger",
+      "actionApproveDesc": "Adds the unpaid credit balance to the linked customer's account ledger.",
+      "actionReclassifyTitle": "Reclassify Credit as Cash Received",
+      "actionReclassifyDesc": "Converts the held credit balance into settled cash (no customer ledger debt added).",
+      "actionRejectTitle": "Reject Credit for Manual Handling",
+      "actionRejectDesc": "Marks reviewed while leaving customer credit unposted for manual Owner follow-up.",
+      "notesLabel": "Reconciliation Notes",
+      "notesPlaceholder": "Explain physical cash/stock count or owner decision...",
+      "actionRequiredError": "Please select an action for the held offline credit entry.",
+      "notesRequiredError": "Please enter reconciliation notes for the audit trail.",
+      "confirmBtn": "Confirm Resolution"
+    }
   },
   "reports": {
     "title": "Sales & Profit Reports",
@@ -297,6 +314,9 @@
     "reopenWizardBtn": "Launch Setup Wizard",
     "languageTitle": "My Display Language",
     "languageDesc": "Change menus, buttons, and help tips between English, සිංහල, and தமிழ்.",
+    "lockBrokenChainLabel": "Auto-Lock POS Terminal After Broken Chain Events",
+    "lockBrokenChainHelp": "Automatically deactivates an offline POS device and logs an audit alert if hash-chain verification fails this many times (default: 2).",
+    "brokenChainEventsBadge": "Broken Chain Events: {{count}}",
     "sellingOptions": {
       "title": "Selling & Pricing Options",
       "subtitle": "Configure alternate pack units, price books, QR digital payments, and below-cost protection.",
