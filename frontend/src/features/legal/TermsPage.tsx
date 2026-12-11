@@ -2,8 +2,9 @@
  * by a qualified Sri Lankan attorney-at-law prior to commercial SaaS launch. */
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, FileText, Scale, ShieldCheck } from 'lucide-react';
-import { MODULR_WHATSAPP_DISPLAY } from '../../lib/pricing';
+import { getBankDetails } from '../../api/billing';
 
 interface LegalSection {
   titleEn: string;
@@ -14,7 +15,11 @@ interface LegalSection {
 
 // TODO: legal review — Verify refund eligibility, governing law jurisdiction (Colombo),
 // and commercial SLA / liability caps with legal counsel before production rollout.
-const TERMS_SECTIONS: LegalSection[] = [
+function buildTermsSections(whatsappDisplay?: string | null): LegalSection[] {
+  const supportLabel = whatsappDisplay?.trim()
+    ? `WhatsApp Support: ${whatsappDisplay.trim()}`
+    : 'Contact Modulrlabs Support via your in-app dashboard';
+  return [
   {
     titleEn: '1. Service Description (Modulr ERP / BiznezzERP)',
     titleSi: '1. සේවා විස්තරය (Modulr ERP / BiznezzERP)',
@@ -58,15 +63,21 @@ const TERMS_SECTIONS: LegalSection[] = [
   {
     titleEn: '6. Governing Law & Contact Address',
     titleSi: '6. නීතිමය බලපෑම සහ සම්බන්ධ කර ගැනීමේ ලිපිනය',
-    bodyEn:
-      `These Terms are governed by the laws of the Democratic Socialist Republic of Sri Lanka (TODO: legal review — confirm Arbitration/Colombo High Court venue clause). Contact Modulrlabs at: No. [TODO: legal review — Registered Office Address, Colombo, Sri Lanka] | Email: legal@modulrlabs.example (TODO: legal review) | WhatsApp Support: ${MODULR_WHATSAPP_DISPLAY}.`,
-    bodySi:
-      `මෙම කොන්දේසි ශ්‍රී ලංකා ප්‍රජාතාන්ත්‍රික සමාජවාදී ජනරජයේ නීති මගින් පාලනය වේ (TODO: legal review). Modulrlabs සම්බන්ධ කර ගැනීමට: ලිපිනය: [TODO: legal review — ලියාපදිංචි කාර්යාල ලිපිනය, කොළඹ] | WhatsApp සහාය: ${MODULR_WHATSAPP_DISPLAY}.`,
+    bodyEn: `These Terms are governed by the laws of the Democratic Socialist Republic of Sri Lanka (TODO: legal review — confirm Arbitration/Colombo High Court venue clause). Contact Modulrlabs at: No. [TODO: legal review — Registered Office Address, Colombo, Sri Lanka] | Email: legal@modulrlabs.example (TODO: legal review) | ${supportLabel}.`,
+    bodySi: `මෙම කොන්දේසි ශ්‍රී ලංකා ප්‍රජාතාන්ත්‍රික සමාජවාදී ජනරජයේ නීති මගින් පාලනය වේ (TODO: legal review). Modulrlabs සම්බන්ධ කර ගැනීමට: ලිපිනය: [TODO: legal review — ලියාපදිංචි කාර්යාල ලිපිනය, කොළඹ] | ${supportLabel}.`,
   },
 ];
+}
 
 export const TermsPage: React.FC = () => {
   const [lang, setLang] = useState<'BOTH' | 'EN' | 'SI'>('BOTH');
+  const { data: bankStatus } = useQuery({
+    queryKey: ['public', 'bank-details'],
+    queryFn: getBankDetails,
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const sections = buildTermsSections(bankStatus?.whatsapp_display);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -129,7 +140,7 @@ export const TermsPage: React.FC = () => {
         </div>
 
         <div className="space-y-4">
-          {TERMS_SECTIONS.map((sec) => (
+          {sections.map((sec) => (
             <section
               key={sec.titleEn}
               className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-3"

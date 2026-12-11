@@ -1,11 +1,9 @@
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from core.audit import log_audit_event
 from core.mixins import validate_tenant_fk
 from core.rbac import get_request_permissions
 
@@ -15,7 +13,6 @@ from .models import (
     ProductBatch,
     ProductUnit,
     StockAdjustment,
-    StockMovement,
     UnitOfMeasure,
     is_base_unit_integer_only,
 )
@@ -286,6 +283,7 @@ class ProductSerializer(serializers.ModelSerializer):
         read_only_fields = (
             'id',
             'public_id',
+            'stock_quantity',
             'is_low_stock',
             'needs_label_reprint',
             'is_sample',
@@ -569,95 +567,17 @@ class StockAdjustmentCreateSerializer(serializers.Serializer):
         return attrs
 
     def create(self, validated_data):
+        from .services import apply_stock_adjustment
+
         request = self.context['request']
         user = request.user
-        shop = user.shop
-        product = validated_data['product']
-        batch = validated_data.get('batch')
-        adj_type = validated_data['adjustment_type']
-        qty_change = validated_data['quantity_change']
-        reason = validated_data['reason']
-
-        with transaction.atomic():
-            locked_product = Product.objects.select_for_update().filter(
-                id=product.id,
-                shop=shop,
-                is_deleted=False,
-            ).first()
-            if not locked_product:
-                raise serializers.ValidationError({'product': 'Product not found or unavailable.'})
-
-            old_stock = locked_product.stock_quantity
-            new_stock = old_stock + qty_change
-            if new_stock < Decimal('0.000'):
-                raise serializers.ValidationError({
-                    'quantity_change': (
-                        f'Insufficient stock for adjustment. '
-                        f'Available: {old_stock}, Requested change: {qty_change}.'
-                    )
-                })
-
-            locked_batch = None
-            if batch is not None:
-                locked_batch = ProductBatch.objects.select_for_update().filter(
-                    id=batch.id,
-                    shop=shop,
-                    product=locked_product,
-                ).first()
-                if not locked_batch:
-                    raise serializers.ValidationError({'batch': 'Batch not found for product.'})
-
-                new_batch_remaining = locked_batch.quantity_remaining + qty_change
-                if new_batch_remaining < Decimal('0.000'):
-                    raise serializers.ValidationError({
-                        'quantity_change': (
-                            f'Insufficient batch stock for adjustment. '
-                            f'Batch remaining: {locked_batch.quantity_remaining}, '
-                            f'Requested change: {qty_change}.'
-                        )
-                    })
-                locked_batch.quantity_remaining = new_batch_remaining
-                locked_batch.save(update_fields=['quantity_remaining', 'updated_at'])
-
-            locked_product.stock_quantity = new_stock
-            locked_product.save(update_fields=['stock_quantity', 'updated_at'])
-
-            adjustment = StockAdjustment.objects.create(
-                shop=shop,
-                product=locked_product,
-                batch=locked_batch,
-                adjustment_type=adj_type,
-                quantity_change=qty_change,
-                reason=reason,
-                adjusted_by=user,
-            )
-
-            StockMovement.objects.create(
-                shop=shop,
-                product=locked_product,
-                movement_type=StockMovement.MovementType.ADJUSTMENT,
-                quantity_change=qty_change,
-                balance_after=new_stock,
-                reference_type='StockAdjustment',
-                reference_id=str(adjustment.public_id),
-                notes=f'[{adj_type}] {reason[:200]}',
-                performed_by=user,
-            )
-
-            log_audit_event(
-                action='STOCK_ADJUSTED',
-                target_model='StockAdjustment',
-                target_id=str(adjustment.public_id),
-                shop=shop,
-                actor=user,
-                before_state={'stock_quantity': old_stock},
-                after_state={
-                    'stock_quantity': new_stock,
-                    'quantity_change': qty_change,
-                    'adjustment_type': adj_type,
-                    'reason': reason,
-                    'batch': locked_batch.batch_number if locked_batch else None,
-                },
-            )
-
-            return adjustment
+        adjustment, _ = apply_stock_adjustment(
+            shop=user.shop,
+            actor=user,
+            product=validated_data['product'],
+            qty_change=validated_data['quantity_change'],
+            adjustment_type=validated_data['adjustment_type'],
+            reason=validated_data['reason'],
+            batch=validated_data.get('batch'),
+        )
+        return adjustment

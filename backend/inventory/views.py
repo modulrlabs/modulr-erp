@@ -1,5 +1,3 @@
-import csv
-import io
 import uuid
 from decimal import Decimal, InvalidOperation
 
@@ -8,10 +6,10 @@ from django.db.models import Count, Prefetch, Q
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from core.audit import log_audit_event
+from core.filters import parse_uuid_query_param
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
 from core.permissions import HasActiveSubscription, HasPermission
 
@@ -28,13 +26,13 @@ from .models import (
 from .serializers import (
     CategorySerializer,
     ProductBatchSerializer,
-    ProductCSVUploadSerializer,
     ProductSerializer,
     ProductUnitSerializer,
     StockAdjustmentCreateSerializer,
     StockAdjustmentSerializer,
     UnitOfMeasureSerializer,
 )
+from .services import apply_stock_adjustment, assert_product_batch_integrity
 
 
 class UnitOfMeasureViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.ModelViewSet):
@@ -117,9 +115,15 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        category_id = self.request.query_params.get('category')
-        if category_id:
-            queryset = queryset.filter(category_id=category_id)
+        category_uuid = parse_uuid_query_param(
+            self.request.query_params.get('category'),
+            param_name='category',
+        )
+        if category_uuid is not None:
+            queryset = queryset.filter(
+                category__public_id=category_uuid,
+                category__shop=self.request.user.shop,
+            )
 
         shop = getattr(getattr(self.request, 'user', None), 'shop', None)
         multi_unit_on = False
@@ -209,27 +213,20 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
             )
 
         if old_stock != product.stock_quantity:
+            # Defense-in-depth: never leave a direct stock mutation bypassing StockAdjustment/FEFO.
             delta = product.stock_quantity - old_stock
-            StockMovement.objects.create(
-                shop=product.shop,
-                product=product,
-                movement_type=StockMovement.MovementType.ADJUSTMENT,
-                quantity_change=delta,
-                balance_after=product.stock_quantity,
-                reference_type='Product',
-                reference_id=str(product.public_id),
-                notes="Manual inventory adjustment",
-                performed_by=self.request.user,
-            )
-            log_audit_event(
-                action='PRODUCT_STOCK_CHANGED',
-                target_model='Product',
-                target_id=str(product.public_id),
+            product.stock_quantity = old_stock
+            product.save(update_fields=['stock_quantity', 'updated_at'])
+            _, updated_product = apply_stock_adjustment(
                 shop=product.shop,
                 actor=self.request.user,
-                before_state={'stock_quantity': old_stock},
-                after_state={'stock_quantity': product.stock_quantity},
+                product=product,
+                qty_change=delta,
+                adjustment_type=StockAdjustment.AdjustmentType.AUDIT_CORRECTION,
+                reason='Product update stock adjustment',
+                movement_notes='Manual inventory adjustment',
             )
+            serializer.instance = updated_product
 
     @action(detail=False, methods=['get'], url_path='by-barcode')
     def by_barcode(self, request):
@@ -317,32 +314,21 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        notes = str(request.data.get('notes', 'Manual stock adjustment'))[:255]
+        notes = str(request.data.get('notes', 'Manual stock adjustment')).strip()[:255] or 'Manual stock adjustment'
         with transaction.atomic():
             locked = Product.objects.select_for_update().get(id=product.id, shop=request.user.shop)
-            old_stock = locked.stock_quantity
-            if old_stock != new_stock:
-                locked.stock_quantity = new_stock
-                locked.save(update_fields=['stock_quantity', 'updated_at'])
-                StockMovement.objects.create(
-                    shop=request.user.shop,
-                    product=locked,
-                    movement_type=StockMovement.MovementType.ADJUSTMENT,
-                    quantity_change=new_stock - old_stock,
-                    balance_after=new_stock,
-                    reference_type='Product',
-                    reference_id=str(locked.public_id),
-                    notes=notes,
-                    performed_by=request.user,
-                )
-                log_audit_event(
-                    action='PRODUCT_STOCK_CHANGED',
-                    target_model='Product',
-                    target_id=str(locked.public_id),
+            delta = new_stock - locked.stock_quantity
+            if delta == Decimal('0.000'):
+                assert_product_batch_integrity(shop=request.user.shop, product=locked)
+            else:
+                _, locked = apply_stock_adjustment(
                     shop=request.user.shop,
                     actor=request.user,
-                    before_state={'stock_quantity': old_stock},
-                    after_state={'stock_quantity': new_stock},
+                    product=locked,
+                    qty_change=delta,
+                    adjustment_type=StockAdjustment.AdjustmentType.AUDIT_CORRECTION,
+                    reason=notes,
+                    movement_notes=notes,
                 )
 
         return Response(self.get_serializer(locked).data, status=status.HTTP_200_OK)
@@ -352,161 +338,26 @@ class ProductViewSet(SoftDeleteViewSetMixin, ShopScopedViewSetMixin, viewsets.Mo
         methods=['post'],
         url_path='upload-csv',
         permission_classes=[permissions.IsAuthenticated, HasPermission, HasActiveSubscription],
-        parser_classes=[MultiPartParser, FormParser]
     )
     def upload_csv(self, request):
         """
-        Bulk CSV inventory import endpoint:
-        POST /api/inventory/products/upload-csv/
-
-        Expected CSV columns:
-        name, barcode, category, cost_price, selling_price, stock_quantity, reorder_level
-
-        WHY transaction.atomic():
-        Bulk imports must be reliable and transactional. If a catastrophic format
-        error occurs halfway through, we can report clean feedback without leaving
-        partially imported inventory in an inconsistent state.
+        Retired legacy CSV upload endpoint (`POST /api/inventory/products/upload-csv/`).
+        Use the Stage 13 bulk import pipeline (`/api/inventory/import/validate/` & `/commit/`).
         """
-        shop = getattr(request.user, 'shop', None)
-        if not shop or not shop.is_active:
-            raise PermissionDenied("Active shop membership required.")
-
-        upload_serializer = ProductCSVUploadSerializer(data=request.data)
-        upload_serializer.is_valid(raise_exception=True)
-
-        csv_file = upload_serializer.validated_data['file']
-
-        try:
-            # Decode CSV content into text
-            decoded_file = csv_file.read().decode('utf-8-sig')
-            reader = csv.DictReader(io.StringIO(decoded_file))
-        except Exception as e:
-            return Response(
-                {"detail": f"Failed to parse CSV file: {str(e)}"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Normalize column header names to lowercase
-        if not reader.fieldnames:
-            return Response(
-                {"detail": "Uploaded CSV file is empty."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        created_count = 0
-        updated_count = 0
-        errors = []
-
-        with transaction.atomic():
-            for row_idx, row in enumerate(reader, start=2):  # start=2 considering header is row 1
-                row_cleaned = {k.strip().lower(): v.strip() for k, v in row.items() if k}
-
-                name = row_cleaned.get('name')
-                if not name:
-                    errors.append(f"Row {row_idx}: 'name' is required.")
-                    continue
-
-                barcode = row_cleaned.get('barcode') or None
-                category_name = row_cleaned.get('category')
-
-                # Parse prices and stock
-                try:
-                    selling_price = Decimal(row_cleaned.get('selling_price', '0.00'))
-                    cost_price = Decimal(row_cleaned.get('cost_price', '0.00'))
-                    stock_quantity = Decimal(row_cleaned.get('stock_quantity', '0.000'))
-                    reorder_level = Decimal(row_cleaned.get('reorder_level', '5.000'))
-                except (InvalidOperation, ValueError):
-                    errors.append(f"Row {row_idx} ({name}): Invalid numerical format in price or quantity.")
-                    continue
-
-                # Resolve or auto-create category within this shop
-                category_instance = None
-                if category_name:
-                    category_instance, _ = Category.objects.get_or_create(
-                        shop=shop,
-                        name=category_name,
-                        is_deleted=False,
-                    )
-
-                # Upsert Product: If barcode matches existing active product in this shop, update it
-                product = None
-                if barcode:
-                    product = Product.objects.filter(
-                        shop=shop,
-                        barcode=barcode,
-                        is_deleted=False,
-                    ).first()
-
-                if product:
-                    old_stock = product.stock_quantity
-                    old_selling_csv = product.selling_price
-                    product.name = name
-                    product.category = category_instance
-                    product.cost_price = cost_price
-                    product.selling_price = selling_price
-                    product.stock_quantity = stock_quantity
-                    product.reorder_level = reorder_level
-                    if old_selling_csv != selling_price:
-                        product.needs_label_reprint = True
-                    product.save()
-
-                    if old_stock != stock_quantity:
-                        StockMovement.objects.create(
-                            shop=shop,
-                            product=product,
-                            movement_type=StockMovement.MovementType.CSV_IMPORT,
-                            quantity_change=stock_quantity - old_stock,
-                            balance_after=stock_quantity,
-                            reference_type='Product',
-                            reference_id=str(product.public_id),
-                            notes="Stock updated via CSV import",
-                            performed_by=request.user,
-                        )
-                    updated_count += 1
-                else:
-                    # Create new product
-                    new_product = Product.objects.create(
-                        shop=shop,
-                        category=category_instance,
-                        name=name,
-                        barcode=barcode,
-                        cost_price=cost_price,
-                        selling_price=selling_price,
-                        stock_quantity=stock_quantity,
-                        reorder_level=reorder_level,
-                    )
-                    if new_product.stock_quantity > Decimal('0.000'):
-                        StockMovement.objects.create(
-                            shop=shop,
-                            product=new_product,
-                            movement_type=StockMovement.MovementType.CSV_IMPORT,
-                            quantity_change=new_product.stock_quantity,
-                            balance_after=new_product.stock_quantity,
-                            reference_type='Product',
-                            reference_id=str(new_product.public_id),
-                            notes="Initial stock from CSV import",
-                            performed_by=request.user,
-                        )
-                    created_count += 1
-
-        log_audit_event(
-            action='CSV_IMPORT',
-            target_model='Product',
-            shop=shop,
-            actor=request.user,
-            after_state={
-                'created_count': created_count,
-                'updated_count': updated_count,
-                'error_count': len(errors),
-            }
+        return Response(
+            {
+                'detail': (
+                    'Legacy CSV upload has been retired. Use the Stage 13 bulk import endpoints: '
+                    '/api/inventory/import/validate/ and /api/inventory/import/commit/.'
+                ),
+                'import_endpoints': {
+                    'template': '/api/inventory/import/template/',
+                    'validate': '/api/inventory/import/validate/',
+                    'commit': '/api/inventory/import/commit/',
+                },
+            },
+            status=status.HTTP_410_GONE,
         )
-
-        return Response({
-            "message": "CSV inventory processing completed.",
-            "created": created_count,
-            "updated": updated_count,
-            "errors": errors,
-        }, status=status.HTTP_200_OK if not errors else status.HTTP_207_MULTI_STATUS)
 
     @action(
         detail=True,

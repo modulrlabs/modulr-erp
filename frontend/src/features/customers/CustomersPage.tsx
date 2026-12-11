@@ -19,6 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { BulkImportModal } from '../../components/BulkImportModal';
 import { Can } from '../../components/Can';
 import { EmptyState } from '../../components/EmptyState';
@@ -29,7 +30,7 @@ import {
   openWhatsAppShare,
 } from '../../lib/whatsapp';
 import { useAuthStore } from '../../stores/authStore';
-import type { CreditPaymentMethod, Customer } from '../../types/erp';
+import type { CreditPaymentMethod, Customer, PriceList } from '../../types/erp';
 import { getPriceLists } from '../sales/priceLists.api';
 import {
   createCustomer,
@@ -100,13 +101,6 @@ export const CustomersPage: React.FC = () => {
         has_credit: hasCreditOnly ? true : undefined,
       }),
   });
-
-  const { data: priceListsData } = useQuery({
-    queryKey: ['price-lists', { page_size: 100 }],
-    queryFn: () => getPriceLists({ page_size: 100 }),
-    enabled: priceListsEnabled && canManagePriceLists,
-  });
-  const activePriceLists = (priceListsData?.results ?? []).filter((pl) => pl.is_active);
 
   const createMutation = useMutation({
     mutationFn: createCustomer,
@@ -736,18 +730,30 @@ export const CustomersPage: React.FC = () => {
                   <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
                     {t('customers.priceListLabel')}
                   </label>
-                  <select
+                  <AsyncSearchableSelect<PriceList>
+                    ariaLabel={t('customers.priceListLabel')}
                     value={newCustomer.price_list}
-                    onChange={(e) => setNewCustomer({ ...newCustomer, price_list: e.target.value })}
-                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                  >
-                    <option value="">{t('customers.priceListDefaultOption')}</option>
-                    {activePriceLists.map((pl) => (
-                      <option key={pl.public_id} value={pl.id}>
-                        {pl.name} ({pl.kind})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setNewCustomer({ ...newCustomer, price_list: val })}
+                    fetchPage={async ({ page: p, pageSize, search }) => {
+                      const res = await getPriceLists({
+                        page: p,
+                        page_size: pageSize,
+                        search: search || undefined,
+                      });
+                      return {
+                        ...res,
+                        results: res.results.filter((pl) => pl.is_active),
+                      };
+                    }}
+                    queryKeyPrefix={['price-lists', 'async-select']}
+                    getOptionValue={(pl) => String(pl.id)}
+                    getOptionLabel={(pl) => pl.name}
+                    getOptionSublabel={(pl) => pl.kind_display || pl.kind}
+                    allowClear
+                    placeholder={t('customers.priceListDefaultOption')}
+                    clearLabel={t('customers.priceListDefaultOption')}
+                    searchPlaceholder="Search price lists..."
+                  />
                 </div>
               )}
 
@@ -844,20 +850,33 @@ export const CustomersPage: React.FC = () => {
                   <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
                     {t('customers.priceListLabel')}
                   </label>
-                  <select
+                  <AsyncSearchableSelect<PriceList>
+                    ariaLabel={t('customers.priceListLabel')}
                     value={editCustomerForm.price_list}
-                    onChange={(e) =>
-                      setEditCustomerForm({ ...editCustomerForm, price_list: e.target.value })
+                    onChange={(val) =>
+                      setEditCustomerForm({ ...editCustomerForm, price_list: val })
                     }
-                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                  >
-                    <option value="">{t('customers.priceListDefaultOption')}</option>
-                    {activePriceLists.map((pl) => (
-                      <option key={pl.public_id} value={pl.id}>
-                        {pl.name} ({pl.kind})
-                      </option>
-                    ))}
-                  </select>
+                    fetchPage={async ({ page: p, pageSize, search }) => {
+                      const res = await getPriceLists({
+                        page: p,
+                        page_size: pageSize,
+                        search: search || undefined,
+                      });
+                      return {
+                        ...res,
+                        results: res.results.filter((pl) => pl.is_active),
+                      };
+                    }}
+                    queryKeyPrefix={['price-lists', 'async-select']}
+                    getOptionValue={(pl) => String(pl.id)}
+                    getOptionLabel={(pl) => pl.name}
+                    getOptionSublabel={(pl) => pl.kind_display || pl.kind}
+                    selectedLabelFallback={editTarget.price_list_name ?? undefined}
+                    allowClear
+                    placeholder={t('customers.priceListDefaultOption')}
+                    clearLabel={t('customers.priceListDefaultOption')}
+                    searchPlaceholder="Search price lists..."
+                  />
                 </div>
               )}
 

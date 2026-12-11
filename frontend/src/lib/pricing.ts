@@ -1,15 +1,6 @@
 import type { BillingCycle, PlanTier } from '../types/erp';
 
-export const MODULR_WHATSAPP_INTL = '94742084292';
-export const MODULR_WHATSAPP_DISPLAY = '074 208 4292';
 export const FOUNDER_COUPON_CODE = 'FOUNDER50';
-
-export const MODULR_BANK_DETAILS = {
-  bankName: 'Commercial Bank of Ceylon',
-  branch: 'Colombo Head Office',
-  accountName: 'Modulrlabs (Pvt) Ltd',
-  accountNumber: '1000-XXXX-XXXX (Verify via WhatsApp)',
-};
 
 export interface PricingPlanConfig {
   tier: PlanTier;
@@ -19,7 +10,6 @@ export interface PricingPlanConfig {
   annualPrice: number; // 10 months = 2 months free
   founderMonthlyPrice: number;
   dailyNote?: string;
-  branches: number;
   staffLimit: number;
   isPopular?: boolean;
   hasCreditModule: boolean;
@@ -35,7 +25,6 @@ export const PRICING_PLANS: PricingPlanConfig[] = [
     monthlyPrice: 0,
     annualPrice: 0,
     founderMonthlyPrice: 0,
-    branches: 1,
     staffLimit: 10,
     hasCreditModule: true,
     features: [
@@ -43,7 +32,7 @@ export const PRICING_PLANS: PricingPlanConfig[] = [
       'Up to 10 staff accounts during trial',
       'No credit card required — start in 60 seconds',
       'POS Barcode Billing & 58mm/80mm Thermal Print',
-      'Direct WhatsApp Receipts & Credit Reminders',
+      'Free Manual WhatsApp Receipts & Credit Reminders',
       '24/7 Register Shifts & Z-Report Reconciliation',
     ],
     ctaLabel: 'Start 14-Day Free Trial',
@@ -56,16 +45,15 @@ export const PRICING_PLANS: PricingPlanConfig[] = [
     annualPrice: 14900,
     founderMonthlyPrice: 745,
     dailyNote: 'Just Rs. 25/day',
-    branches: 1,
     staffLimit: 2,
     hasCreditModule: false,
     features: [
-      '1 Branch, 2 Staff / Cashier accounts',
+      'Single-Location Store, 2 Staff / Cashier accounts',
       'Unlimited POS sales & barcode scanning',
-      '58mm & 80mm thermal receipt printing',
-      'Direct WhatsApp digital receipts (07X...)',
+      '58mm & 80mm thermal receipt & EAN-13 label printing',
+      'Free Manual WhatsApp digital receipts (07X...)',
       'Basic product & stock-level inventory',
-      'CSV product bulk import & GST/VAT tax modes',
+      'Excel/CSV product bulk import & GST/VAT tax modes',
     ],
     ctaLabel: 'Choose Starter',
   },
@@ -77,38 +65,36 @@ export const PRICING_PLANS: PricingPlanConfig[] = [
     annualPrice: 34900,
     founderMonthlyPrice: 1745,
     dailyNote: 'Just Rs. 58/day',
-    branches: 1,
     staffLimit: 5,
     isPopular: true,
     hasCreditModule: true,
     features: [
-      '1 Branch, 5 Staff / Cashier accounts',
+      'Single-Location Store, 5 Staff / Cashier accounts',
       'Everything in Starter Plan, plus:',
       'Customer Credit Ledger & PD Cheque alerts',
       '24/7 Multi-Cashier Register Shifts & Z-Reports',
       'Suppliers, GRNs & FEFO Batch/Expiry tracking',
       'Operating Expenses & True Net Profit Analytics',
-      'Priority WhatsApp & phone support',
+      'Priority WhatsApp support',
     ],
     ctaLabel: 'Claim Growth + 50% Off',
   },
   {
     tier: 'BUSINESS_PRO',
     name: 'Business Pro',
-    tagline: 'Built for multi-branch retail & high-volume teams.',
+    tagline: 'Built for high-volume retail, wholesale tiers & full audit control.',
     monthlyPrice: 7990,
     annualPrice: 79900,
     founderMonthlyPrice: 3995,
-    branches: 3,
     staffLimit: 15,
     hasCreditModule: true,
     features: [
-      'Up to 3 Branches, 15 Staff accounts',
+      'Single-Location Store, Up to 15 Staff / Cashier accounts',
       'Everything in Growth Plan, plus:',
-      'Multi-branch stock & profit consolidation',
-      'Inter-branch stock transfer workflows',
-      'Full RBAC v2 manager delegation controls',
-      'Immutable audit logs & CSV financial exports',
+      'Multi-Unit Packaging & Wholesale / VIP Price Lists',
+      'Supplier Ledger, Payables Aging & Debit Notes',
+      'Offline-Resilient POS Sync & Tamper Review Queue',
+      'Full RBAC v2 manager delegation, audit logs & CSV/XLSX exports',
     ],
     ctaLabel: 'Choose Business Pro',
   },
@@ -124,39 +110,25 @@ export interface PaygAddon {
 
 export const PAYG_ADDONS: PaygAddon[] = [
   {
-    id: 'extra_branch',
-    name: 'Extra Branch',
-    priceLabel: '+ Rs. 2,500',
-    cadence: 'per month / branch',
-    description: 'Expand to a new outlet with independent POS registers and shared catalog.',
-  },
-  {
     id: 'extra_staff',
     name: 'Extra Staff / Cashier Seat',
     priceLabel: '+ Rs. 400',
     cadence: 'per month / extra user',
-    description: 'Add seasonal cashiers, stock keepers, or accountants anytime without upgrading tiers.',
-  },
-  {
-    id: 'whatsapp_pack',
-    name: 'SMS / WhatsApp Credits Pack',
-    priceLabel: 'Rs. 500',
-    cadence: '250 automated messages',
-    description: 'Prepaid automated receipt & credit reminder pack. Credits never expire.',
+    description:
+      'Add seasonal cashiers, stock keepers, or accountants anytime without upgrading tiers.',
   },
   {
     id: 'setup_onboarding',
     name: 'Data Import & Hardware Setup',
     priceLabel: 'Rs. 3,500',
     cadence: 'one-time fee',
-    description: 'Hands-on Excel/CSV inventory migration plus thermal printer & barcode scanner setup.',
+    description:
+      'Hands-on Excel/CSV inventory migration plus thermal printer & barcode scanner setup.',
   },
 ];
 
 export function getPlanConfig(tier?: string | null): PricingPlanConfig {
-  return (
-    PRICING_PLANS.find((p) => p.tier === tier) ?? PRICING_PLANS[0]
-  );
+  return PRICING_PLANS.find((p) => p.tier === tier) ?? PRICING_PLANS[0];
 }
 
 export function getPlanDisplayName(tier?: string | null): string {
@@ -215,8 +187,6 @@ export function calculatePlanTotals(
     };
   }
 
-  // Monthly: pct off per month for first 6 months.
-  // Annual: 2 months free already (10x monthly), plus pct off first 6 months (6 * monthly * pct/100 * 5/6 -> 5 paid months discounted, or simple 6 months * founder discount = monthly * 6 * (pct/100) wait: let's keep it exact & intuitive).
   if (!isAnnual) {
     const discountedMonthly = Math.round(cfg.monthlyPrice * (1 - pct / 100));
     return {
@@ -240,6 +210,10 @@ export function calculatePlanTotals(
   };
 }
 
-export function buildModulrWhatsAppUrl(text: string): string {
-  return `https://wa.me/${MODULR_WHATSAPP_INTL}?text=${encodeURIComponent(text)}`;
+export function buildModulrWhatsAppUrl(text: string, whatsappIntl?: string | null): string {
+  const digits = (whatsappIntl || '').replace(/[^\d]/g, '');
+  if (digits) {
+    return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+  }
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 import { getOfflineReviewQueue, resolveOfflineInvoice } from '../../api/offline';
 import { formatLKR } from '../../lib/money';
-import type { InvoiceResponse, SyncReviewStatus } from '../../types/erp';
+import type { InvoiceResponse, OfflineCreditAction, SyncReviewStatus } from '../../types/erp';
 
 interface OfflineSyncReviewTabProps {
   onInspectInvoice: (publicId: string) => void;
@@ -42,10 +43,12 @@ const REVIEW_STATUS_BADGE: Record<SyncReviewStatus, string> = {
 export const OfflineSyncReviewTab: React.FC<OfflineSyncReviewTabProps> = ({
   onInspectInvoice,
 }) => {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<SyncReviewStatus | ''>('');
   const [resolveTarget, setResolveTarget] = useState<InvoiceResponse | null>(null);
+  const [resolveAction, setResolveAction] = useState<Exclude<OfflineCreditAction, ''> | ''>('');
   const [resolveNotes, setResolveNotes] = useState('');
   const [resolveError, setResolveError] = useState<string | null>(null);
 
@@ -59,19 +62,40 @@ export const OfflineSyncReviewTab: React.FC<OfflineSyncReviewTabProps> = ({
   });
 
   const resolveMutation = useMutation({
-    mutationFn: ({ publicId, notes }: { publicId: string; notes: string }) =>
-      resolveOfflineInvoice(publicId, notes),
+    mutationFn: ({
+      publicId,
+      notes,
+      action,
+    }: {
+      publicId: string;
+      notes: string;
+      action?: Exclude<OfflineCreditAction, ''>;
+    }) => resolveOfflineInvoice(publicId, { notes, action }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['offline-review-queue'] });
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setResolveTarget(null);
+      setResolveAction('');
       setResolveNotes('');
       setResolveError(null);
     },
     onError: (err: unknown) => {
       if (axios.isAxiosError(err)) {
-        const resp = err.response?.data as { detail?: string } | undefined;
-        setResolveError(resp?.detail || 'Failed to mark offline bill resolved.');
+        const resp = err.response?.data as
+          | Record<string, string | string[]>
+          | undefined;
+        if (resp?.detail && typeof resp.detail === 'string') {
+          setResolveError(resp.detail);
+        } else if (resp && typeof resp === 'object') {
+          const firstKey = Object.keys(resp)[0];
+          const firstVal = firstKey ? resp[firstKey] : null;
+          const msg = Array.isArray(firstVal) ? firstVal[0] : firstVal;
+          setResolveError(msg ? String(msg) : 'Failed to mark offline bill resolved.');
+        } else {
+          setResolveError('Failed to mark offline bill resolved.');
+        }
       } else {
         setResolveError('An unexpected error occurred.');
       }
@@ -206,17 +230,32 @@ export const OfflineSyncReviewTab: React.FC<OfflineSyncReviewTabProps> = ({
                   {/* Anomaly Flag Badges */}
                   {inv.sync_flags && inv.sync_flags.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {inv.sync_flags.map((flag) => (
-                        <span
-                          key={flag}
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
-                            FLAG_STYLE[flag] || 'bg-slate-100 text-slate-800 border-slate-200'
-                          }`}
-                        >
-                          <ShieldAlert className="h-3 w-3" />
-                          <span>{flag.replace(/_/g, ' ')}</span>
+                      {inv.sync_flags.map((flag) => {
+                        const alreadyCleared = inv.resolved_flags?.includes(flag);
+                        return (
+                          <span
+                            key={flag}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                              alreadyCleared
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 line-through'
+                                : FLAG_STYLE[flag] || 'bg-slate-100 text-slate-800 border-slate-200'
+                            }`}
+                          >
+                            <ShieldAlert className="h-3 w-3" />
+                            <span>{flag.replace(/_/g, ' ')}</span>
+                          </span>
+                        );
+                      })}
+                      {inv.offline_credit_posted === false && !inv.offline_credit_action && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-amber-900">
+                          {t('invoices.offlineResolve.creditHeldBadge')}
                         </span>
-                      ))}
+                      )}
+                      {inv.offline_credit_action && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-indigo-800">
+                          {inv.offline_credit_action.replace(/_/g, ' ')}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -251,13 +290,14 @@ export const OfflineSyncReviewTab: React.FC<OfflineSyncReviewTabProps> = ({
                         type="button"
                         onClick={() => {
                           setResolveTarget(inv);
+                          setResolveAction('');
                           setResolveNotes('');
                           setResolveError(null);
                         }}
                         className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
                       >
                         <CheckCircle2 className="h-4 w-4" />
-                        <span>Mark Reconciled / Resolve</span>
+                        <span>{t('invoices.offlineResolve.openModalBtn')}</span>
                       </button>
                     )}
                   </div>
@@ -295,74 +335,147 @@ export const OfflineSyncReviewTab: React.FC<OfflineSyncReviewTabProps> = ({
       </div>
 
       {/* Resolve Confirmation Modal */}
-      {resolveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-100 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-5 w-5 text-amber-600" />
-                <h2 className="text-base font-bold text-slate-900">
-                  Resolve {resolveTarget.invoice_number}
-                </h2>
+      {resolveTarget && (() => {
+        const needsCreditAction =
+          resolveTarget.offline_credit_posted === false && !resolveTarget.offline_credit_action;
+        const creditActionOptions: {
+          value: Exclude<OfflineCreditAction, ''>;
+          title: string;
+          desc: string;
+        }[] = [
+          {
+            value: 'APPROVE_AND_POST_CREDIT',
+            title: t('invoices.offlineResolve.actionApproveTitle'),
+            desc: t('invoices.offlineResolve.actionApproveDesc'),
+          },
+          {
+            value: 'RECLASSIFY_AS_CASH',
+            title: t('invoices.offlineResolve.actionReclassifyTitle'),
+            desc: t('invoices.offlineResolve.actionReclassifyDesc'),
+          },
+          {
+            value: 'REJECT_FOR_MANUAL_HANDLING',
+            title: t('invoices.offlineResolve.actionRejectTitle'),
+            desc: t('invoices.offlineResolve.actionRejectDesc'),
+          },
+        ];
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+            <div className="w-full max-w-lg rounded-2xl bg-white p-5 sm:p-6 shadow-2xl border border-slate-100 max-h-[92vh] overflow-y-auto space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-5 w-5 text-amber-600" />
+                  <h2 className="text-base font-bold text-slate-900">
+                    Resolve {resolveTarget.invoice_number}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResolveTarget(null)}
+                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setResolveTarget(null)}
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Confirm you have reviewed the flagged discrepancy or stock conflict for offline bill{' '}
-              <strong className="font-mono">{resolveTarget.offline_bill_number}</strong> and reconciled physical inventory/cash.
-            </p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Confirm you have reviewed the flagged discrepancy or held credit entry for offline bill{' '}
+                <strong className="font-mono">{resolveTarget.offline_bill_number}</strong> and
+                reconciled physical inventory/cash.
+              </p>
 
-            {resolveError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
-                {resolveError}
+              {resolveError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700">
+                  {resolveError}
+                </div>
+              )}
+
+              {needsCreditAction && (
+                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    {t('invoices.offlineResolve.actionLabel')}
+                  </p>
+                  <div className="space-y-2">
+                    {creditActionOptions.map((opt) => (
+                      <label
+                        key={opt.value}
+                        className={`flex min-h-[44px] items-start gap-3 rounded-xl border p-3 cursor-pointer transition-colors ${
+                          resolveAction === opt.value
+                            ? 'border-indigo-600 bg-indigo-50/70'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="offlineCreditAction"
+                          value={opt.value}
+                          checked={resolveAction === opt.value}
+                          onChange={() => setResolveAction(opt.value)}
+                          className="mt-1 h-4 w-4 text-indigo-600 focus:ring-indigo-600"
+                        />
+                        <div className="space-y-0.5 text-xs">
+                          <span className="block font-bold text-slate-900">{opt.title}</span>
+                          <span className="block text-[11px] text-slate-500">{opt.desc}</span>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  {t('invoices.offlineResolve.notesLabel')} *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={resolveNotes}
+                  onChange={(e) => setResolveNotes(e.target.value)}
+                  placeholder={t('invoices.offlineResolve.notesPlaceholder')}
+                  className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
+                />
               </div>
-            )}
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
-                Reconciliation Notes (Optional)
-              </label>
-              <textarea
-                rows={3}
-                value={resolveNotes}
-                onChange={(e) => setResolveNotes(e.target.value)}
-                placeholder="e.g. Stock count adjusted, difference verified with drawer cash..."
-                className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-600 focus:outline-none"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setResolveTarget(null)}
-                className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={resolveMutation.isPending}
-                onClick={() =>
-                  resolveMutation.mutate({
-                    publicId: resolveTarget.public_id,
-                    notes: resolveNotes.trim(),
-                  })
-                }
-                className="min-h-[44px] rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-              >
-                {resolveMutation.isPending ? 'Saving...' : 'Confirm Resolved'}
-              </button>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResolveTarget(null)}
+                  className="min-h-[44px] rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={resolveMutation.isPending}
+                  onClick={() => {
+                    if (needsCreditAction && !resolveAction) {
+                      setResolveError(t('invoices.offlineResolve.actionRequiredError'));
+                      return;
+                    }
+                    if (!resolveNotes.trim()) {
+                      setResolveError(t('invoices.offlineResolve.notesRequiredError'));
+                      return;
+                    }
+                    setResolveError(null);
+                    resolveMutation.mutate({
+                      publicId: resolveTarget.public_id,
+                      notes: resolveNotes.trim(),
+                      action: resolveAction || undefined,
+                    });
+                  }}
+                  className="min-h-[44px] rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {resolveMutation.isPending
+                    ? 'Saving...'
+                    : t('invoices.offlineResolve.confirmBtn')}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

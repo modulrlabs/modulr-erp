@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 import type {
+  BankDetailsStatusResponse,
   BillingCycle,
   BillingPaymentStatus,
   BillingPlansConfigResponse,
@@ -14,6 +15,11 @@ import type {
 
 export async function getBillingPlans(): Promise<BillingPlansConfigResponse> {
   const response = await apiClient.get<BillingPlansConfigResponse>('/billing/plans/');
+  return response.data;
+}
+
+export async function getBankDetails(): Promise<BankDetailsStatusResponse> {
+  const response = await apiClient.get<BankDetailsStatusResponse>('/billing/bank-details/');
   return response.data;
 }
 

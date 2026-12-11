@@ -2,9 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import Decimal from 'decimal.js';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Plus, Trash2, X } from 'lucide-react';
 import { getProducts } from '../../api/inventory';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import {
   formatLKR,
   formatMoneyFixed,
@@ -20,6 +21,7 @@ import type {
   CreateGRNItemPayload,
   GRNPaymentMethod,
   Product,
+  Supplier,
 } from '../../types/erp';
 import { createGRN, getSuppliers } from './purchasing.api';
 
@@ -77,29 +79,16 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
   const [amountPaidTouched, setAmountPaidTouched] = useState(false);
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLineItem[]>(() => [makeEmptyLine(0)]);
+  const [selectedProductsById, setSelectedProductsById] = useState<Record<string, Product>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
-  const { data: suppliersData } = useQuery({
-    queryKey: ['suppliers', { page_size: 100 }],
-    queryFn: () => getSuppliers({ page_size: 100 }),
-    enabled: isOpen,
-  });
-
-  const { data: productsData } = useQuery({
-    queryKey: ['products', { page_size: 100, include_units: multiUnitEnabled }],
-    queryFn: () => getProducts({ page_size: 100, include_units: multiUnitEnabled || undefined }),
-    enabled: isOpen,
-  });
-
-  const suppliers = suppliersData?.results ?? [];
-  const products = useMemo(() => productsData?.results ?? [], [productsData]);
   const productMap = useMemo(() => {
     const map = new Map<string, Product>();
-    for (const p of products) {
-      map.set(String(p.id), p);
+    for (const [key, prod] of Object.entries(selectedProductsById)) {
+      map.set(key, prod);
     }
     return map;
-  }, [products]);
+  }, [selectedProductsById]);
 
   const lineTotals = useMemo(
     () => lines.map((line) => multiplyMoney(line.quantity, line.unitCost)),
@@ -158,6 +147,7 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
     setAmountPaidTouched(false);
     setNotes('');
     setLines([makeEmptyLine(0)]);
+    setSelectedProductsById({});
     setFormError(null);
   }
 
@@ -168,8 +158,18 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
     onClose();
   };
 
-  const handleProductChange = (idx: number, nextProductId: string) => {
-    const product = productMap.get(nextProductId);
+  const handleProductChange = (
+    idx: number,
+    nextProductId: string,
+    pickedProduct: Product | null
+  ) => {
+    if (pickedProduct) {
+      setSelectedProductsById((prev) => ({
+        ...prev,
+        [String(pickedProduct.id)]: pickedProduct,
+      }));
+    }
+    const product = pickedProduct ?? productMap.get(nextProductId);
     setLines((prev) =>
       prev.map((row, i) => {
         if (i !== idx) return row;
@@ -310,19 +310,20 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
               <label className="block font-bold uppercase tracking-wider text-slate-700 mb-1">
                 Supplier *
               </label>
-              <select
-                required
+              <AsyncSearchableSelect<Supplier>
+                ariaLabel="Select Supplier"
                 value={supplierId}
-                onChange={(e) => setSupplierId(e.target.value)}
-                className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
-              >
-                <option value="">-- Select Supplier --</option>
-                {suppliers.map((s) => (
-                  <option key={s.public_id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setSupplierId(val)}
+                fetchPage={({ page: p, pageSize, search }) =>
+                  getSuppliers({ page: p, page_size: pageSize, search: search || undefined })
+                }
+                queryKeyPrefix={['suppliers', 'async-select']}
+                getOptionValue={(s) => String(s.id)}
+                getOptionLabel={(s) => s.name}
+                getOptionSublabel={(s) => s.phone || s.contact_person || undefined}
+                placeholder="-- Select Supplier --"
+                searchPlaceholder="Search suppliers by name or phone..."
+              />
             </div>
 
             <div>
@@ -412,18 +413,28 @@ export const NewGRNModal: React.FC<NewGRNModalProps> = ({
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
                       Product *
                     </label>
-                    <select
+                    <AsyncSearchableSelect<Product>
+                      ariaLabel={`Select product for line ${idx + 1}`}
                       value={row.productId}
-                      onChange={(e) => handleProductChange(idx, e.target.value)}
-                      className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-2.5 py-2 text-xs sm:text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none"
-                    >
-                      <option value="">-- Select Product --</option>
-                      {products.map((p) => (
-                        <option key={p.public_id} value={p.id}>
-                          {p.name} (Stk: {formatQuantityFixed(p.stock_quantity)} {p.unit_of_measure || 'pcs'})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val, prod) => handleProductChange(idx, val, prod)}
+                      fetchPage={({ page: p, pageSize, search }) =>
+                        getProducts({
+                          page: p,
+                          page_size: pageSize,
+                          search: search || undefined,
+                          include_units: multiUnitEnabled || undefined,
+                        })
+                      }
+                      queryKeyPrefix={['products', 'async-select', { include_units: multiUnitEnabled }]}
+                      getOptionValue={(p) => String(p.id)}
+                      getOptionLabel={(p) => p.name}
+                      getOptionSublabel={(p) =>
+                        `Stk: ${formatQuantityFixed(p.stock_quantity)} ${p.unit_of_measure || 'pcs'}`
+                      }
+                      selectedLabelFallback={selectedProduct?.name}
+                      placeholder="-- Select Product --"
+                      searchPlaceholder="Search products by name, SKU, barcode..."
+                    />
                   </div>
 
                   {multiUnitEnabled && rowUnits.length > 0 && (

@@ -1141,7 +1141,10 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'sync_review_status',
             'sync_review_status_display',
             'sync_flags',
+            'resolved_flags',
             'sync_flag_details',
+            'offline_credit_posted',
+            'offline_credit_action',
             'sync_resolved_by',
             'sync_resolved_by_name',
             'sync_resolved_at',
@@ -1332,6 +1335,12 @@ class Stage9SalesReturnCreateSerializer(serializers.Serializer):
     )
     qr_reference = serializers.CharField(
         max_length=40, required=False, allow_blank=True, default=''
+    )
+    payment_reference = serializers.CharField(
+        max_length=40, required=False, allow_blank=True, default=''
+    )
+    qr_provider = serializers.CharField(
+        max_length=16, required=False, allow_blank=True, default=''
     )
     reason = serializers.CharField(required=False, allow_blank=True, default='')
     items = Stage9SalesReturnItemInputSerializer(many=True, allow_empty=False)

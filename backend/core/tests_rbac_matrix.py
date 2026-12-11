@@ -139,7 +139,7 @@ class FiveRolePermissionMatrixTests(APITestCase):
             return {'file': SimpleUploadedFile('items.csv', content, content_type='text/csv')}
 
         self._assert_matrix('post', '/api/inventory/products/upload-csv/', {
-            'OWNER': 200, 'MANAGER': 403, 'CASHIER': 403, 'INVENTORY_MANAGER': 200, 'ACCOUNTANT': 403,
+            'OWNER': 410, 'MANAGER': 403, 'CASHIER': 403, 'INVENTORY_MANAGER': 410, 'ACCOUNTANT': 403,
         }, data=csv_payload, fmt='multipart')
 
         self._assert_matrix('post', '/api/sales/invoices/', {
@@ -152,7 +152,7 @@ class FiveRolePermissionMatrixTests(APITestCase):
             'OWNER': 400, 'MANAGER': 400, 'CASHIER': 403, 'INVENTORY_MANAGER': 403, 'ACCOUNTANT': 403,
         }, data={})
         self._assert_matrix('post', f'/api/sales/invoices/{self.invoice.public_id}/return/', {
-            'OWNER': 400, 'MANAGER': 400, 'CASHIER': 403, 'INVENTORY_MANAGER': 403, 'ACCOUNTANT': 403,
+            'OWNER': 410, 'MANAGER': 410, 'CASHIER': 403, 'INVENTORY_MANAGER': 403, 'ACCOUNTANT': 403,
         }, data={})
 
         self._assert_matrix('get', '/api/sales/customers/', {

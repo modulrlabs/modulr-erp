@@ -8,13 +8,22 @@ import type {
   PricePreviewResponse,
 } from '../types/erp';
 
-export async function getCustomers(
-  pageSize = 100
-): Promise<PaginatedResponse<Customer>> {
-  const response = await apiClient.get<PaginatedResponse<Customer>>('/sales/customers/', {
-    params: { page_size: pageSize },
+export async function getAllCustomers(maxPages = 20): Promise<Customer[]> {
+  const firstPage = await apiClient.get<PaginatedResponse<Customer>>('/sales/customers/', {
+    params: { page: 1, page_size: 50 },
   });
-  return response.data;
+  const aggregated = [...firstPage.data.results];
+  let nextUrl = firstPage.data.next;
+  let page = 2;
+  while (nextUrl && page <= maxPages) {
+    const nextPage = await apiClient.get<PaginatedResponse<Customer>>('/sales/customers/', {
+      params: { page, page_size: 50 },
+    });
+    aggregated.push(...nextPage.data.results);
+    nextUrl = nextPage.data.next;
+    page += 1;
+  }
+  return aggregated;
 }
 
 export async function createInvoice(
