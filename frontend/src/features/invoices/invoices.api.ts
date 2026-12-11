@@ -4,7 +4,6 @@ import type {
   InvoiceStatus,
   PaginatedResponse,
   PaymentMethod,
-  SalesReturnCreatePayload,
   SalesReturnResponse,
   Stage9SalesReturnPayload,
 } from '../../types/erp';
@@ -48,17 +47,6 @@ export async function voidInvoice(publicId: string, reason: string): Promise<Inv
   const response = await apiClient.post<InvoiceResponse>(`/sales/invoices/${publicId}/void/`, {
     reason,
   });
-  return response.data;
-}
-
-export async function returnInvoiceItems(
-  publicId: string,
-  payload: SalesReturnCreatePayload
-): Promise<SalesReturnResponse> {
-  const response = await apiClient.post<SalesReturnResponse>(
-    `/sales/invoices/${publicId}/return/`,
-    payload
-  );
   return response.data;
 }
 

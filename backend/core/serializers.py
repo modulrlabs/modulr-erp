@@ -51,6 +51,7 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
             'whatsapp_supplier_alerts_enabled': False,
             'offline_mode_enabled': False,
             'allow_offline_credit_sales': False,
+            'lock_device_after_broken_chain': 2,
             'multi_unit_enabled': False,
             'price_lists_enabled': False,
             'qr_payments_enabled': True,
@@ -73,6 +74,7 @@ def _get_shop_tax_payload(shop: Shop | None) -> dict[str, str | bool | int]:
         'whatsapp_supplier_alerts_enabled': bool(settings_obj.whatsapp_supplier_alerts_enabled),
         'offline_mode_enabled': bool(settings_obj.offline_mode_enabled),
         'allow_offline_credit_sales': bool(settings_obj.allow_offline_credit_sales),
+        'lock_device_after_broken_chain': int(settings_obj.lock_device_after_broken_chain),
         'multi_unit_enabled': bool(settings_obj.multi_unit_enabled),
         'price_lists_enabled': bool(settings_obj.price_lists_enabled),
         'qr_payments_enabled': bool(settings_obj.qr_payments_enabled),
@@ -132,6 +134,7 @@ class ShopSerializer(serializers.ModelSerializer):
     whatsapp_supplier_alerts_enabled = serializers.SerializerMethodField()
     offline_mode_enabled = serializers.SerializerMethodField()
     allow_offline_credit_sales = serializers.SerializerMethodField()
+    lock_device_after_broken_chain = serializers.SerializerMethodField()
     multi_unit_enabled = serializers.SerializerMethodField()
     price_lists_enabled = serializers.SerializerMethodField()
     qr_payments_enabled = serializers.SerializerMethodField()
@@ -187,6 +190,7 @@ class ShopSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'lock_device_after_broken_chain',
             'multi_unit_enabled',
             'price_lists_enabled',
             'qr_payments_enabled',
@@ -230,6 +234,7 @@ class ShopSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'lock_device_after_broken_chain',
             'multi_unit_enabled',
             'price_lists_enabled',
             'qr_payments_enabled',
@@ -293,6 +298,9 @@ class ShopSerializer(serializers.ModelSerializer):
 
     def get_allow_offline_credit_sales(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['allow_offline_credit_sales'])
+
+    def get_lock_device_after_broken_chain(self, obj) -> int:
+        return int(_get_shop_tax_payload(obj)['lock_device_after_broken_chain'])
 
     def get_multi_unit_enabled(self, obj) -> bool:
         return bool(_get_shop_tax_payload(obj)['multi_unit_enabled'])
@@ -402,6 +410,7 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'whatsapp_supplier_alerts_enabled',
             'offline_mode_enabled',
             'allow_offline_credit_sales',
+            'lock_device_after_broken_chain',
             'multi_unit_enabled',
             'price_lists_enabled',
             'qr_payments_enabled',
@@ -413,6 +422,13 @@ class ShopSettingsSerializer(serializers.ModelSerializer):
             'enable_batch_expiry',
             'receipt_footer',
         )
+
+    def validate_lock_device_after_broken_chain(self, value):
+        if value < 1 or value > 100:
+            raise serializers.ValidationError(
+                'Auto-lock threshold must be between 1 and 100 broken hash-chain events.'
+            )
+        return value
 
     def validate_return_window_days(self, value):
         if value < 0 or value > 3650:
@@ -1001,6 +1017,7 @@ class PosDeviceSerializer(serializers.ModelSerializer):
             'last_seen_at',
             'last_sequence_number',
             'last_bill_hash',
+            'broken_chain_count',
             'created_at',
         )
         read_only_fields = fields

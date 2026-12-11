@@ -46,11 +46,14 @@ TAMPER_OR_POLICY_FLAGS = frozenset({
     'HASH_CHAIN_BROKEN',
     'SEQUENCE_GAP',
     'CLOCK_SKEW',
-    'CREDIT_LIMIT_EXCEEDED',
-    'OFFLINE_CREDIT_DISABLED',
     'QR_REFERENCE_REUSED',
     'QR_REFERENCE_MISSING',
     'BELOW_COST_SALE',
+})
+
+CREDIT_HOLD_FLAGS = frozenset({
+    'CREDIT_LIMIT_EXCEEDED',
+    'OFFLINE_CREDIT_DISABLED',
 })
 
 
@@ -300,6 +303,12 @@ class OfflineBillInputSerializer(serializers.Serializer):
 
 
 class OfflineBatchResolveSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=Invoice.OfflineCreditAction.choices,
+        required=False,
+        allow_blank=True,
+        default='',
+    )
     notes = serializers.CharField(required=False, allow_blank=True, default='')
 
 
@@ -608,21 +617,55 @@ class OfflineSyncView(APIView):
                     device_locked.last_bill_hash,
                     canonical_str,
                 )
+                auto_locked_now = False
                 if not payload_hash or not hmac.compare_digest(payload_hash, expected_hash):
                     flags.append('HASH_CHAIN_BROKEN')
                     flag_details.append(
                         f'SHA-256 chain mismatch on {device_locked.device_code} '
                         f'(seq #{sequence_number}).'
                     )
+                    device_locked.broken_chain_count += 1
+                    lock_threshold = getattr(shop_settings, 'lock_device_after_broken_chain', 2) or 2
+                    if device_locked.broken_chain_count >= lock_threshold and device_locked.is_active:
+                        device_locked.is_active = False
+                        device_locked.revoked_at = server_now
+                        auto_locked_now = True
+                        flag_details.append(
+                            f'SECURITY ALERT: {device_locked.device_code} auto-locked after '
+                            f'{device_locked.broken_chain_count} broken hash-chain event(s).'
+                        )
 
                 device_locked.last_sequence_number = max(
                     device_locked.last_sequence_number,
                     sequence_number,
                 )
-                device_locked.last_bill_hash = payload_hash or expected_hash
+                # Never adopt an untrusted client-supplied hash as the chain head.
+                device_locked.last_bill_hash = expected_hash
                 device_locked.save(
-                    update_fields=['last_sequence_number', 'last_bill_hash', 'last_seen_at', 'updated_at']
+                    update_fields=[
+                        'last_sequence_number',
+                        'last_bill_hash',
+                        'broken_chain_count',
+                        'is_active',
+                        'revoked_at',
+                        'last_seen_at',
+                        'updated_at',
+                    ]
                 )
+                if auto_locked_now:
+                    log_audit_event(
+                        action='POS_DEVICE_AUTO_LOCKED',
+                        target_model='PosDevice',
+                        target_id=str(device_locked.public_id),
+                        shop=shop,
+                        actor=cashier,
+                        after_state={
+                            'device_code': device_locked.device_code,
+                            'broken_chain_count': device_locked.broken_chain_count,
+                            'threshold': lock_threshold,
+                            'sequence_number': sequence_number,
+                        },
+                    )
 
                 # Resolve optional explicit price list safely (cashier cannot pick non-default without approval)
                 authorized_price_list = None
@@ -836,34 +879,52 @@ class OfflineSyncView(APIView):
 
                 credit_amount = max(Decimal('0.00'), server_total - amount_paid)
                 is_credit_sale = raw_payment_method in ('CREDIT', 'CHEQUE') or credit_amount > Decimal('0.00')
+                offline_credit_posted = True
 
                 if is_credit_sale:
+                    credit_disallowed = (
+                        not shop.enable_credit_module
+                        or not shop_settings.allow_offline_credit_sales
+                        or customer is None
+                    )
+                    credit_limit_exceeded = (
+                        customer is not None
+                        and customer.credit_limit is not None
+                        and (customer.total_credit_balance + credit_amount) > customer.credit_limit
+                    )
                     if not shop.enable_credit_module or not shop_settings.allow_offline_credit_sales:
                         flags.append('OFFLINE_CREDIT_DISABLED')
                         flag_details.append(
-                            f'Offline {raw_payment_method} sale submitted while offline credit sales are disabled.'
+                            f'Offline {raw_payment_method} sale submitted while offline credit sales are disabled; '
+                            'customer balance held pending manager review.'
                         )
                     if customer is None:
                         flags.append('OFFLINE_CREDIT_DISABLED')
-                        flag_details.append('Offline unpaid balance occurred without a linked customer.')
+                        flag_details.append(
+                            'Offline unpaid balance occurred without a linked customer; '
+                            'held pending manager review.'
+                        )
+                    if credit_limit_exceeded:
+                        flags.append('CREDIT_LIMIT_EXCEEDED')
+                        flag_details.append(
+                            f'Customer {customer.name} balance '
+                            f'Rs. {customer.total_credit_balance + credit_amount:.2f} '
+                            f'exceeds limit Rs. {customer.credit_limit:.2f}; '
+                            'customer balance held pending manager review.'
+                        )
+                    if credit_disallowed or credit_limit_exceeded:
+                        offline_credit_posted = False
                     else:
-                        if (
-                            customer.credit_limit is not None
-                            and (customer.total_credit_balance + credit_amount) > customer.credit_limit
-                        ):
-                            flags.append('CREDIT_LIMIT_EXCEEDED')
-                            flag_details.append(
-                                f'Customer {customer.name} balance '
-                                f'Rs. {customer.total_credit_balance + credit_amount:.2f} '
-                                f'exceeds limit Rs. {customer.credit_limit:.2f}.'
-                            )
                         customer.total_credit_balance += credit_amount
                         customer.save(update_fields=['total_credit_balance', 'updated_at'])
 
                 dedup_flags = list(dict.fromkeys(flags))
                 if any(f in TAMPER_OR_POLICY_FLAGS for f in dedup_flags):
                     review_status = Invoice.SyncReviewStatus.FLAGGED
-                elif 'REVOKED_OR_EXPIRED_GRANT' in dedup_flags:
+                elif (
+                    any(f in CREDIT_HOLD_FLAGS for f in dedup_flags)
+                    or 'REVOKED_OR_EXPIRED_GRANT' in dedup_flags
+                ):
                     review_status = Invoice.SyncReviewStatus.PENDING_REVIEW
                 elif 'STOCK_CONFLICT' in dedup_flags:
                     review_status = Invoice.SyncReviewStatus.STOCK_CONFLICT
@@ -932,6 +993,7 @@ class OfflineSyncView(APIView):
                     sync_review_status=review_status,
                     sync_flags=dedup_flags,
                     sync_flag_details='\n'.join(flag_details),
+                    offline_credit_posted=offline_credit_posted,
                 )
 
                 if qr_reused_match is not None:
@@ -1096,7 +1158,12 @@ class OfflineSyncResolveView(APIView):
 
         serializer = OfflineBatchResolveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        action_val = (serializer.validated_data.get('action') or '').strip()
         notes = (serializer.validated_data.get('notes') or '').strip()
+        if action_val and not notes:
+            raise ValidationError({
+                'notes': 'A non-empty resolution note is required when performing a credit reconciliation action.'
+            })
 
         shop = request.user.shop
         with transaction.atomic():
@@ -1107,19 +1174,91 @@ class OfflineSyncResolveView(APIView):
                 is_offline_synced=True,
             )
             before_status = invoice.sync_review_status
+            before_credit_posted = invoice.offline_credit_posted
+            before_action = invoice.offline_credit_action
+
+            if before_action:
+                if action_val == before_action and before_status == Invoice.SyncReviewStatus.RESOLVED:
+                    return Response(
+                        InvoiceSerializer(invoice, context={'request': request}).data,
+                        status=status.HTTP_200_OK,
+                    )
+                if action_val and action_val != before_action:
+                    raise ValidationError({
+                        'action': f"Offline credit was already reconciled with action '{before_action}'."
+                    })
+                if not action_val and before_status == Invoice.SyncReviewStatus.RESOLVED:
+                    return Response(
+                        InvoiceSerializer(invoice, context={'request': request}).data,
+                        status=status.HTTP_200_OK,
+                    )
+
+            if not invoice.offline_credit_posted and not action_val:
+                raise ValidationError({
+                    'action': (
+                        'An explicit action (APPROVE_AND_POST_CREDIT, RECLASSIFY_AS_CASH, '
+                        'or REJECT_FOR_MANUAL_HANDLING) is required to resolve held offline credit.'
+                    )
+                })
+
+            update_fields = [
+                'sync_review_status',
+                'sync_resolved_by',
+                'sync_resolved_at',
+                'sync_resolution_notes',
+                'resolved_flags',
+                'offline_credit_posted',
+                'offline_credit_action',
+                'updated_at',
+            ]
+
+            if action_val == Invoice.OfflineCreditAction.APPROVE_AND_POST_CREDIT:
+                if not invoice.offline_credit_posted:
+                    if not invoice.customer_id:
+                        raise ValidationError({
+                            'action': 'Cannot post offline credit without a linked customer on the invoice.'
+                        })
+                    locked_cust = Customer.objects.select_for_update().get(
+                        pk=invoice.customer_id,
+                        shop=shop,
+                    )
+                    if invoice.credit_amount > Decimal('0.00'):
+                        locked_cust.total_credit_balance += invoice.credit_amount
+                        locked_cust.save(update_fields=['total_credit_balance', 'updated_at'])
+                    invoice.offline_credit_posted = True
+                invoice.offline_credit_action = Invoice.OfflineCreditAction.APPROVE_AND_POST_CREDIT
+
+            elif action_val == Invoice.OfflineCreditAction.RECLASSIFY_AS_CASH:
+                reclassified = invoice.credit_amount
+                if reclassified > Decimal('0.00'):
+                    invoice.amount_paid = (invoice.amount_paid + reclassified).quantize(Decimal('0.01'))
+                    invoice.cash_paid_amount = (invoice.cash_paid_amount + reclassified).quantize(Decimal('0.01'))
+                    invoice.credit_amount = Decimal('0.00')
+                    if invoice.card_paid_amount == Decimal('0.00') and invoice.qr_paid_amount == Decimal('0.00'):
+                        invoice.payment_method = Invoice.PaymentMethod.CASH
+                    else:
+                        invoice.payment_method = Invoice.PaymentMethod.MIXED
+                    update_fields.extend([
+                        'amount_paid',
+                        'cash_paid_amount',
+                        'credit_amount',
+                        'payment_method',
+                    ])
+                invoice.offline_credit_posted = True
+                invoice.offline_credit_action = Invoice.OfflineCreditAction.RECLASSIFY_AS_CASH
+
+            elif action_val == Invoice.OfflineCreditAction.REJECT_FOR_MANUAL_HANDLING:
+                invoice.offline_credit_posted = False
+                invoice.offline_credit_action = Invoice.OfflineCreditAction.REJECT_FOR_MANUAL_HANDLING
+
+            invoice.resolved_flags = list(
+                dict.fromkeys([*(invoice.resolved_flags or []), *(invoice.sync_flags or [])])
+            )
             invoice.sync_review_status = Invoice.SyncReviewStatus.RESOLVED
             invoice.sync_resolved_by = request.user
             invoice.sync_resolved_at = timezone.now()
             invoice.sync_resolution_notes = notes
-            invoice.save(
-                update_fields=[
-                    'sync_review_status',
-                    'sync_resolved_by',
-                    'sync_resolved_at',
-                    'sync_resolution_notes',
-                    'updated_at',
-                ]
-            )
+            invoice.save(update_fields=update_fields)
 
             log_audit_event(
                 action='OFFLINE_SYNC_RESOLVED',
@@ -1127,9 +1266,16 @@ class OfflineSyncResolveView(APIView):
                 target_id=str(invoice.public_id),
                 shop=shop,
                 actor=request.user,
-                before_state={'sync_review_status': before_status, 'sync_flags': invoice.sync_flags},
+                before_state={
+                    'sync_review_status': before_status,
+                    'sync_flags': invoice.sync_flags,
+                    'offline_credit_posted': before_credit_posted,
+                    'offline_credit_action': before_action,
+                },
                 after_state={
                     'sync_review_status': Invoice.SyncReviewStatus.RESOLVED,
+                    'action': invoice.offline_credit_action,
+                    'offline_credit_posted': invoice.offline_credit_posted,
                     'resolution_notes': notes,
                 },
             )

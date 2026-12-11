@@ -296,6 +296,10 @@ export const SettingsPage: React.FC = () => {
       whatsapp_supplier_alerts_enabled: Boolean(form.whatsapp_supplier_alerts_enabled),
       offline_mode_enabled: Boolean(form.offline_mode_enabled),
       allow_offline_credit_sales: Boolean(form.allow_offline_credit_sales),
+      lock_device_after_broken_chain: Math.max(
+        1,
+        Math.min(100, Number(form.lock_device_after_broken_chain ?? 2) || 2)
+      ),
       return_window_days: Number(form.return_window_days ?? 14),
       require_manager_approval_for_returns: Boolean(
         form.require_manager_approval_for_returns ?? true
@@ -965,6 +969,39 @@ export const SettingsPage: React.FC = () => {
                     </span>
                   </div>
                 </label>
+
+                <div
+                  className={`rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5 ${
+                    form.offline_mode_enabled ? '' : 'opacity-60'
+                  }`}
+                >
+                  <label
+                    htmlFor="lockBrokenChainThreshold"
+                    className="block text-sm font-bold text-slate-900"
+                  >
+                    {t('settings.lockBrokenChainLabel')}
+                  </label>
+                  <input
+                    id="lockBrokenChainThreshold"
+                    type="number"
+                    min={1}
+                    max={100}
+                    step={1}
+                    disabled={!form.offline_mode_enabled}
+                    value={form.lock_device_after_broken_chain ?? 2}
+                    onChange={(e) => {
+                      const parsed = parseInt(e.target.value, 10);
+                      updateField(
+                        'lock_device_after_broken_chain',
+                        Number.isNaN(parsed) ? 2 : parsed
+                      );
+                    }}
+                    className="block w-full sm:w-48 min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none disabled:bg-slate-100"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    {t('settings.lockBrokenChainHelp')}
+                  </p>
+                </div>
               </div>
 
               <div className="rounded-xl border border-amber-200/80 bg-amber-50/30 p-4 space-y-3">
@@ -1403,6 +1440,13 @@ export const SettingsPage: React.FC = () => {
                         >
                           {dev.is_active ? 'Active' : 'Revoked'}
                         </span>
+                        {(dev.broken_chain_count ?? 0) > 0 && (
+                          <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-700 border border-red-200">
+                            {t('settings.brokenChainEventsBadge', {
+                              count: dev.broken_chain_count,
+                            })}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-0.5">
                         <span>

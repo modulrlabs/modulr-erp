@@ -2,9 +2,9 @@ import uuid
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, connection, models, transaction
 from django.db.models import Count, F, Prefetch, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import permissions, status, viewsets
@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 
 from core.audit import log_audit_event
 from core.bulk_import import build_spreadsheet_response
+from core.filters import parse_uuid_query_param
 from core.mixins import ShopScopedViewSetMixin, SoftDeleteViewSetMixin
 from core.models import Shop, ShopSettings
 from core.pagination import StandardResultsSetPagination
@@ -57,9 +58,9 @@ from .pricing_service import (
     resolve_line_price,
     resolve_line_unit_and_qty,
 )
+from .profit_math import compute_period_profit_totals
+from .reports import build_sales_summary_data
 from .returns_service import (
-    compute_net_refund_unit_and_line,
-    generate_credit_note_number,
     process_sales_return,
 )
 from .serializers import (
@@ -75,7 +76,6 @@ from .serializers import (
     RegisterShiftCloseSerializer,
     RegisterShiftOpenSerializer,
     RegisterShiftSerializer,
-    SalesReturnCreateSerializer,
     SalesReturnSerializer,
     Stage9SalesReturnCreateSerializer,
     StoreExpenseSerializer,
@@ -362,222 +362,19 @@ class InvoiceViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     )
     def return_goods(self, request, public_id=None):
         """
-        Process partial or full merchandise return: POST /api/sales/invoices/{public_id}/return/
-        - Validates return quantity does not exceed original purchased amount minus previous returns.
-        - Restores returned stock and records SALES_RETURN in StockMovement.
-        - Reverses outstanding customer credit debt up to remaining invoice credit, refunding any remainder in cash.
-        - Updates invoice status to PARTIALLY_RETURNED or RETURNED.
-        - Logs INVOICE_RETURNED in AuditLog.
+        Retired legacy return endpoint (`POST /api/sales/invoices/{public_id}/return/`).
+        Use Stage 9 audit-safe returns (`POST /api/sales/returns/`) instead.
         """
-        invoice = self.get_object()
-        shop = request.user.shop
-
-        serializer = SalesReturnCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        reason = serializer.validated_data['reason']
-        items_payload = serializer.validated_data['items']
-
-        if invoice.status == Invoice.Status.VOIDED:
-            return Response(
-                {"detail": "Cannot process return on a voided invoice."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        invoice_items_by_id = {item.id: item for item in invoice.items.all()}
-        invoice_items_by_product = {item.product_id: item for item in invoice.items.all()}
-
-        # Match input items to actual InvoiceItem records and validate returnable BASE quantities
-        resolved_returns = []
-        for input_item in items_payload:
-            inv_item = None
-            if input_item.get('invoice_item_id'):
-                inv_item = invoice_items_by_id.get(input_item['invoice_item_id'])
-            elif input_item.get('product_id'):
-                inv_item = invoice_items_by_product.get(input_item['product_id'])
-
-            if not inv_item:
-                raise ValidationError({"items": "One or more line items do not belong to this invoice."})
-
-            raw_unit_ref = input_item.get('unit_id') or input_item.get('unit')
-            unit_info = resolve_line_unit_and_qty(
-                shop,
-                inv_item.product,
-                raw_unit_ref=raw_unit_ref,
-                qty=input_item['quantity'],
-            )
-            qty_to_return = unit_info['base_qty']
-
-            # Calculate already returned quantity for this line item (always stored in BASE units)
-            already_returned = (
-                SalesReturnItem.objects.filter(invoice_item=inv_item)
-                .aggregate(total=Sum('quantity'))['total'] or Decimal('0.000')
-            )
-            available_to_return = inv_item.quantity - already_returned
-
-            if qty_to_return > available_to_return:
-                raise ValidationError(
-                    f"Cannot return {qty_to_return} for '{inv_item.product.name}'. "
-                    f"Maximum returnable quantity is {available_to_return}."
-                )
-
-            resolved_returns.append({
-                'invoice_item': inv_item,
-                'quantity': qty_to_return,
-                'unit': unit_info['unit'],
-                'unit_name_snapshot': unit_info['unit_name'],
-                'unit_factor_snapshot': unit_info['factor'],
-                'qty_in_unit': unit_info['qty_in_unit'],
-            })
-
-        with transaction.atomic():
-            locked_invoice = Invoice.objects.select_for_update().get(id=invoice.id, shop=shop)
-            if locked_invoice.status == Invoice.Status.VOIDED:
-                return Response(
-                    {"detail": "Cannot process return on a voided invoice."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # Lock products
-            product_ids = [r['invoice_item'].product_id for r in resolved_returns]
-            locked_products = {
-                p.id: p
-                for p in Product.objects.select_for_update().filter(id__in=product_ids, shop=shop)
-            }
-
-            # Calculate proportional net refund value and COGS reversal
-            total_refund_amount = Decimal('0.00')
-            total_cost_reversed = Decimal('0.00')
-            for r in resolved_returns:
-                inv_item = r['invoice_item']
-                qty = r['quantity']
-                unit_refund_price, line_total = compute_net_refund_unit_and_line(
-                    locked_invoice,
-                    inv_item,
-                    qty,
-                    return_qty_in_unit=r.get('qty_in_unit'),
-                )
-                r['unit_refund_price'] = unit_refund_price
-                r['line_total'] = line_total
-                total_refund_amount += line_total
-                total_cost_reversed += (qty * inv_item.cost_price_at_sale).quantize(
-                    Decimal('0.01'), rounding=ROUND_HALF_UP
-                )
-
-            cn_number = generate_credit_note_number(shop)
-
-            # Calculate credit reversal vs cash refund
-            already_reversed_credit = (
-                locked_invoice.returns.aggregate(total=Sum('credit_reversed'))['total'] or Decimal('0.00')
-            )
-            remaining_invoice_credit = max(
-                Decimal('0.00'),
-                locked_invoice.credit_amount - already_reversed_credit
-            )
-            credit_reversed = min(total_refund_amount, remaining_invoice_credit)
-            cash_refunded = total_refund_amount - credit_reversed
-
-            # Adjust customer debt ledger if credit is reversed
-            if credit_reversed > Decimal('0.00') and locked_invoice.customer_id:
-                customer = Customer.objects.select_for_update().get(
-                    id=locked_invoice.customer_id,
-                    shop=shop
-                )
-                customer.total_credit_balance = max(
-                    Decimal('0.00'),
-                    customer.total_credit_balance - credit_reversed
-                )
-                customer.save(update_fields=['total_credit_balance', 'updated_at'])
-
-            # Create SalesReturn record
-            sales_return = SalesReturn.objects.create(
-                shop=shop,
-                return_number=cn_number,
-                credit_note_number=cn_number,
-                invoice=locked_invoice,
-                reason=reason,
-                total_refund_amount=total_refund_amount,
-                total_cost_reversed=total_cost_reversed,
-                credit_reversed=credit_reversed,
-                cash_refunded=cash_refunded,
-                processed_by=request.user,
-                approved_by=request.user,
-            )
-
-            # Create return line items and restore inventory
-            for r in resolved_returns:
-                inv_item = r['invoice_item']
-                qty = r['quantity']
-                product = locked_products[inv_item.product_id]
-
-                product.stock_quantity += qty
-                product.save(update_fields=['stock_quantity', 'updated_at'])
-
-                SalesReturnItem.objects.create(
-                    shop=shop,
-                    sales_return=sales_return,
-                    invoice_item=inv_item,
-                    product=product,
-                    unit=r.get('unit'),
-                    unit_name_snapshot=r.get('unit_name_snapshot', ''),
-                    unit_factor_snapshot=r.get('unit_factor_snapshot', Decimal('1.000')),
-                    qty_in_unit=r.get('qty_in_unit'),
-                    quantity=qty,
-                    condition=SalesReturnItem.Condition.RESTOCK,
-                    unit_price=r['unit_refund_price'],
-                    cost_price_at_sale=inv_item.cost_price_at_sale,
-                    line_total=r['line_total'],
-                )
-
-                StockMovement.objects.create(
-                    shop=shop,
-                    product=product,
-                    movement_type=StockMovement.MovementType.SALES_RETURN,
-                    quantity_change=qty,
-                    balance_after=product.stock_quantity,
-                    reference_type='SalesReturn',
-                    reference_id=str(sales_return.public_id),
-                    notes=(
-                        f"Restored from return {sales_return.return_number} "
-                        f"on invoice {locked_invoice.invoice_number}"
-                    ),
-                    performed_by=request.user,
-                )
-
-            # Update Invoice status (PARTIALLY_RETURNED vs RETURNED)
-            all_fully_returned = True
-            for inv_item in locked_invoice.items.all():
-                total_returned_for_item = (
-                    SalesReturnItem.objects.filter(invoice_item=inv_item)
-                    .aggregate(total=Sum('quantity'))['total'] or Decimal('0.000')
-                )
-                if total_returned_for_item < inv_item.quantity:
-                    all_fully_returned = False
-                    break
-
-            new_status = (
-                Invoice.Status.RETURNED if all_fully_returned else Invoice.Status.PARTIALLY_RETURNED
-            )
-            locked_invoice.status = new_status
-            locked_invoice.save(update_fields=['status', 'updated_at'])
-
-            log_audit_event(
-                action='INVOICE_RETURNED',
-                target_model='Invoice',
-                target_id=str(locked_invoice.public_id),
-                shop=shop,
-                actor=request.user,
-                after_state={
-                    'return_number': sales_return.return_number,
-                    'invoice_number': locked_invoice.invoice_number,
-                    'total_refund_amount': total_refund_amount,
-                    'credit_reversed': credit_reversed,
-                    'cash_refunded': cash_refunded,
-                    'status': locked_invoice.status,
-                }
-            )
-
-        response_serializer = SalesReturnSerializer(sales_return, context={'request': request})
-        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+        return Response(
+            {
+                'detail': (
+                    'The legacy invoice return endpoint has been retired. '
+                    'Use POST /api/sales/returns/ for audit-safe returns, refunds, and exchanges.'
+                ),
+                'replacement_endpoint': '/api/sales/returns/',
+            },
+            status=status.HTTP_410_GONE,
+        )
 
 
 class SalesReturnViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
@@ -675,9 +472,15 @@ class CreditPaymentViewSet(ShopScopedViewSetMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
 
-        customer_id = self.request.query_params.get('customer')
-        if customer_id:
-            queryset = queryset.filter(customer_id=customer_id)
+        customer_uuid = parse_uuid_query_param(
+            self.request.query_params.get('customer'),
+            param_name='customer',
+        )
+        if customer_uuid is not None:
+            queryset = queryset.filter(
+                customer__public_id=customer_uuid,
+                customer__shop=self.request.user.shop,
+            )
 
         return queryset
 
@@ -799,66 +602,34 @@ class DashboardAnalyticsView(APIView):
             created_at__date__lte=today
         ).exclude(status=Invoice.Status.VOIDED)
 
-        # 1. Financial Aggregations from Invoices
-        invoice_aggregations = period_invoices.aggregate(
-            total_sales=Sum('total_amount'),
-            total_discount=Sum('discount'),
-            cash_collected=Sum('amount_paid'),
-            credit_issued=Sum('credit_amount'),
-            invoice_count=Count('id')
-        )
-        total_sales_raw = invoice_aggregations['total_sales'] or Decimal('0.00')
-        total_discount = invoice_aggregations['total_discount'] or Decimal('0.00')
-        cash_collected = invoice_aggregations['cash_collected'] or Decimal('0.00')
-        credit_issued = invoice_aggregations['credit_issued'] or Decimal('0.00')
-        invoice_count = invoice_aggregations['invoice_count'] or 0
+        # 1. Financial & Payment-Split Aggregations (reusing canonical sales summary logic)
+        summary = build_sales_summary_data(shop, start_date, today)
+        total_sales = max(Decimal('0.00'), summary['net_sales'])
+        cash_collected = summary['total_cash_collected']
+        card_collected = summary['total_card_collected']
+        qr_collected = summary['total_qr_collected']
+        credit_issued = summary['total_credit_issued']
+        invoice_count = summary['invoice_count']
 
-        # 2. Merchandise Returns in this period
-        period_returns = SalesReturn.objects.filter(
-            shop=shop,
-            created_at__date__gte=start_date,
-            created_at__date__lte=today
-        )
-        returned_revenue = period_returns.aggregate(
-            total=Sum('total_refund_amount')
-        )['total'] or Decimal('0.00')
+        # 2. Gross Profit Calculation using shared canonical profit_math helper
+        profit_totals = compute_period_profit_totals(shop, start_date, today)
+        gross_profit = profit_totals['gross_profit']
 
-        returned_profit = SalesReturnItem.objects.filter(
-            shop=shop,
-            sales_return__in=period_returns
-        ).aggregate(
-            profit=Sum(
-                (F('unit_price') - F('cost_price_at_sale')) * F('quantity'),
-                output_field=models.DecimalField(max_digits=14, decimal_places=2)
-            )
-        )['profit'] or Decimal('0.00')
-
-        # Net sales reflecting returned revenue
-        total_sales = max(Decimal('0.00'), total_sales_raw - returned_revenue)
-
-        # 3. Gross Profit Calculation using F() expressions across InvoiceItems minus discounts & returns
         period_items = InvoiceItem.objects.filter(
             shop=shop,
             invoice__in=period_invoices
         )
-        profit_agg = period_items.aggregate(
-            gross_profit=Sum(
-                (F('unit_price') - F('cost_price_at_sale')) * F('quantity'),
-                output_field=models.DecimalField(max_digits=14, decimal_places=2)
-            )
-        )
-        gross_profit_raw = profit_agg['gross_profit'] or Decimal('0.00')
-        gross_profit = gross_profit_raw - total_discount - returned_profit
 
-        # 4. Total Outstanding Customer Debt across the entire shop
-        total_debt_agg = Customer.objects.filter(shop=shop).aggregate(
+        # 3. Total Outstanding Customer Debt across active (non-deleted) customers
+        total_debt_agg = Customer.objects.filter(shop=shop, is_deleted=False).aggregate(
             total_debt=Sum('total_credit_balance')
         )
         total_outstanding_credit = total_debt_agg['total_debt'] or Decimal('0.00')
 
-        # 5. Low-Stock Alert Count
+        # 4. Low-Stock Alert Count across active (non-deleted) products
         low_stock_count = Product.objects.filter(
             shop=shop,
+            is_deleted=False,
             stock_quantity__lte=F('reorder_level')
         ).count()
 
@@ -884,6 +655,8 @@ class DashboardAnalyticsView(APIView):
         kpis = {
             "total_sales": total_sales,
             "cash_collected": cash_collected,
+            "card_collected": card_collected,
+            "qr_collected": qr_collected,
             "credit_issued": credit_issued,
             "invoice_count": invoice_count,
             "total_outstanding_credit": total_outstanding_credit,
@@ -952,46 +725,7 @@ class DashboardSummaryView(APIView):
 
     @staticmethod
     def _net_profit_for_range(shop, start_date, end_date) -> Decimal:
-        invoices = Invoice.objects.filter(
-            shop=shop,
-            created_at__date__gte=start_date,
-            created_at__date__lte=end_date,
-        ).exclude(status=Invoice.Status.VOIDED)
-
-        gross_raw = InvoiceItem.objects.filter(
-            shop=shop,
-            invoice__in=invoices,
-        ).aggregate(
-            profit=Sum(
-                (F('unit_price') - F('cost_price_at_sale')) * F('quantity'),
-                output_field=models.DecimalField(max_digits=14, decimal_places=2),
-            )
-        )['profit'] or Decimal('0.00')
-
-        total_discount = invoices.aggregate(
-            total=Coalesce(
-                Sum('discount'),
-                Decimal('0.00'),
-                output_field=models.DecimalField(max_digits=14, decimal_places=2),
-            )
-        )['total']
-
-        returns = SalesReturn.objects.filter(
-            shop=shop,
-            created_at__date__gte=start_date,
-            created_at__date__lte=end_date,
-        )
-        returned_profit = SalesReturnItem.objects.filter(
-            shop=shop,
-            sales_return__in=returns,
-        ).aggregate(
-            profit=Sum(
-                (F('unit_price') - F('cost_price_at_sale')) * F('quantity'),
-                output_field=models.DecimalField(max_digits=14, decimal_places=2),
-            )
-        )['profit'] or Decimal('0.00')
-
-        return gross_raw - total_discount - returned_profit
+        return compute_period_profit_totals(shop, start_date, end_date)['gross_profit']
 
     @extend_schema(
         summary="Role-Specific Dashboard Summary",
@@ -1035,6 +769,7 @@ class DashboardSummaryView(APIView):
             )
             low_stock_count = Product.objects.filter(
                 shop=shop,
+                is_deleted=False,
                 stock_quantity__lte=F('reorder_level'),
             ).count()
             today_voided_count = Invoice.objects.filter(
@@ -1111,6 +846,7 @@ class DashboardSummaryView(APIView):
         if 'dashboard.view_inventory' in perms or 'dashboard.view_owner' in perms:
             low_stock_qs = Product.objects.filter(
                 shop=shop,
+                is_deleted=False,
                 stock_quantity__lte=F('reorder_level'),
             ).order_by('stock_quantity')
             low_stock_items = list(
@@ -1148,12 +884,12 @@ class DashboardSummaryView(APIView):
 
         # 5. Finance Section
         if 'dashboard.view_finance' in perms or 'dashboard.view_owner' in perms:
+            today_summary = build_sales_summary_data(shop, today, today)
             today_fin = (
                 Invoice.objects.filter(shop=shop, created_at__date=today)
                 .exclude(status=Invoice.Status.VOIDED)
                 .aggregate(
                     today_sales_total=Sum('total_amount'),
-                    today_cash_collected=Sum('amount_paid'),
                     today_credit_issued=Sum('credit_amount'),
                     today_tax_collected=Sum('tax_amount'),
                 )
@@ -1171,14 +907,16 @@ class DashboardSummaryView(APIView):
             finance_data = {
                 'today_sales_total': today_fin['today_sales_total'] or Decimal('0.00'),
                 'thirty_day_sales_total': thirty_day_fin['thirty_day_sales_total'] or Decimal('0.00'),
-                'today_cash_collected': today_fin['today_cash_collected'] or Decimal('0.00'),
+                'today_cash_collected': today_summary['total_cash_collected'],
+                'today_card_collected': today_summary['total_card_collected'],
+                'today_qr_collected': today_summary['total_qr_collected'],
                 'total_tax_collected': today_fin['today_tax_collected'] or Decimal('0.00'),
             }
 
             if shop.enable_credit_module:
                 next_7_days = today + timedelta(days=7)
                 outstanding_credit = (
-                    Customer.objects.filter(shop=shop).aggregate(
+                    Customer.objects.filter(shop=shop, is_deleted=False).aggregate(
                         total=Sum('total_credit_balance')
                     )['total']
                     or Decimal('0.00')
@@ -1872,30 +1610,51 @@ class QrReuseAlertsView(APIView):
             )
             .prefetch_related(
                 Prefetch('items', queryset=InvoiceItem.objects.select_related('product', 'unit')),
+                Prefetch(
+                    'returns',
+                    queryset=SalesReturn.objects.select_related(
+                        'invoice',
+                        'shift',
+                        'exchange_invoice',
+                        'processed_by',
+                        'approved_by',
+                    ).prefetch_related('items__product'),
+                ),
             )
             .order_by('-created_at')
         )
-        if status_param in {
-            Invoice.SyncReviewStatus.FLAGGED,
-            Invoice.SyncReviewStatus.RESOLVED,
-        }:
-            base_qs = base_qs.filter(sync_review_status=status_param)
-        elif status_param != 'ALL':
-            base_qs = base_qs.filter(sync_review_status=Invoice.SyncReviewStatus.FLAGGED)
 
-        flagged_invoices = [
-            inv for inv in base_qs if 'QR_REFERENCE_REUSED' in (inv.sync_flags or [])
-        ]
+        # Filter strictly in SQL (native JSONB contains on PostgreSQL; SQL Cast+contains on SQLite CI).
+        if connection.vendor == 'postgresql':
+            base_qs = base_qs.filter(sync_flags__contains=['QR_REFERENCE_REUSED'])
+            resolved_qr_q = Q(resolved_flags__contains=['QR_REFERENCE_REUSED']) | Q(
+                sync_review_status=Invoice.SyncReviewStatus.RESOLVED
+            )
+        else:
+            base_qs = base_qs.annotate(
+                _sync_flags_json=Cast('sync_flags', output_field=models.TextField()),
+                _resolved_flags_json=Cast('resolved_flags', output_field=models.TextField()),
+            ).filter(_sync_flags_json__contains='"QR_REFERENCE_REUSED"')
+            resolved_qr_q = Q(_resolved_flags_json__contains='"QR_REFERENCE_REUSED"') | Q(
+                sync_review_status=Invoice.SyncReviewStatus.RESOLVED
+            )
+
+        if status_param == Invoice.SyncReviewStatus.RESOLVED:
+            base_qs = base_qs.filter(resolved_qr_q)
+        elif status_param != 'ALL':
+            base_qs = base_qs.filter(sync_review_status=Invoice.SyncReviewStatus.FLAGGED).exclude(
+                resolved_qr_q
+            )
 
         paginator = StandardResultsSetPagination()
-        page = paginator.paginate_queryset(flagged_invoices, request, view=self)
+        page = paginator.paginate_queryset(base_qs, request, view=self)
         serializer = InvoiceSerializer(page, many=True, context={'request': request})
         return paginator.get_paginated_response(serializer.data)
 
 
 class QrReuseResolveView(APIView):
     """
-    Marks a `QR_REFERENCE_REUSED` alert as RESOLVED by OWNER/MANAGER:
+    Marks ONLY the `QR_REFERENCE_REUSED` flag as resolved by OWNER/MANAGER:
     POST /api/sales/qr-reuse-alerts/{public_id}/resolve/
     """
 
@@ -1921,12 +1680,23 @@ class QrReuseResolveView(APIView):
                     status=status.HTTP_404_NOT_FOUND,
                 )
             before_status = invoice.sync_review_status
-            invoice.sync_review_status = Invoice.SyncReviewStatus.RESOLVED
+            before_resolved_flags = list(invoice.resolved_flags or [])
+            updated_resolved_flags = list(
+                dict.fromkeys([*before_resolved_flags, 'QR_REFERENCE_REUSED'])
+            )
+            remaining_unresolved = [
+                flag for flag in (invoice.sync_flags or []) if flag not in updated_resolved_flags
+            ]
+
+            invoice.resolved_flags = updated_resolved_flags
+            if not remaining_unresolved and invoice.offline_credit_posted:
+                invoice.sync_review_status = Invoice.SyncReviewStatus.RESOLVED
             invoice.sync_resolved_by = request.user
             invoice.sync_resolved_at = timezone.now()
             invoice.sync_resolution_notes = notes
             invoice.save(
                 update_fields=[
+                    'resolved_flags',
                     'sync_review_status',
                     'sync_resolved_by',
                     'sync_resolved_at',
@@ -1940,8 +1710,17 @@ class QrReuseResolveView(APIView):
                 target_id=str(invoice.public_id),
                 shop=shop,
                 actor=request.user,
-                before_state={'sync_review_status': before_status},
-                after_state={'sync_review_status': invoice.sync_review_status, 'notes': notes},
+                before_state={
+                    'sync_review_status': before_status,
+                    'resolved_flags': before_resolved_flags,
+                },
+                after_state={
+                    'resolved_flag': 'QR_REFERENCE_REUSED',
+                    'resolved_flags': invoice.resolved_flags,
+                    'remaining_unresolved_flags': remaining_unresolved,
+                    'sync_review_status': invoice.sync_review_status,
+                    'notes': notes,
+                },
             )
 
         return Response(InvoiceSerializer(invoice, context={'request': request}).data, status=status.HTTP_200_OK)

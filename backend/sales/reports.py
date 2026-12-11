@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import models
-from django.db.models import Count, ExpressionWrapper, F, Q, Sum
+from django.db.models import Count, Q, Sum
 from django.db.models.functions import Coalesce, TruncDate
 from django.http import HttpResponse
 from django.utils import timezone
@@ -18,6 +18,7 @@ from core.permissions import HasPermission
 from core.rbac import get_request_permissions
 
 from .models import Invoice, InvoiceItem, SalesReturn, SalesReturnItem, StoreExpense
+from .profit_math import compute_period_profit_totals, line_cogs_expression
 
 ZERO_MONEY = Decimal('0.00')
 ZERO_QTY = Decimal('0.000')
@@ -308,27 +309,12 @@ def build_profit_report_data(shop, date_from: date, date_to: date, limit: int = 
     invoice_items = InvoiceItem.objects.filter(shop=shop, invoice__in=active_invoices)
     return_items = SalesReturnItem.objects.filter(shop=shop, sales_return__in=returns_qs)
 
-    cogs_expr = ExpressionWrapper(F('quantity') * F('cost_price_at_sale'), output_field=MONEY_OUTPUT)
-
-    total_discount = active_invoices.aggregate(
-        total=Coalesce(Sum('discount'), ZERO_MONEY, output_field=MONEY_OUTPUT),
-    )['total']
-
-    sales_item_agg = invoice_items.aggregate(
-        gross_item_revenue=Coalesce(Sum('line_total'), ZERO_MONEY, output_field=MONEY_OUTPUT),
-        gross_cogs=Coalesce(Sum(cogs_expr), ZERO_MONEY, output_field=MONEY_OUTPUT),
-    )
-    return_item_agg = return_items.aggregate(
-        returned_revenue=Coalesce(Sum('line_total'), ZERO_MONEY, output_field=MONEY_OUTPUT),
-        returned_cogs=Coalesce(Sum(cogs_expr), ZERO_MONEY, output_field=MONEY_OUTPUT),
-    )
-
-    total_discount = _quantize_money(total_discount)
-    net_revenue = _quantize_money(
-        sales_item_agg['gross_item_revenue'] - total_discount - return_item_agg['returned_revenue']
-    )
-    net_cogs = _quantize_money(sales_item_agg['gross_cogs'] - return_item_agg['returned_cogs'])
-    gross_profit = _quantize_money(net_revenue - net_cogs)
+    cogs_expr = line_cogs_expression()
+    period_totals = compute_period_profit_totals(shop, date_from, date_to)
+    total_discount = period_totals['total_discount']
+    net_revenue = period_totals['net_revenue']
+    net_cogs = period_totals['net_cogs']
+    gross_profit = period_totals['gross_profit']
     margin_pct = _compute_margin_pct(gross_profit, net_revenue)
 
     expenses_qs = StoreExpense.objects.filter(

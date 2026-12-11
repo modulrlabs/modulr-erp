@@ -25,8 +25,10 @@ from .pos_helpers import (
     resolve_active_open_shift,
 )
 from .pricing_service import (
+    check_qr_reference_reused_48h,
     resolve_line_price,
     resolve_line_unit_and_qty,
+    resolve_payment_splits_and_qr,
     sanitize_qr_reference,
 )
 
@@ -143,6 +145,8 @@ def _create_exchange_invoice(
     exchange_items_payload: list[dict],
     exchange_payment_method: str,
     exchange_amount_paid: Decimal | None,
+    exchange_payment_reference: str = '',
+    exchange_qr_provider: str = '',
 ) -> tuple[Invoice, Decimal, Decimal]:
     """
     Create a replacement Invoice atomically for `refund_method == 'EXCHANGE'`,
@@ -237,9 +241,45 @@ def _create_exchange_invoice(
         in (Invoice.PaymentMethod.CASH, Invoice.PaymentMethod.CARD, Invoice.PaymentMethod.QR)
         else Invoice.PaymentMethod.CASH
     )
-    cash_paid = paid if payment_method == Invoice.PaymentMethod.CASH else Decimal('0.00')
-    card_paid = paid if payment_method == Invoice.PaymentMethod.CARD else Decimal('0.00')
-    qr_paid = paid if payment_method == Invoice.PaymentMethod.QR else Decimal('0.00')
+    payment_ref = ''
+    qr_prov = ''
+    confirmed_by_cashier = False
+    qr_reused_match = None
+    sync_flags: list[str] = []
+    sync_review_status = Invoice.SyncReviewStatus.NONE
+    sync_flag_details = ''
+
+    if net_due > Decimal('0.00'):
+        payment_info = resolve_payment_splits_and_qr(
+            shop_settings=shop_settings,
+            payment_method=payment_method,
+            amount_paid=paid,
+            total_amount=exchange_total,
+            exchange_credit_applied=credit_applied,
+            payment_reference=exchange_payment_reference,
+            qr_provider=exchange_qr_provider,
+            confirmed_by_cashier=True,
+            strict=True,
+        )
+        cash_paid = payment_info['cash_paid_amount']
+        card_paid = payment_info['card_paid_amount']
+        qr_paid = payment_info['qr_paid_amount']
+        payment_ref = payment_info['payment_reference']
+        qr_prov = payment_info['qr_provider']
+        confirmed_by_cashier = payment_info['confirmed_by_cashier']
+        if payment_info['uses_qr'] and payment_ref:
+            qr_reused_match = check_qr_reference_reused_48h(shop, payment_ref)
+            if qr_reused_match is not None:
+                sync_flags.append('QR_REFERENCE_REUSED')
+                sync_review_status = Invoice.SyncReviewStatus.FLAGGED
+                sync_flag_details = (
+                    f"QR reference '{payment_ref}' was already used on invoice "
+                    f"{qr_reused_match.invoice_number} within 48 hours."
+                )
+    else:
+        cash_paid = Decimal('0.00')
+        card_paid = Decimal('0.00')
+        qr_paid = Decimal('0.00')
 
     exchange_invoice = Invoice.objects.create(
         shop=shop,
@@ -260,11 +300,31 @@ def _create_exchange_invoice(
         cash_paid_amount=cash_paid,
         card_paid_amount=card_paid,
         qr_paid_amount=qr_paid,
-        confirmed_by_cashier=(payment_method == Invoice.PaymentMethod.QR and paid > Decimal('0.00')),
+        payment_reference=payment_ref,
+        qr_provider=qr_prov,
+        confirmed_by_cashier=confirmed_by_cashier,
         credit_amount=credit_amount,
         exchange_credit_applied=credit_applied,
+        sync_review_status=sync_review_status,
+        sync_flags=sync_flags,
+        sync_flag_details=sync_flag_details,
         notes=f"Replacement exchange for invoice {original_invoice.invoice_number}",
     )
+    if qr_reused_match is not None:
+        log_audit_event(
+            action='QR_REFERENCE_REUSED',
+            target_model='Invoice',
+            target_id=str(exchange_invoice.public_id),
+            shop=shop,
+            actor=actor,
+            after_state={
+                'invoice_number': exchange_invoice.invoice_number,
+                'payment_reference': payment_ref,
+                'previous_invoice_number': qr_reused_match.invoice_number,
+                'originating_invoice': original_invoice.invoice_number,
+                'is_exchange': True,
+            },
+        )
 
     for item_data in line_items_to_create:
         InvoiceItem.objects.create(
@@ -330,6 +390,10 @@ def process_sales_return(
     exchange_items_payload = validated_data.get('exchange_items') or []
     exchange_payment_method = validated_data.get('exchange_payment_method', Invoice.PaymentMethod.CASH)
     exchange_amount_paid = validated_data.get('exchange_amount_paid')
+    exchange_payment_reference = (
+        validated_data.get('payment_reference') or validated_data.get('qr_reference') or ''
+    ).strip()
+    exchange_qr_provider = (validated_data.get('qr_provider') or '').strip()
 
     with transaction.atomic():
         # Lock Shop first for atomic credit note numbering & settings evaluation
@@ -595,6 +659,8 @@ def process_sales_return(
                 exchange_items_payload=exchange_items_payload,
                 exchange_payment_method=exchange_payment_method,
                 exchange_amount_paid=exchange_amount_paid,
+                exchange_payment_reference=exchange_payment_reference,
+                exchange_qr_provider=exchange_qr_provider,
             )
 
         if cash_refunded > Decimal('0.00') and shift is None and shift_required:

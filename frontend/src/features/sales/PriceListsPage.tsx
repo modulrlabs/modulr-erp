@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { getProducts } from '../../api/inventory';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { BulkImportModal } from '../../components/BulkImportModal';
 import { EmptyState } from '../../components/EmptyState';
 import {
@@ -32,6 +33,7 @@ import type {
   PriceList,
   PriceListItem,
   PriceListKind,
+  Product,
 } from '../../types/erp';
 import {
   createPriceList,
@@ -39,8 +41,8 @@ import {
   deletePriceList,
   deletePriceListItem,
   exportPriceListItems,
+  getAllPriceLists,
   getPriceListItems,
-  getPriceLists,
   setDefaultPriceList,
   updatePriceList,
   updatePriceListItem,
@@ -107,6 +109,7 @@ export const PriceListsPage: React.FC = () => {
 
   // Price List Item Modal State
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
+  const [selectedProductForRule, setSelectedProductForRule] = useState<Product | null>(null);
   const [itemForm, setItemForm] = useState<{
     productId: string;
     unitId: string;
@@ -134,8 +137,8 @@ export const PriceListsPage: React.FC = () => {
   }, [itemSearch]);
 
   const listsQuery = useQuery({
-    queryKey: ['price-lists', { page_size: 100 }],
-    queryFn: () => getPriceLists({ page_size: 100 }),
+    queryKey: ['price-lists', 'all'],
+    queryFn: () => getAllPriceLists(),
   });
 
   const priceLists = useMemo(() => listsQuery.data?.results ?? [], [listsQuery.data]);
@@ -165,18 +168,6 @@ export const PriceListsPage: React.FC = () => {
       }),
     enabled: Boolean(effectiveList?.public_id),
   });
-
-  const productsQuery = useQuery({
-    queryKey: ['products', { page_size: 100, include_units: true }],
-    queryFn: () => getProducts({ page_size: 100, include_units: true }),
-    enabled: isItemModalOpen,
-  });
-  const products = useMemo(() => productsQuery.data?.results ?? [], [productsQuery.data]);
-
-  const selectedProductForRule = useMemo(
-    () => products.find((p) => String(p.id) === itemForm.productId) ?? null,
-    [products, itemForm.productId]
-  );
 
   const listItems = itemsQuery.data?.results ?? [];
   const itemTotalCount = itemsQuery.data?.count ?? 0;
@@ -255,6 +246,7 @@ export const PriceListsPage: React.FC = () => {
     onSuccess: () => {
       invalidateAll();
       setIsItemModalOpen(false);
+      setSelectedProductForRule(null);
       setItemForm({ productId: '', unitId: '', minQty: '1.000', price: '' });
       setItemError(null);
       showToast({ kind: 'success', title: 'Price rule saved', message: 'Product rule added cleanly.' });
@@ -904,27 +896,34 @@ export const PriceListsPage: React.FC = () => {
                 <label className="block font-bold uppercase tracking-wider text-slate-700 mb-1">
                   Product *
                 </label>
-                <select
-                  required
+                <AsyncSearchableSelect<Product>
+                  ariaLabel="Select Product for Price Rule"
                   value={itemForm.productId}
-                  onChange={(e) => {
-                    const nextProd = products.find((p) => String(p.id) === e.target.value);
+                  onChange={(nextId, nextProd) => {
+                    setSelectedProductForRule(nextProd);
                     setItemForm({
                       ...itemForm,
-                      productId: e.target.value,
+                      productId: nextId,
                       unitId: '',
                       price: nextProd ? formatMoneyFixed(nextProd.selling_price) : itemForm.price,
                     });
                   }}
-                  className="block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
-                >
-                  <option value="">-- Select Product --</option>
-                  {products.map((p) => (
-                    <option key={p.public_id} value={p.id}>
-                      {p.name} (Base: {formatLKR(p.selling_price)})
-                    </option>
-                  ))}
-                </select>
+                  fetchPage={({ page: p, pageSize, search }) =>
+                    getProducts({
+                      page: p,
+                      page_size: pageSize,
+                      search: search || undefined,
+                      include_units: true,
+                    })
+                  }
+                  queryKeyPrefix={['products', 'async-select', { include_units: true }]}
+                  getOptionValue={(p) => String(p.id)}
+                  getOptionLabel={(p) => p.name}
+                  getOptionSublabel={(p) => `Base: ${formatLKR(p.selling_price)}`}
+                  selectedLabelFallback={selectedProductForRule?.name}
+                  placeholder="-- Select Product --"
+                  searchPlaceholder="Search products by name, SKU, barcode..."
+                />
               </div>
 
               {multiUnitEnabled &&

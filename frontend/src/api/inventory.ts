@@ -1,7 +1,6 @@
 import { apiClient } from './client';
 import type {
   Category,
-  CsvImportResponse,
   PaginatedResponse,
   Product,
   ProductBarcodeLookupResponse,
@@ -112,31 +111,30 @@ export async function markLabelsPrinted(
 }
 
 export async function getCategories(
-  pageSize = 100
+  pageSize = 50
 ): Promise<PaginatedResponse<Category>> {
-  const response = await apiClient.get<PaginatedResponse<Category>>('/inventory/categories/', {
-    params: { page_size: pageSize },
+  const firstPage = await apiClient.get<PaginatedResponse<Category>>('/inventory/categories/', {
+    params: { page: 1, page_size: pageSize },
   });
-  return response.data;
+  const aggregated = [...firstPage.data.results];
+  let nextUrl = firstPage.data.next;
+  let page = 2;
+  while (nextUrl && page <= 20) {
+    const nextPage = await apiClient.get<PaginatedResponse<Category>>('/inventory/categories/', {
+      params: { page, page_size: pageSize },
+    });
+    aggregated.push(...nextPage.data.results);
+    nextUrl = nextPage.data.next;
+    page += 1;
+  }
+  return {
+    ...firstPage.data,
+    results: aggregated,
+  };
 }
 
 export async function createCategory(payload: CreateCategoryPayload): Promise<Category> {
   const response = await apiClient.post<Category>('/inventory/categories/', payload);
-  return response.data;
-}
-
-export async function uploadProductsCsv(file: File): Promise<CsvImportResponse> {
-  const formData = new FormData();
-  formData.append('file', file);
-  const response = await apiClient.post<CsvImportResponse>(
-    '/inventory/products/upload-csv/',
-    formData,
-    {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    }
-  );
   return response.data;
 }
 

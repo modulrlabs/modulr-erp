@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
   ArrowLeft,
@@ -22,8 +23,6 @@ import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { extractFriendlyApiError } from '../../lib/errors';
 import {
   FOUNDER_COUPON_CODE,
-  MODULR_BANK_DETAILS,
-  MODULR_WHATSAPP_DISPLAY,
   PRICING_PLANS,
   buildModulrWhatsAppUrl,
   calculatePlanTotals,
@@ -40,7 +39,7 @@ import type {
   UserProfile,
 } from '../../types/erp';
 import { getPromoStatus } from '../marketing/promo.api';
-import { createOwnerPayment } from '../../api/billing';
+import { createOwnerPayment, getBankDetails } from '../../api/billing';
 
 function parsePlanParam(raw: string | null): PlanTier {
   const upper = (raw || '').toUpperCase();
@@ -99,6 +98,13 @@ export const RegisterShopPage: React.FC = () => {
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paymentSavedMsg, setPaymentSavedMsg] = useState<string | null>(null);
+
+  const { data: bankStatus } = useQuery({
+    queryKey: ['public', 'bank-details'],
+    queryFn: getBankDetails,
+    staleTime: 60_000,
+    retry: 1,
+  });
 
   useEffect(() => {
     const codeToCheck = initialCoupon || FOUNDER_COUPON_CODE;
@@ -280,7 +286,11 @@ export const RegisterShopPage: React.FC = () => {
       .filter(Boolean)
       .join('\n');
 
-    window.open(buildModulrWhatsAppUrl(msg), '_blank', 'noopener,noreferrer');
+    window.open(
+      buildModulrWhatsAppUrl(msg, bankStatus?.whatsapp_intl),
+      '_blank',
+      'noopener,noreferrer'
+    );
   };
 
   const handleEnterAppNow = () => {
@@ -363,8 +373,11 @@ export const RegisterShopPage: React.FC = () => {
                     Or Activate Paid Plan Now via Bank Transfer / WhatsApp
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Transfer below and send your slip to{' '}
-                    <strong>{MODULR_WHATSAPP_DISPLAY}</strong> for same-day activation.
+                    {bankStatus?.configured
+                      ? `Transfer below and send your slip${
+                          bankStatus.whatsapp_display ? ` to ${bankStatus.whatsapp_display}` : ''
+                        } for same-day activation.`
+                      : 'Contact us to complete payment and activate your paid plan.'}
                   </p>
                 </div>
                 <span className="text-sm font-extrabold text-indigo-700 shrink-0">
@@ -418,31 +431,40 @@ export const RegisterShopPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-white p-3.5 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                <div>
-                  <span className="block font-bold text-slate-400">Bank</span>
-                  <span className="font-semibold text-slate-800">
-                    <Building2 className="inline h-3.5 w-3.5 mr-1 text-indigo-600" />
-                    {MODULR_BANK_DETAILS.bankName}
-                  </span>
+              {bankStatus?.configured && bankStatus.bank_details ? (
+                <div className="rounded-lg border border-slate-200 bg-white p-3.5 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
+                  <div>
+                    <span className="block font-bold text-slate-400">Bank</span>
+                    <span className="font-semibold text-slate-800">
+                      <Building2 className="inline h-3.5 w-3.5 mr-1 text-indigo-600" />
+                      {bankStatus.bank_details.bank_name}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block font-bold text-slate-400">Branch</span>
+                    <span className="font-semibold text-slate-800">
+                      {bankStatus.bank_details.branch}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block font-bold text-slate-400">Account Name</span>
+                    <span className="font-semibold text-slate-800">
+                      {bankStatus.bank_details.account_name}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block font-bold text-slate-400">Account Number</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {bankStatus.bank_details.account_number}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <span className="block font-bold text-slate-400">Branch</span>
-                  <span className="font-semibold text-slate-800">{MODULR_BANK_DETAILS.branch}</span>
+              ) : (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
+                  Contact us to complete payment
+                  {bankStatus?.whatsapp_display ? ` via WhatsApp (${bankStatus.whatsapp_display})` : ''}.
                 </div>
-                <div>
-                  <span className="block font-bold text-slate-400">Account Name</span>
-                  <span className="font-semibold text-slate-800">
-                    {MODULR_BANK_DETAILS.accountName}
-                  </span>
-                </div>
-                <div>
-                  <span className="block font-bold text-slate-400">Account Number</span>
-                  <span className="font-mono font-bold text-slate-900">
-                    {MODULR_BANK_DETAILS.accountNumber}
-                  </span>
-                </div>
-              </div>
+              )}
 
               <div>
                 <label className="block font-bold uppercase tracking-wider text-slate-600 mb-1">
@@ -466,7 +488,9 @@ export const RegisterShopPage: React.FC = () => {
                 <span>
                   {isSubmittingPayment
                     ? 'Saving...'
-                    : `Confirm & Send Slip on WhatsApp (${MODULR_WHATSAPP_DISPLAY})`}
+                    : bankStatus?.whatsapp_display
+                    ? `Confirm & Send Slip on WhatsApp (${bankStatus.whatsapp_display})`
+                    : 'Confirm & Contact Us on WhatsApp'}
                 </span>
               </button>
             </form>

@@ -635,23 +635,26 @@ class SalesReturnAndDashboardAccuracyTests(APITestCase):
         self.assertEqual(self.product_a.stock_quantity, Decimal('16.000'))
         self.assertEqual(self.customer.total_credit_balance, Decimal('3600.00'))
 
-        # Return 1 unit of Rice (requires sales.return_invoice: OWNER or MANAGER)
+        # Return 1 unit of Rice via Stage 9 /api/sales/returns/ (requires OWNER/MANAGER approval)
         self.client.force_authenticate(user=self.owner)
         return_payload = {
+            "invoice": res.data['id'],
+            "refund_method": "CUSTOMER_CREDIT",
             "reason": "Bag had small tear",
             "items": [
                 {
                     "invoice_item_id": invoice_item_id,
-                    "quantity": "1.000"
+                    "return_qty": "1.000",
+                    "condition": "RESTOCK",
                 }
             ]
         }
         return_res = self.client.post(
-            f'/api/sales/invoices/{invoice_pub_id}/return/',
+            '/api/sales/returns/',
             data=return_payload,
             format='json'
         )
-        self.assertEqual(return_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(return_res.status_code, status.HTTP_201_CREATED, return_res.data)
         self.assertEqual(Decimal(return_res.data['total_refund_amount']), Decimal('900.00'))
         self.assertEqual(Decimal(return_res.data['credit_reversed']), Decimal('900.00'))
         self.assertEqual(Decimal(return_res.data['cash_refunded']), Decimal('0.00'))
@@ -671,7 +674,7 @@ class SalesReturnAndDashboardAccuracyTests(APITestCase):
         # Verify StockMovement entry
         movement = StockMovement.objects.filter(
             product=self.product_a,
-            movement_type=StockMovement.MovementType.SALES_RETURN
+            movement_type=StockMovement.MovementType.RETURN_RESTOCK
         ).first()
         self.assertIsNotNone(movement)
         self.assertEqual(movement.quantity_change, Decimal('1.000'))
@@ -690,17 +693,19 @@ class SalesReturnAndDashboardAccuracyTests(APITestCase):
             "items": [{"product_id": self.product_a.id, "quantity": "2.000"}]
         }
         res = self.client.post('/api/sales/invoices/', data=checkout_payload, format='json')
-        invoice_pub_id = res.data['public_id']
+        invoice_id = res.data['id']
         invoice_item_id = res.data['items'][0]['id']
 
         # Attempt to return 3 units (only 2 purchased!) as OWNER
         self.client.force_authenticate(user=self.owner)
         bad_return = {
+            "invoice": invoice_id,
+            "refund_method": "CASH",
             "reason": "Exceeding return",
-            "items": [{"invoice_item_id": invoice_item_id, "quantity": "3.000"}]
+            "items": [{"invoice_item_id": invoice_item_id, "return_qty": "3.000", "condition": "RESTOCK"}]
         }
         return_res = self.client.post(
-            f'/api/sales/invoices/{invoice_pub_id}/return/',
+            '/api/sales/returns/',
             data=bad_return,
             format='json'
         )
@@ -716,7 +721,7 @@ class SalesReturnAndDashboardAccuracyTests(APITestCase):
             "items": [{"product_id": self.product_a.id, "quantity": "2.000"}]
         }
         res1 = self.client.post('/api/sales/invoices/', data=inv1_payload, format='json')
-        inv1_pub_id = res1.data['public_id']
+        inv1_id = res1.data['id']
         inv1_item_id = res1.data['items'][0]['id']
 
         # 2. Invoice 2: 1x Product B @ 300 (cost 200) = 300 rev, 100 profit
@@ -735,17 +740,19 @@ class SalesReturnAndDashboardAccuracyTests(APITestCase):
         )
         self.assertEqual(void_res.status_code, status.HTTP_200_OK)
 
-        # 4. Return 1x Product A from Invoice 1: refund 900, returned profit 300
+        # 4. Return 1x Product A from Invoice 1 via Stage 9 /api/sales/returns/: refund 900, returned profit 300
         return_payload = {
+            "invoice": inv1_id,
+            "refund_method": "CASH",
             "reason": "Customer returned 1 pack",
-            "items": [{"invoice_item_id": inv1_item_id, "quantity": "1.000"}]
+            "items": [{"invoice_item_id": inv1_item_id, "return_qty": "1.000", "condition": "RESTOCK"}]
         }
         ret_res = self.client.post(
-            f'/api/sales/invoices/{inv1_pub_id}/return/',
+            '/api/sales/returns/',
             data=return_payload,
             format='json'
         )
-        self.assertEqual(ret_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(ret_res.status_code, status.HTTP_201_CREATED, ret_res.data)
 
         # Fetch dashboard analytics
         dash_res = self.client.get('/api/sales/dashboard/?days=1')

@@ -361,6 +361,11 @@ class Invoice(ShopAwareModel):
         STOCK_CONFLICT = 'STOCK_CONFLICT', 'Stock Conflict'
         RESOLVED = 'RESOLVED', 'Resolved'
 
+    class OfflineCreditAction(models.TextChoices):
+        APPROVE_AND_POST_CREDIT = 'APPROVE_AND_POST_CREDIT', 'Approved & Posted Credit'
+        RECLASSIFY_AS_CASH = 'RECLASSIFY_AS_CASH', 'Reclassified as Cash'
+        REJECT_FOR_MANUAL_HANDLING = 'REJECT_FOR_MANUAL_HANDLING', 'Rejected for Manual Handling'
+
     invoice_number = models.CharField(
         max_length=50,
         db_index=True,
@@ -617,6 +622,22 @@ class Invoice(ShopAwareModel):
     )
     sync_resolved_at = models.DateTimeField(null=True, blank=True)
     sync_resolution_notes = models.TextField(blank=True, default='')
+    offline_credit_posted = models.BooleanField(
+        default=True,
+        help_text="False when an offline credit/cheque sale is held in PENDING_REVIEW until approved.",
+    )
+    offline_credit_action = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        choices=OfflineCreditAction.choices,
+        help_text="Explicit owner/manager decision applied to a held offline credit bill.",
+    )
+    resolved_flags = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Anomaly flags from sync_flags that have been individually reconciled.",
+    )
 
     class Meta:
         verbose_name = 'Invoice'

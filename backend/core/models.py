@@ -392,6 +392,10 @@ class ShopSettings(models.Model):
         default=False,
         help_text="Feature flag: Permits Credit/PD-Cheque sales while POS terminal is offline."
     )
+    lock_device_after_broken_chain = models.PositiveSmallIntegerField(
+        default=2,
+        help_text="Number of SHA-256 chain mismatches before an offline POS device is automatically locked.",
+    )
     multi_unit_enabled = models.BooleanField(
         default=False,
         help_text="Feature flag: Enables selling and receiving in multiple packaging units over a base unit."
@@ -782,6 +786,10 @@ class PosDevice(ShopAwareModel):
     last_seen_at = models.DateTimeField(auto_now=True)
     last_sequence_number = models.PositiveIntegerField(default=0)
     last_bill_hash = models.CharField(max_length=64, blank=True, default='')
+    broken_chain_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Cumulative number of broken SHA-256 hash-chain events detected for this device.",
+    )
 
     class Meta:
         verbose_name = 'POS Device'

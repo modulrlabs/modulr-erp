@@ -3,8 +3,9 @@
  * Sri Lankan privacy / corporate lawyer prior to commercial launch. */
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, FileText, Lock, ShieldCheck } from 'lucide-react';
-import { MODULR_WHATSAPP_DISPLAY } from '../../lib/pricing';
+import { getBankDetails } from '../../api/billing';
 
 interface PrivacySection {
   titleEn: string;
@@ -15,7 +16,11 @@ interface PrivacySection {
 
 // TODO: legal review — Confirm Data Protection Officer (DPO) appointment, statutory
 // retention durations, and Data Protection Authority (DPA Sri Lanka) registration details.
-const PRIVACY_SECTIONS: PrivacySection[] = [
+function buildPrivacySections(whatsappDisplay?: string | null): PrivacySection[] {
+  const supportLabel = whatsappDisplay?.trim()
+    ? `WhatsApp Support: ${whatsappDisplay.trim()}`
+    : 'Contact Modulrlabs Support via your in-app dashboard';
+  return [
   {
     titleEn: '1. Alignment with Sri Lanka Personal Data Protection Act, No. 9 of 2022 (PDPA)',
     titleSi: '1. 2022 අංක 9 දරන ශ්‍රී ලංකා පුද්ගලික දත්ත ආරක්ෂණ පනත (PDPA) සමඟ අනුකූලතාව',
@@ -59,15 +64,21 @@ const PRIVACY_SECTIONS: PrivacySection[] = [
   {
     titleEn: '6. Contact Address & Data Protection Inquiries',
     titleSi: '6. සම්බන්ධ කර ගැනීමේ ලිපිනය සහ දත්ත ආරක්ෂණ විමසීම්',
-    bodyEn:
-      `For privacy requests, data exports, or security disclosures, contact Modulrlabs Data Protection Desk: Address: [TODO: legal review — Registered Office Address, Colombo, Sri Lanka] | Email: privacy@modulrlabs.example (TODO: legal review) | WhatsApp Support: ${MODULR_WHATSAPP_DISPLAY}.`,
-    bodySi:
-      `පෞද්ගලිකත්ව විමසීම් හෝ දත්ත ඉවත් කිරීමේ ඉල්ලීම් සඳහා Modulrlabs අමතන්න: ලිපිනය: [TODO: legal review — ලියාපදිංචි කාර්යාල ලිපිනය, කොළඹ] | WhatsApp සහාය: ${MODULR_WHATSAPP_DISPLAY}.`,
+    bodyEn: `For privacy requests, data exports, or security disclosures, contact Modulrlabs Data Protection Desk: Address: [TODO: legal review — Registered Office Address, Colombo, Sri Lanka] | Email: privacy@modulrlabs.example (TODO: legal review) | ${supportLabel}.`,
+    bodySi: `පෞද්ගලිකත්ව විමසීම් හෝ දත්ත ඉවත් කිරීමේ ඉල්ලීම් සඳහා Modulrlabs අමතන්න: ලිපිනය: [TODO: legal review — ලියාපදිංචි කාර්යාල ලිපිනය, කොළඹ] | ${supportLabel}.`,
   },
 ];
+}
 
 export const PrivacyPage: React.FC = () => {
   const [lang, setLang] = useState<'BOTH' | 'EN' | 'SI'>('BOTH');
+  const { data: bankStatus } = useQuery({
+    queryKey: ['public', 'bank-details'],
+    queryFn: getBankDetails,
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const sections = buildPrivacySections(bankStatus?.whatsapp_display);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -132,7 +143,7 @@ export const PrivacyPage: React.FC = () => {
         </div>
 
         <div className="space-y-4">
-          {PRIVACY_SECTIONS.map((sec) => (
+          {sections.map((sec) => (
             <section
               key={sec.titleEn}
               className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-3"

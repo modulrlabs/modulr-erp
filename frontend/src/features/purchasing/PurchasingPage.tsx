@@ -26,6 +26,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { BulkImportModal } from '../../components/BulkImportModal';
 import { Can } from '../../components/Can';
 import { EmptyState } from '../../components/EmptyState';
@@ -142,12 +143,6 @@ export const PurchasingPage: React.FC = () => {
         has_payable: hasPayableOnly ? true : undefined,
       }),
     enabled: activeTab === 'suppliers',
-  });
-
-  const filterSuppliersQuery = useQuery({
-    queryKey: ['suppliers', { page_size: 100 }],
-    queryFn: () => getSuppliers({ page_size: 100 }),
-    enabled: activeTab === 'grns' || activeTab === 'payments',
   });
 
   const grnsQuery = useQuery({
@@ -314,8 +309,6 @@ export const PurchasingPage: React.FC = () => {
   const payTotal = paymentsQuery.data?.count ?? 0;
   const payHasNext = Boolean(paymentsQuery.data?.next);
   const payHasPrev = Boolean(paymentsQuery.data?.previous);
-
-  const dropdownSuppliers = filterSuppliersQuery.data?.results ?? [];
 
   const handleRefresh = () => {
     if (activeTab === 'suppliers') suppliersQuery.refetch();
@@ -778,22 +771,25 @@ export const PurchasingPage: React.FC = () => {
       {activeTab === 'grns' && (
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select
-              aria-label="Filter GRNs by supplier"
+            <AsyncSearchableSelect<Supplier>
+              ariaLabel="Filter GRNs by supplier"
               value={grnSupplierUuid}
-              onChange={(e) => {
-                setGrnSupplierUuid(e.target.value);
+              onChange={(nextUuid) => {
+                setGrnSupplierUuid(nextUuid);
                 setGrnPage(1);
               }}
-              className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm text-slate-700 bg-white focus:border-indigo-600 focus:outline-none"
-            >
-              <option value="">All Suppliers</option>
-              {dropdownSuppliers.map((s) => (
-                <option key={s.public_id} value={s.public_id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              fetchPage={({ page: p, pageSize, search }) =>
+                getSuppliers({ page: p, page_size: pageSize, search: search || undefined })
+              }
+              queryKeyPrefix={['suppliers', 'async-select']}
+              getOptionValue={(s) => s.public_id}
+              getOptionLabel={(s) => s.name}
+              getOptionSublabel={(s) => s.phone || s.contact_person || undefined}
+              allowClear
+              placeholder="All Suppliers"
+              clearLabel="All Suppliers"
+              searchPlaceholder="Search suppliers..."
+            />
 
             <input
               type="date"
@@ -964,22 +960,25 @@ export const PurchasingPage: React.FC = () => {
       {activeTab === 'payments' && (
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select
-              aria-label="Filter payments by supplier"
+            <AsyncSearchableSelect<Supplier>
+              ariaLabel="Filter payments by supplier"
               value={paySupplierUuid}
-              onChange={(e) => {
-                setPaySupplierUuid(e.target.value);
+              onChange={(nextUuid) => {
+                setPaySupplierUuid(nextUuid);
                 setPayPage(1);
               }}
-              className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm text-slate-700 bg-white focus:border-indigo-600 focus:outline-none"
-            >
-              <option value="">All Suppliers</option>
-              {dropdownSuppliers.map((s) => (
-                <option key={s.public_id} value={s.public_id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              fetchPage={({ page: p, pageSize, search }) =>
+                getSuppliers({ page: p, page_size: pageSize, search: search || undefined })
+              }
+              queryKeyPrefix={['suppliers', 'async-select']}
+              getOptionValue={(s) => s.public_id}
+              getOptionLabel={(s) => s.name}
+              getOptionSublabel={(s) => s.phone || s.contact_person || undefined}
+              allowClear
+              placeholder="All Suppliers"
+              clearLabel="All Suppliers"
+              searchPlaceholder="Search suppliers..."
+            />
 
             <input
               type="date"

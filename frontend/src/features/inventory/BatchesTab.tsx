@@ -9,9 +9,10 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { getProducts } from '../../api/inventory';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { usePermission } from '../../hooks/usePermission';
 import { formatLKR, formatQuantityFixed } from '../../lib/money';
-import type { ProductBatch } from '../../types/erp';
+import type { Product, ProductBatch } from '../../types/erp';
 import { getProductBatches } from './inventory.api';
 
 function getLocalDatePlusDays(days: number): string {
@@ -61,11 +62,6 @@ export const BatchesTab: React.FC = () => {
 
   const cutoff30 = useMemo(() => getLocalDatePlusDays(30), []);
 
-  const productsQuery = useQuery({
-    queryKey: ['products', { page_size: 100 }],
-    queryFn: () => getProducts({ page_size: 100 }),
-  });
-
   const batchesQuery = useQuery({
     queryKey: ['batches', { page, productUuid, hasStockOnly, expiringDays }],
     queryFn: () =>
@@ -77,7 +73,6 @@ export const BatchesTab: React.FC = () => {
       }),
   });
 
-  const products = productsQuery.data?.results ?? [];
   const batches = batchesQuery.data?.results ?? [];
   const totalCount = batchesQuery.data?.count ?? 0;
   const hasNext = Boolean(batchesQuery.data?.next);
@@ -87,23 +82,28 @@ export const BatchesTab: React.FC = () => {
     <div className="space-y-4">
       {/* Filter Toolbar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm flex flex-col lg:flex-row gap-3">
-        <div className="flex-1">
-          <select
-            aria-label="Filter batches by product"
+        <div className="flex-1 min-w-0">
+          <AsyncSearchableSelect<Product>
+            ariaLabel="Filter batches by product"
             value={productUuid}
-            onChange={(e) => {
-              setProductUuid(e.target.value);
+            onChange={(nextUuid) => {
+              setProductUuid(nextUuid);
               setPage(1);
             }}
-            className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm text-slate-700 bg-white focus:border-indigo-600 focus:outline-none"
-          >
-            <option value="">All Products</option>
-            {products.map((p) => (
-              <option key={p.public_id} value={p.public_id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            fetchPage={({ page: p, pageSize, search }) =>
+              getProducts({ page: p, page_size: pageSize, search: search || undefined })
+            }
+            queryKeyPrefix={['products', 'async-select']}
+            getOptionValue={(p) => p.public_id}
+            getOptionLabel={(p) => p.name}
+            getOptionSublabel={(p) =>
+              `Stock: ${formatQuantityFixed(p.stock_quantity)} ${p.unit_of_measure || 'pcs'}`
+            }
+            allowClear
+            placeholder="All Products"
+            clearLabel="All Products"
+            searchPlaceholder="Search products by name, SKU, barcode..."
+          />
         </div>
 
         <div className="sm:w-52">

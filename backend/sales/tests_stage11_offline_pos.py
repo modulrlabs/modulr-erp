@@ -452,7 +452,7 @@ class Stage11OfflineResilientPosTests(APITestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data['results'][0]['status'], 'STOCK_CONFLICT')
-        self.assertEqual(res.data['results'][1]['status'], 'FLAGGED')
+        self.assertEqual(res.data['results'][1]['status'], 'PENDING_REVIEW')
         self.assertIn('OFFLINE_CREDIT_DISABLED', res.data['results'][1]['sync_flags'])
 
         self.product.refresh_from_db()
@@ -460,10 +460,25 @@ class Stage11OfflineResilientPosTests(APITestCase):
         self.assertEqual(self.product.stock_quantity, Decimal('-5.000'))
         self.assertEqual(StockMovement.objects.filter(shop=self.shop, product=self.product).count(), 2)
 
+        # Customer balance stays 0.00 until OWNER approves & posts b2 credit
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.total_credit_balance, Decimal('0.00'))
+
+        self.client.force_authenticate(user=self.owner)
+        resolve_b2 = self.client.post(
+            f"/api/sales/offline-sync/{res.data['results'][1]['public_id']}/resolve/",
+            {'action': 'APPROVE_AND_POST_CREDIT', 'notes': 'Owner approved credit sale'},
+            format='json',
+        )
+        self.assertEqual(resolve_b2.status_code, status.HTTP_200_OK, resolve_b2.data)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.total_credit_balance, Decimal('330.00'))
+
         # Enable allow_offline_credit_sales=True -> Credit above customer's Rs. 500 limit flags CREDIT_LIMIT_EXCEEDED
         self.shop.settings.allow_offline_credit_sales = True
         self.shop.settings.save(update_fields=['allow_offline_credit_sales'])
 
+        self.client.force_authenticate(user=self.cashier)
         b3, _ = self._make_signed_bill(
             device_uuid=dev_uuid,
             device_code='DEV01',
@@ -479,7 +494,7 @@ class Stage11OfflineResilientPosTests(APITestCase):
             {'device_uuid': dev_uuid, 'bills': [b3]},
             format='json',
         )
-        self.assertEqual(r3.data['results'][0]['status'], 'FLAGGED')
+        self.assertEqual(r3.data['results'][0]['status'], 'PENDING_REVIEW')
         self.assertIn('CREDIT_LIMIT_EXCEEDED', r3.data['results'][0]['sync_flags'])
 
     def test_batch_cap_tenant_spoofing_and_owner_review_reconciliation(self):

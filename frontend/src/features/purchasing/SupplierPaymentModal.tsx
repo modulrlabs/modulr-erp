@@ -3,6 +3,7 @@ import axios from 'axios';
 import Decimal from 'decimal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle, Calendar, CheckSquare, X } from 'lucide-react';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { formatLKR, formatMoneyFixed, parseMoney, sumMoney } from '../../lib/money';
 import type {
   Supplier,
@@ -41,6 +42,9 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
   const [supplierId, setSupplierId] = useState(() =>
     initialSupplier ? String(initialSupplier.id) : ''
   );
+  const [selectedSupplierState, setSelectedSupplierState] = useState<Supplier | null>(
+    () => initialSupplier ?? null
+  );
   const [amountPaid, setAmountPaid] = useState('');
   const [paymentDate, setPaymentDate] = useState(getLocalTodayStr);
   const [paymentMethod, setPaymentMethod] = useState<SupplierPaymentMethod>('CASH');
@@ -54,19 +58,14 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
   const [allowAdvance, setAllowAdvance] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const { data: suppliersData } = useQuery({
-    queryKey: ['suppliers', { page_size: 100 }],
-    queryFn: () => getSuppliers({ page_size: 100 }),
-    enabled: isOpen,
-  });
-
-  const suppliers = useMemo(() => suppliersData?.results ?? [], [suppliersData]);
   const selectedSupplier = useMemo(() => {
     if (initialSupplier && String(initialSupplier.id) === supplierId) {
       return initialSupplier;
     }
-    return suppliers.find((s) => String(s.id) === supplierId) ?? null;
-  }, [initialSupplier, suppliers, supplierId]);
+    return selectedSupplierState && String(selectedSupplierState.id) === supplierId
+      ? selectedSupplierState
+      : null;
+  }, [initialSupplier, selectedSupplierState, supplierId]);
 
   const ledgerQuery = useQuery({
     queryKey: ['supplier-ledger', selectedSupplier?.public_id],
@@ -148,8 +147,9 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSupplierChange = (nextId: string) => {
+  const handleSupplierChange = (nextId: string, picked: Supplier | null) => {
     setSupplierId(nextId);
+    setSelectedSupplierState(picked);
     setManualAllocations({});
     setAllowAdvance(false);
     setFormError(null);
@@ -280,20 +280,26 @@ export const SupplierPaymentModal: React.FC<SupplierPaymentModalProps> = ({
               <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
                 Supplier *
               </label>
-              <select
-                required
+              <AsyncSearchableSelect<Supplier>
+                ariaLabel="Select Supplier"
                 disabled={Boolean(initialSupplier)}
                 value={supplierId}
-                onChange={(e) => handleSupplierChange(e.target.value)}
-                className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none disabled:bg-slate-100"
-              >
-                <option value="">-- Select Supplier --</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} (Payable: {formatLKR(s.total_payable_balance)})
-                  </option>
-                ))}
-              </select>
+                onChange={(val, picked) => handleSupplierChange(val, picked)}
+                fetchPage={({ page: p, pageSize, search }) =>
+                  getSuppliers({ page: p, page_size: pageSize, search: search || undefined })
+                }
+                queryKeyPrefix={['suppliers', 'async-select']}
+                getOptionValue={(s) => String(s.id)}
+                getOptionLabel={(s) => s.name}
+                getOptionSublabel={(s) =>
+                  `Payable: ${formatLKR(s.total_payable_balance)}${
+                    s.phone ? ` • ${s.phone}` : ''
+                  }`
+                }
+                selectedLabelFallback={selectedSupplier?.name}
+                placeholder="-- Select Supplier --"
+                searchPlaceholder="Search suppliers by name or phone..."
+              />
             </div>
 
             <div>

@@ -1,5 +1,7 @@
 import django_filters
 
+from core.filters import ShopScopedUUIDFilter
+
 from .models import (
     Customer,
     Invoice,
@@ -21,7 +23,11 @@ class InvoiceFilter(django_filters.FilterSet):
     )
     date_from = django_filters.DateFilter(field_name='created_at__date', lookup_expr='gte')
     date_to = django_filters.DateFilter(field_name='created_at__date', lookup_expr='lte')
-    customer = django_filters.NumberFilter(field_name='customer_id')
+    customer = ShopScopedUUIDFilter(
+        field_name='customer',
+        lookup_path='customer__public_id',
+        shop_path='customer__shop',
+    )
 
     class Meta:
         model = Invoice
@@ -88,8 +94,16 @@ class StoreExpenseFilter(django_filters.FilterSet):
 
 class SalesReturnFilter(django_filters.FilterSet):
     refund_method = django_filters.CharFilter(field_name='refund_method', lookup_expr='iexact')
-    processed_by = django_filters.NumberFilter(field_name='processed_by_id')
-    invoice = django_filters.NumberFilter(field_name='invoice_id')
+    processed_by = ShopScopedUUIDFilter(
+        field_name='processed_by',
+        lookup_path='processed_by__public_id',
+        shop_path='processed_by__shop',
+    )
+    invoice = ShopScopedUUIDFilter(
+        field_name='invoice',
+        lookup_path='invoice__public_id',
+        shop_path='invoice__shop',
+    )
     date_from = django_filters.DateFilter(field_name='created_at__date', lookup_expr='gte')
     date_to = django_filters.DateFilter(field_name='created_at__date', lookup_expr='lte')
 
@@ -99,10 +113,26 @@ class SalesReturnFilter(django_filters.FilterSet):
 
 
 class PriceListItemFilter(django_filters.FilterSet):
-    price_list = django_filters.NumberFilter(field_name='price_list_id')
-    price_list_public_id = django_filters.UUIDFilter(field_name='price_list__public_id')
-    product = django_filters.NumberFilter(field_name='product_id')
-    unit = django_filters.NumberFilter(field_name='unit_id')
+    price_list = ShopScopedUUIDFilter(
+        field_name='price_list',
+        lookup_path='price_list__public_id',
+        shop_path='price_list__shop',
+    )
+    price_list_public_id = ShopScopedUUIDFilter(
+        field_name='price_list_public_id',
+        lookup_path='price_list__public_id',
+        shop_path='price_list__shop',
+    )
+    product = ShopScopedUUIDFilter(
+        field_name='product',
+        lookup_path='product__public_id',
+        shop_path='product__shop',
+    )
+    unit = ShopScopedUUIDFilter(
+        field_name='unit',
+        lookup_path='unit__public_id',
+        shop_path='unit__shop',
+    )
 
     class Meta:
         model = PriceListItem

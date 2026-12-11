@@ -18,10 +18,32 @@ export interface PriceListQueryParams {
 export async function getPriceLists(
   params: PriceListQueryParams = {}
 ): Promise<PaginatedResponse<PriceList>> {
+  const cleanParams: Record<string, string | number> = {};
+  if (params.page) cleanParams.page = params.page;
+  if (params.page_size) cleanParams.page_size = params.page_size;
+  if (params.search?.trim()) cleanParams.search = params.search.trim();
+
   const response = await apiClient.get<PaginatedResponse<PriceList>>('/sales/price-lists/', {
-    params,
+    params: cleanParams,
   });
   return response.data;
+}
+
+export async function getAllPriceLists(): Promise<PaginatedResponse<PriceList>> {
+  const firstPage = await getPriceLists({ page: 1, page_size: 50 });
+  const aggregated = [...firstPage.results];
+  let nextUrl = firstPage.next;
+  let page = 2;
+  while (nextUrl && page <= 20) {
+    const nextPage = await getPriceLists({ page, page_size: 50 });
+    aggregated.push(...nextPage.results);
+    nextUrl = nextPage.next;
+    page += 1;
+  }
+  return {
+    ...firstPage,
+    results: aggregated,
+  };
 }
 
 export async function createPriceList(payload: CreatePriceListPayload): Promise<PriceList> {

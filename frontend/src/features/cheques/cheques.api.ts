@@ -40,13 +40,30 @@ export async function getPDCheques(
 }
 
 export async function getUpcomingPDCheques(): Promise<PaginatedResponse<PDCheque>> {
-  const response = await apiClient.get<PaginatedResponse<PDCheque>>(
+  const firstPage = await apiClient.get<PaginatedResponse<PDCheque>>(
     '/sales/pd-cheques/upcoming/',
     {
-      params: { page_size: 100 },
+      params: { page: 1, page_size: 50 },
     }
   );
-  return response.data;
+  const aggregated = [...firstPage.data.results];
+  let nextUrl = firstPage.data.next;
+  let page = 2;
+  while (nextUrl && page <= 10) {
+    const nextPage = await apiClient.get<PaginatedResponse<PDCheque>>(
+      '/sales/pd-cheques/upcoming/',
+      {
+        params: { page, page_size: 50 },
+      }
+    );
+    aggregated.push(...nextPage.data.results);
+    nextUrl = nextPage.data.next;
+    page += 1;
+  }
+  return {
+    ...firstPage.data,
+    results: aggregated,
+  };
 }
 
 export async function createPDCheque(payload: CreatePDChequePayload): Promise<PDCheque> {

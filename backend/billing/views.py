@@ -27,7 +27,9 @@ from .providers import (
     PayHereProvider,
     build_billing_whatsapp_url,
     get_bank_transfer_details,
+    get_bank_transfer_public_payload,
     get_payment_provider,
+    is_bank_details_configured,
 )
 from .receipts import generate_subscription_invoice_pdf
 from .serializers import (
@@ -82,14 +84,30 @@ class BillingPlansView(APIView):
     @extend_schema(responses={200: dict}, summary="List SaaS subscription plans and bank transfer config")
     def get(self, request, *args, **kwargs):
         plans = Plan.objects.filter(is_active=True).order_by('sort_order', 'id')
+        details = get_bank_transfer_details()
         return Response(
             {
                 'plans': PlanSerializer(plans, many=True).data,
-                'bank_details': get_bank_transfer_details(),
+                'configured': is_bank_details_configured(details),
+                'bank_details': details,
                 'payhere_enabled': PayHereProvider().is_enabled,
             },
             status=status.HTTP_200_OK,
         )
+
+
+class BankDetailsView(APIView):
+    """
+    Publicly readable single source of truth for settlement bank details
+    (`GET /api/billing/bank-details/`). Returns `"configured": false` when env vars
+    are missing or still using placeholder defaults.
+    """
+
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(responses={200: dict}, summary="Get configured bank transfer details")
+    def get(self, request, *args, **kwargs):
+        return Response(get_bank_transfer_public_payload(), status=status.HTTP_200_OK)
 
 
 class BillingQuoteView(APIView):

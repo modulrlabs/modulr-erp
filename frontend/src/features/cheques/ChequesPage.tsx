@@ -14,9 +14,16 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { AsyncSearchableSelect } from '../../components/AsyncSearchableSelect';
 import { Can } from '../../components/Can';
 import { formatLKR, formatMoneyFixed, parseMoney, sumMoney } from '../../lib/money';
-import type { PDCheque, PDChequeDirection, PDChequeStatus } from '../../types/erp';
+import type {
+  Customer,
+  PDCheque,
+  PDChequeDirection,
+  PDChequeStatus,
+  Supplier,
+} from '../../types/erp';
 import { getCustomers } from '../customers/customers.api';
 import { getSuppliers } from '../purchasing/purchasing.api';
 import {
@@ -66,7 +73,6 @@ export const ChequesPage: React.FC = () => {
 
   // Add PD Cheque Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [customerSearch, setCustomerSearch] = useState('');
   const [newCheque, setNewCheque] = useState({
     direction: 'INCOMING' as PDChequeDirection,
     customer: '',
@@ -104,22 +110,9 @@ export const ChequesPage: React.FC = () => {
       }),
   });
 
-  const { data: suppliersModalData } = useQuery({
-    queryKey: ['suppliers', { page_size: 100 }],
-    queryFn: () => getSuppliers({ page_size: 100 }),
-    enabled: isAddModalOpen,
-  });
-  const suppliersList = suppliersModalData?.results ?? [];
-
   const { data: upcomingData } = useQuery({
     queryKey: ['cheques', 'upcoming'],
     queryFn: getUpcomingPDCheques,
-  });
-
-  const { data: customersData } = useQuery({
-    queryKey: ['customers', { page_size: 100 }],
-    queryFn: () => getCustomers({ page_size: 100 }),
-    enabled: isAddModalOpen,
   });
 
   const upcomingCheques = useMemo(() => upcomingData?.results ?? [], [upcomingData]);
@@ -128,15 +121,6 @@ export const ChequesPage: React.FC = () => {
     () => sumMoney(upcomingCheques.map((c) => c.amount)),
     [upcomingCheques]
   );
-
-  const filteredModalCustomers = useMemo(() => {
-    const list = customersData?.results ?? [];
-    const q = customerSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (c) => c.name.toLowerCase().includes(q) || (c.phone && c.phone.toLowerCase().includes(q))
-    );
-  }, [customersData, customerSearch]);
 
   const createMutation = useMutation({
     mutationFn: createPDCheque,
@@ -155,7 +139,6 @@ export const ChequesPage: React.FC = () => {
         due_date: '',
         notes: '',
       });
-      setCustomerSearch('');
       setAddError(null);
     },
     onError: (err: unknown) => {
@@ -643,43 +626,44 @@ export const ChequesPage: React.FC = () => {
                   <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
                     Customer (Optional)
                   </label>
-                  <input
-                    type="text"
-                    value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)}
-                    placeholder="Filter customer list..."
-                    className="mb-1.5 block w-full min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none"
-                  />
-                  <select
+                  <AsyncSearchableSelect<Customer>
+                    ariaLabel="Select customer for cheque"
                     value={newCheque.customer}
-                    onChange={(e) => setNewCheque({ ...newCheque, customer: e.target.value })}
-                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                  >
-                    <option value="">-- No Customer Linked --</option>
-                    {filteredModalCustomers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.phone ? `(${c.phone})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setNewCheque({ ...newCheque, customer: val })}
+                    fetchPage={({ page: p, pageSize, search }) =>
+                      getCustomers({ page: p, page_size: pageSize, search: search || undefined })
+                    }
+                    queryKeyPrefix={['customers', 'async-select']}
+                    getOptionValue={(c) => String(c.id)}
+                    getOptionLabel={(c) => c.name}
+                    getOptionSublabel={(c) => c.phone || 'No phone'}
+                    allowClear
+                    placeholder="-- No Customer Linked --"
+                    clearLabel="-- No Customer Linked --"
+                    searchPlaceholder="Search customers by name or phone..."
+                  />
                 </div>
               ) : (
                 <div>
                   <label className="block text-slate-700 font-bold uppercase tracking-wider mb-1">
                     Supplier (Optional)
                   </label>
-                  <select
+                  <AsyncSearchableSelect<Supplier>
+                    ariaLabel="Select supplier for cheque"
                     value={newCheque.supplier}
-                    onChange={(e) => setNewCheque({ ...newCheque, supplier: e.target.value })}
-                    className="block w-full min-h-[44px] rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
-                  >
-                    <option value="">-- No Supplier Linked --</option>
-                    {suppliersList.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} {s.phone ? `(${s.phone})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setNewCheque({ ...newCheque, supplier: val })}
+                    fetchPage={({ page: p, pageSize, search }) =>
+                      getSuppliers({ page: p, page_size: pageSize, search: search || undefined })
+                    }
+                    queryKeyPrefix={['suppliers', 'async-select']}
+                    getOptionValue={(s) => String(s.id)}
+                    getOptionLabel={(s) => s.name}
+                    getOptionSublabel={(s) => s.phone || s.contact_person || undefined}
+                    allowClear
+                    placeholder="-- No Supplier Linked --"
+                    clearLabel="-- No Supplier Linked --"
+                    searchPlaceholder="Search suppliers by name or phone..."
+                  />
                 </div>
               )}
 
