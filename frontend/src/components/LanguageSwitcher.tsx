@@ -49,7 +49,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ compact = fa
 
   return (
     <div
-      className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-xs"
+      className="inline-flex min-h-11 items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5"
       role="group"
       aria-label={t('nav.languageLabel')}
     >
@@ -64,9 +64,9 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ compact = fa
             onClick={() => void handleChange(lang.code)}
             aria-pressed={active}
             title={lang.label}
-            className={`min-h-9 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+            className={`min-h-9 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
               active
-                ? 'bg-indigo-600 text-white'
+                ? 'bg-blue-700 text-white'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
