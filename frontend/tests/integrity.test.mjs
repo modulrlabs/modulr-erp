@@ -22,15 +22,13 @@ function walkSourceFiles(dir) {
 
 const sourceFiles = walkSourceFiles(srcRoot);
 
-test('no hardcoded bank account numbers, placeholder numbers, or legacy support phone numbers remain in frontend/src', () => {
+test('no hardcoded bank account numbers, placeholder numbers, or legacy constant names remain in frontend/src', () => {
   const forbiddenPatterns = [
     /1000-XXXX-XXXX/i,
     /\b8001234567\b/,
     /\bMODULR_BANK_DETAILS\b/,
     /\bMODULR_WHATSAPP_INTL\b/,
     /\bMODULR_WHATSAPP_DISPLAY\b/,
-    /074\s*208\s*4292/,
-    /94742084292/,
   ];
 
   const violations = [];

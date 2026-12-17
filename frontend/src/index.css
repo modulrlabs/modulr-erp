@@ -3,10 +3,9 @@
 @layer base {
   :root {
     font-family:
+      'Inter',
       'Noto Sans Sinhala',
       'Iskoola Pota',
-      'Noto Sans Tamil',
-      'Latha',
       system-ui,
       -apple-system,
       BlinkMacSystemFont,
@@ -16,8 +15,29 @@
     font-size-adjust: from-font;
   }
 
+  :lang(si) {
+    line-height: 1.65;
+  }
+
+  :lang(ta) {
+    font-family:
+      'Inter',
+      'Noto Sans Tamil',
+      'Latha',
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI',
+      Roboto,
+      sans-serif;
+  }
+
   @supports not (font-size-adjust: from-font) {
-    :lang(si),
+    :lang(si) {
+      line-height: 1.65;
+      font-size: 0.96em;
+    }
+
     :lang(ta) {
       line-height: 1.6;
       font-size: 0.96em;
@@ -27,7 +47,21 @@
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
     font-family: inherit;
+    line-height: 1.5;
+    text-align: start;
   }
+}
+
+.landing-faq details > summary {
+  list-style: none;
+}
+
+.landing-faq details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.landing-faq details[open] > summary .faq-chevron {
+  transform: rotate(180deg);
 }
 
 dialog.help-dialog::backdrop {

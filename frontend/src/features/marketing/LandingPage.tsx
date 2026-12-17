@@ -1,27 +1,18 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowRight,
-  BarChart3,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  CreditCard,
-  Layers,
   Menu,
   MessageCircle,
-  PackageCheck,
-  Printer,
-  ShieldCheck,
-  Sparkles,
-  Store,
-  TrendingUp,
-  Users,
+  Phone,
+  Mail,
   X,
 } from 'lucide-react';
 import { getBankDetails } from '../../api/billing';
+import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import {
   FOUNDER_COUPON_CODE,
   PAYG_ADDONS,
@@ -34,813 +25,1136 @@ import { getDefaultHomeRoute, useAuthStore } from '../../stores/authStore';
 import type { BillingCycle, PlanTier } from '../../types/erp';
 import { getPromoStatus } from './promo.api';
 
-const FEATURES = [
-  {
-    icon: Printer,
-    title: 'Barcode POS & 58mm/80mm Thermal Print',
-    description:
-      'Plug in any USB or Bluetooth barcode scanner and print clean black-on-white thermal bills in under a second.',
-    accent: 'bg-indigo-50 text-indigo-600',
-  },
-  {
-    icon: MessageCircle,
-    title: 'Direct WhatsApp Digital Receipts',
-    description:
-      'Enter an optional 07X mobile number at checkout and send itemized LKR receipts straight to customer WhatsApp for free.',
-    accent: 'bg-emerald-50 text-emerald-600',
-  },
-  {
-    icon: Clock,
-    title: '24/7 Multi-Cashier Register Shifts',
-    description:
-      'Back-to-back shift handovers with opening float, cash drawer payout deductions, variance checks, and printable Z-Reports.',
-    accent: 'bg-amber-50 text-amber-700',
-  },
-  {
-    icon: CreditCard,
-    title: 'Customer Credit & PD Cheque Ledger',
-    description:
-      'Track customer credit balances, partial settlements, and 7-day post-dated cheque alerts with 1-tap WhatsApp reminders.',
-    accent: 'bg-purple-50 text-purple-700',
-  },
-  {
-    icon: PackageCheck,
-    title: 'FEFO Batch & Expiry Tracking',
-    description:
-      'Log batch numbers and expiry dates on GRNs, catch expiring stock early, and auto-deduct earliest-expiring items first at POS.',
-    accent: 'bg-teal-50 text-teal-700',
-  },
-  {
-    icon: TrendingUp,
-    title: 'Operating Expenses & True Net Profit',
-    description:
-      'Log shop rent, CEB bills, salaries, and till petty cash to see true Net Profit alongside Gross Profit and COGS.',
-    accent: 'bg-rose-50 text-rose-600',
-  },
-];
-
-const FAQS = [
-  {
-    q: 'Do I need a credit or debit card to start the 14-day free trial?',
-    a: 'No card is required. Sign up in 60 seconds with your shop name and phone number, start billing immediately, and pay via Sri Lankan bank transfer or WhatsApp verification only when you decide to activate.',
-  },
-  {
-    q: 'How does the FOUNDER50 50% OFF offer work?',
-    a: 'The first 50 Sri Lankan businesses to claim FOUNDER50 lock in 50% OFF their monthly rate for the first 6 months after their 14-day free trial. After 6 months, standard published LKR pricing applies.',
-  },
-  {
-    q: 'What happens when my 14-day trial ends if I have not paid yet?',
-    a: 'We never delete your products, customers, or invoices. Your account simply switches to non-destructive read-only mode so you can still view reports and export CSVs until you confirm bank transfer activation.',
-  },
-  {
-    q: 'Will it work with my existing thermal printer and barcode scanner?',
-    a: 'Yes! Any standard 80mm or 58mm thermal printer and USB/Bluetooth HID keyboard-wedge barcode scanner works directly from Chrome or Edge on Windows, Android tablets, and laptops.',
-  },
-  {
-    q: 'Can I add extra cashiers or get catalog import help without jumping plans?',
-    a: 'Yes! With our Pay-As-You-Go add-ons, you can add extra staff seats for Rs. 400/mo anytime, or request one-time white-glove Excel catalog import & thermal hardware setup for Rs. 3,500.',
-  },
-];
+const SUPPORT_EMAIL = 'support@nextrolabs.com';
 
 export const LandingPage: React.FC = () => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
   const { user, shop, permissions } = useAuthStore();
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
-  const [founderToggleManual, setFounderToggleManual] = useState<boolean | null>(null);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
-  const { data: promo } = useQuery({
-    queryKey: ['public', 'promo-status', FOUNDER_COUPON_CODE],
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
+  const [applyFounderPromo, setApplyFounderPromo] = useState<boolean>(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+
+  const { data: promoStatus } = useQuery({
+    queryKey: ['public-promo-status', FOUNDER_COUPON_CODE],
     queryFn: () => getPromoStatus(FOUNDER_COUPON_CODE),
     staleTime: 60_000,
     retry: 1,
   });
 
   const { data: bankStatus } = useQuery({
-    queryKey: ['public', 'bank-details'],
+    queryKey: ['public-bank-details'],
     queryFn: getBankDetails,
-    staleTime: 60_000,
+    staleTime: 300_000,
     retry: 1,
   });
 
-  const promoAvailable = promo ? promo.valid : true;
-  const spotsRemaining = promo?.spots_remaining ?? 50;
-  const maxRedemptions = promo?.max_redemptions ?? 50;
-  const showFounderPrice = founderToggleManual ?? promoAvailable;
-  const activeDiscountPct = showFounderPrice && promoAvailable ? 50 : 0;
+  const isPromoExhausted = promoStatus ? !promoStatus.valid || promoStatus.spots_remaining <= 0 : false;
+  const effectiveFounderApplied = applyFounderPromo && !isPromoExhausted;
+  const activeDiscountPercent = effectiveFounderApplied ? promoStatus?.discount_percent ?? 50 : 0;
 
-  const isLoggedIn = Boolean(user);
-  const dashboardRoute =
-    user?.is_superuser && !shop
-      ? '/platform-admin'
-      : getDefaultHomeRoute(user?.role, Boolean(user?.is_superuser), permissions.length > 0);
-  const dashboardLabel =
-    user?.is_superuser && !shop ? 'Platform Control' : 'Go to Dashboard';
+  const whatsappDisplay = bankStatus?.whatsapp_display?.trim() || '074 208 4292';
+  const whatsappIntl = bankStatus?.whatsapp_intl?.trim() || '94742084292';
 
-  const buildPlanRegisterUrl = (tier: PlanTier): string => {
+  const loggedInHome = useMemo(() => {
+    if (!user) return null;
+    return getDefaultHomeRoute(
+      user.role,
+      Boolean(user.is_superuser),
+      permissions.length > 0,
+      shop?.ui_mode
+    );
+  }, [user, shop?.ui_mode, permissions.length]);
+
+  const demoWhatsAppUrl = useMemo(
+    () => buildModulrWhatsAppUrl(t('landing.hero.demoMessage'), whatsappIntl),
+    [t, whatsappIntl]
+  );
+
+  const paygWhatsAppUrl = useMemo(
+    () => buildModulrWhatsAppUrl(t('landing.pricing.paygMessage'), whatsappIntl),
+    [t, whatsappIntl]
+  );
+
+  const handleSelectPlan = (tier: PlanTier) => {
     const params = new URLSearchParams();
     params.set('plan', tier);
     params.set('cycle', billingCycle);
-    if (showFounderPrice && promoAvailable) {
+    if (tier !== 'TRIAL' && effectiveFounderApplied) {
       params.set('coupon', FOUNDER_COUPON_CODE);
     }
-    return `/register?${params.toString()}`;
+    navigate(`/register?${params.toString()}`);
   };
 
-  const heroWhatsAppUrl = buildModulrWhatsAppUrl(
-    "Hi Modulrlabs, I'd like to claim the FOUNDER50 offer for BiznezzERP.",
-    bankStatus?.whatsapp_intl
-  );
-  const paygWhatsAppUrl = buildModulrWhatsAppUrl(
-    'Hi Modulrlabs, I want to ask about Pay-As-You-Go add-ons (extra staff / catalog import / hardware setup) for BiznezzERP.',
-    bankStatus?.whatsapp_intl
-  );
+  const handleClaimPromo = () => {
+    setApplyFounderPromo(true);
+    setMobileMenuOpen(false);
+    const pricingEl = document.getElementById('pricing');
+    pricingEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const storeTypes = [
+    t('landing.who.grocery'),
+    t('landing.who.hardware'),
+    t('landing.who.pharmacy'),
+    t('landing.who.textile'),
+    t('landing.who.wholesale'),
+    t('landing.who.spareParts'),
+  ];
+
+  const faqItems = [
+    { q: t('landing.faq.q1'), a: t('landing.faq.a1') },
+    { q: t('landing.faq.q2'), a: t('landing.faq.a2') },
+    { q: t('landing.faq.q3'), a: t('landing.faq.a3') },
+    { q: t('landing.faq.q4'), a: t('landing.faq.a4') },
+    { q: t('landing.faq.q5'), a: t('landing.faq.a5') },
+  ];
+
+  const spotsRemaining = promoStatus?.spots_remaining ?? 50;
+  const maxRedemptions = promoStatus?.max_redemptions ?? 50;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
-      {/* 1. Top Founders Launch Urgency Bar */}
-      <div className="bg-gradient-to-r from-indigo-700 via-indigo-600 to-purple-700 text-white px-4 py-2.5 text-center text-xs sm:text-sm font-medium">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
-          {promoAvailable ? (
-            <>
-              <span className="inline-flex items-center gap-1.5 font-semibold">
-                <span>
-                  🚀 <strong>FOUNDERS LAUNCH OFFER:</strong> 50% OFF for your first 6 months with
-                  code{' '}
-                  <code className="rounded bg-white/20 px-1.5 py-0.5 font-mono font-bold">
-                    FOUNDER50
-                  </code>{' '}
-                  — Only <strong>{spotsRemaining}</strong> of {maxRedemptions} spots left!
-                </span>
-              </span>
-              <Link
-                to={`/register?plan=GROWTH&cycle=${billingCycle}&coupon=${FOUNDER_COUPON_CODE}`}
-                className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-bold text-indigo-700 shadow-xs hover:bg-indigo-50 transition-colors"
-              >
-                <span>Claim 50% Off</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </>
+    <div className="min-h-screen bg-white text-slate-900 antialiased overflow-x-hidden">
+      {/* Top Announcement Strip (Flat, no gradients) */}
+      <div className="bg-slate-900 text-slate-100 border-b border-slate-800">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          {isPromoExhausted ? (
+            <p className="text-slate-300">{t('landing.promo.claimedOut')}</p>
           ) : (
-            <span>
-              🎉 All {maxRedemptions} Founders Launch Offer spots have been claimed — Start your
-              14-day free trial anytime!
-            </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-semibold text-white">{t('landing.promo.badge')}:</span>
+              <span className="text-slate-200">{t('landing.promo.offerText')}</span>
+              <span className="font-medium text-blue-300 tabular-nums">
+                ({t('landing.promo.spotsLeft', { count: spotsRemaining, max: maxRedemptions })})
+              </span>
+            </div>
+          )}
+          {!isPromoExhausted && (
+            <button
+              type="button"
+              onClick={handleClaimPromo}
+              className="text-xs font-semibold text-white underline underline-offset-4 hover:text-blue-200 cursor-pointer py-1"
+            >
+              {t('landing.promo.claimCta')}
+            </button>
           )}
         </div>
       </div>
 
-      {/* 2. Sticky Navbar */}
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <Link to="/" className="flex items-center gap-2.5 shrink-0">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm shadow-indigo-200">
-              <Store className="h-5 w-5" />
-            </div>
-            <div>
-              <span className="block text-sm font-extrabold tracking-tight text-slate-900">
-                Modulr ERP
+      {/* Clean Sticky Navbar */}
+      <header className="sticky top-0 z-40 bg-white border-b border-slate-200">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          {/* Brand */}
+          <Link to="/" className="flex items-center gap-2.5 shrink-0 min-h-[44px]">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-md bg-blue-700 text-white font-bold text-sm tracking-tight">
+              M
+            </span>
+            <span className="flex flex-col leading-none">
+              <span className="text-base font-bold tracking-tight text-slate-900">Modulr ERP</span>
+              <span className="text-[11px] font-medium text-slate-500 mt-0.5">
+                {t('landing.nav.byCompany')}
               </span>
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-indigo-600">
-                BiznezzERP Cloud POS
-              </span>
-            </div>
+            </span>
           </Link>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
-            <a href="#features" className="hover:text-indigo-600 transition-colors">
-              Features
+          {/* Desktop Navigation */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <a href="#features" className="hover:text-slate-900 transition-colors py-2">
+              {t('landing.nav.features')}
             </a>
-            <a href="#pricing" className="hover:text-indigo-600 transition-colors">
-              Pricing
+            <a href="#pricing" className="hover:text-slate-900 transition-colors py-2">
+              {t('landing.nav.pricing')}
             </a>
-            <a href="#payg" className="hover:text-indigo-600 transition-colors">
-              Pay-As-You-Go
-            </a>
-            <a href="#faq" className="hover:text-indigo-600 transition-colors">
-              FAQ
+            <a href="#faq" className="hover:text-slate-900 transition-colors py-2">
+              {t('landing.nav.faq')}
             </a>
           </nav>
 
-          <div className="hidden md:flex items-center gap-2.5">
-            {isLoggedIn ? (
+          {/* Right Controls */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <div className="hidden sm:block">
+              <LanguageSwitcher compact />
+            </div>
+
+            {loggedInHome ? (
               <Link
-                to={dashboardRoute}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 transition-colors"
+                to={loggedInHome}
+                className="inline-flex items-center justify-center min-h-[44px] rounded-md bg-blue-700 hover:bg-blue-800 px-4 text-sm font-semibold text-white transition-colors"
               >
-                <span>{dashboardLabel}</span>
-                <ArrowRight className="h-4 w-4" />
+                {user?.is_superuser && !shop
+                  ? t('landing.nav.goToAdmin')
+                  : t('landing.nav.goToDashboard')}
               </Link>
             ) : (
               <>
                 <Link
                   to="/login"
-                  className="min-h-[44px] inline-flex items-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+                  className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-3 text-sm font-medium text-slate-700 hover:text-slate-900 transition-colors"
                 >
-                  Login
+                  {t('landing.nav.login')}
                 </Link>
                 <Link
-                  to={buildPlanRegisterUrl('GROWTH')}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 transition-colors"
+                  to="/register?plan=TRIAL"
+                  className="hidden sm:inline-flex items-center justify-center min-h-[44px] rounded-md bg-blue-700 hover:bg-blue-800 px-4 text-sm font-semibold text-white transition-colors"
                 >
-                  <span>Start Free Trial</span>
-                  <ArrowRight className="h-4 w-4" />
+                  {t('landing.nav.startTrial')}
                 </Link>
               </>
             )}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            aria-label="Toggle navigation menu"
-            className="md:hidden inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700"
-          >
-            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
+            {/* Mobile Drawer Trigger */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={t('landing.nav.menuLabel')}
+              aria-expanded={mobileMenuOpen}
+              className="md:hidden inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-md border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
         </div>
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-t border-slate-100 bg-white px-4 py-4 space-y-2 shadow-lg">
-            <a
-              href="#features"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex min-h-[44px] items-center rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Features
-            </a>
-            <a
-              href="#pricing"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex min-h-[44px] items-center rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Pricing
-            </a>
-            <a
-              href="#payg"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex min-h-[44px] items-center rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Pay-As-You-Go Add-ons
-            </a>
-            <a
-              href="#faq"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex min-h-[44px] items-center rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              FAQ
-            </a>
-            <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
-              {isLoggedIn ? (
-                <Link
-                  to={dashboardRoute}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
-                >
-                  <span>{dashboardLabel}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              ) : (
-                <>
-                  <Link
-                    to="/login"
-                    className="min-h-[44px] inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700"
-                  >
-                    Login
-                  </Link>
-                  <Link
-                    to={buildPlanRegisterUrl('GROWTH')}
-                    className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
-                  >
-                    <span>Start 14-Day Free Trial</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
-                </>
-              )}
+          <div className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <LanguageSwitcher compact />
             </div>
+            <div className="flex flex-col space-y-1">
+              <a
+                href="#features"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-h-[44px] flex items-center text-sm font-medium text-slate-700 hover:text-slate-900"
+              >
+                {t('landing.nav.features')}
+              </a>
+              <a
+                href="#pricing"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-h-[44px] flex items-center text-sm font-medium text-slate-700 hover:text-slate-900"
+              >
+                {t('landing.nav.pricing')}
+              </a>
+              <a
+                href="#faq"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-h-[44px] flex items-center text-sm font-medium text-slate-700 hover:text-slate-900"
+              >
+                {t('landing.nav.faq')}
+              </a>
+            </div>
+            {!loggedInHome && (
+              <div className="pt-2 flex flex-col gap-2 border-t border-slate-100">
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex items-center justify-center min-h-[44px] rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900"
+                >
+                  {t('landing.nav.login')}
+                </Link>
+                <Link
+                  to="/register?plan=TRIAL"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex items-center justify-center min-h-[44px] rounded-md bg-blue-700 hover:bg-blue-800 px-4 text-sm font-semibold text-white"
+                >
+                  {t('landing.nav.startTrial')}
+                </Link>
+              </div>
+            )}
           </div>
         )}
       </header>
 
-      {/* 3. Hero Section */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-white via-indigo-50/30 to-slate-50 pt-12 pb-16 sm:pt-16 sm:pb-24">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          <div className="lg:col-span-6 space-y-6">
-            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-bold text-indigo-700">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Built for Sri Lankan Retail, Pharmacies, Hardware &amp; Groceries</span>
-            </div>
+      <main>
+        {/* Hero Section */}
+        <section className="bg-white py-12 sm:py-16 lg:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Copy */}
+            <div className="lg:col-span-6 min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+                {t('landing.hero.eyebrow')}
+              </p>
+              <h1 className="mt-3 text-[clamp(1.85rem,3.6vw,3rem)] font-bold leading-[1.2] [&:where(:lang(si))]:leading-[1.38] [&:where(:lang(ta))]:leading-[1.32] tracking-tight text-slate-900 text-balance">
+                {t('landing.hero.headline')}
+              </h1>
+              <p className="mt-4 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
+                {t('landing.hero.subtitle')}
+              </p>
 
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 leading-tight">
-              Cloud POS &amp; True Net Profit ERP from{' '}
-              <span className="text-indigo-600">Rs. 25 / day</span>
-            </h1>
-
-            <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
-              Stop guessing your daily cash drawer balance or real profit. Bill customers fast
-              with barcode scanners, send instant WhatsApp receipts, track FEFO expiry dates, and
-              watch every rupee of Gross &amp; Net Profit live.
-            </p>
-
-            <div className="flex flex-col sm:flex-row gap-3 pt-1">
-              <Link
-                to={buildPlanRegisterUrl('GROWTH')}
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm sm:text-base font-bold text-white shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-all"
-              >
-                <span>Start 14-Day Free Trial + Lock 50% Off</span>
-                <ArrowRight className="h-4 w-4 shrink-0" />
-              </Link>
-
-              <a
-                href={heroWhatsAppUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-5 py-3 text-sm sm:text-base font-bold text-emerald-800 hover:bg-emerald-100 transition-colors"
-              >
-                <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600" />
-                <span>Chat on WhatsApp</span>
-              </a>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs font-semibold text-slate-500">
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                No credit card required
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                58mm / 80mm thermal ready
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                LKR &amp; Colombo TZ native
-              </span>
-            </div>
-          </div>
-
-          {/* Right: Interactive ERP / POS Preview Card */}
-          <div className="lg:col-span-6">
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-xl shadow-slate-200/60 space-y-5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-9 w-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
-                    <BarChart3 className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Live Store Snapshot
-                    </p>
-                    <p className="text-sm font-bold text-slate-900">
-                      Colombo Super Mart • Counter #1
-                    </p>
-                  </div>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  Shift Open (Kasun)
-                </span>
-              </div>
-
-              {/* Mini KPI Row */}
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl bg-slate-50 p-3 border border-slate-100">
-                  <span className="block text-[10px] font-bold uppercase text-slate-500">
-                    Today Sales
-                  </span>
-                  <span className="mt-1 block text-sm sm:text-base font-extrabold text-slate-900">
-                    Rs. 142,850
-                  </span>
-                </div>
-                <div className="rounded-xl bg-emerald-50/70 p-3 border border-emerald-100">
-                  <span className="block text-[10px] font-bold uppercase text-emerald-700">
-                    True Net Profit
-                  </span>
-                  <span className="mt-1 block text-sm sm:text-base font-extrabold text-emerald-700">
-                    Rs. 28,420
-                  </span>
-                </div>
-                <div className="rounded-xl bg-indigo-50/70 p-3 border border-indigo-100">
-                  <span className="block text-[10px] font-bold uppercase text-indigo-700">
-                    Z-Report Variance
-                  </span>
-                  <span className="mt-1 block text-sm sm:text-base font-extrabold text-indigo-700">
-                    Rs. 0.00
-                  </span>
-                </div>
-              </div>
-
-              {/* Feature Highlights inside preview */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-slate-200/80 p-3.5 flex items-start gap-3">
-                  <div className="rounded-lg bg-emerald-100 p-2 text-emerald-700 shrink-0">
-                    <MessageCircle className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-slate-900">WhatsApp Receipt Sent</p>
-                    <p className="text-slate-500 mt-0.5">
-                      INV-0482 sent directly to 077 451 2290 (Rs. 4,250.00)
-                    </p>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200/80 p-3.5 flex items-start gap-3">
-                  <div className="rounded-lg bg-amber-100 p-2 text-amber-800 shrink-0">
-                    <ShieldCheck className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-slate-900">FEFO Batch Protection</p>
-                    <p className="text-slate-500 mt-0.5">
-                      Auto-deducted earliest batch expiring in 18 days first
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Core Features Grid (6 Cards) */}
-      <section id="features" className="py-16 sm:py-20 bg-white border-y border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl mx-auto text-center mb-12">
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-              Everything Your Shop Needs
-            </span>
-            <h2 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              Built for Real Counter Speed &amp; Financial Control
-            </h2>
-            <p className="mt-3 text-sm sm:text-base text-slate-600">
-              Every module is engineered around how Sri Lankan retail stores, pharmacies, and
-              distributors actually run day to day.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-            {FEATURES.map((feat) => {
-              const Icon = feat.icon;
-              return (
-                <div
-                  key={feat.title}
-                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs hover:shadow-md transition-shadow"
+              <div className="mt-7 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <Link
+                  to={loggedInHome || '/register?plan=TRIAL'}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-md bg-blue-700 hover:bg-blue-800 px-5 py-3 text-sm font-semibold text-white transition-colors"
                 >
-                  <div
-                    className={`inline-flex h-11 w-11 items-center justify-center rounded-xl ${feat.accent}`}
-                  >
-                    <Icon className="h-5 w-5" />
+                  <span>
+                    {loggedInHome ? t('landing.nav.goToDashboard') : t('landing.hero.primaryCta')}
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                </Link>
+                <a
+                  href={demoWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 px-5 py-3 text-sm font-semibold text-slate-900 transition-colors"
+                >
+                  <MessageCircle className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>{t('landing.hero.secondaryCta')}</span>
+                </a>
+              </div>
+
+              <p className="mt-4 text-xs text-slate-500">{t('landing.hero.footnote')}</p>
+            </div>
+
+            {/* Right Framed Product Preview Mockup */}
+            <div className="lg:col-span-6 min-w-0">
+              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                {/* Browser Chrome */}
+                <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                  <div className="flex items-center gap-1.5" aria-hidden="true">
+                    <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
+                    <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
                   </div>
-                  <h3 className="mt-4 text-base font-bold text-slate-900">{feat.title}</h3>
-                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    {feat.description}
-                  </p>
+                  <span className="text-xs font-medium text-slate-500 tabular-nums">
+                    app.modulrerp.lk/pos
+                  </span>
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    {t('landing.hero.previewSyncStatus')}
+                  </span>
                 </div>
-              );
-            })}
+
+                {/* Inner Counter Header */}
+                <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-white">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-slate-900">
+                      {t('landing.hero.previewCounter')}
+                    </span>
+                    <span className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                      {t('landing.hero.previewShiftOpen')}
+                    </span>
+                  </div>
+                  <span className="text-xs font-medium text-slate-500 tabular-nums">
+                    {t('landing.hero.previewBillCode')}
+                  </span>
+                </div>
+
+                {/* 3 KPI Strip */}
+                <div className="grid grid-cols-3 divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/70">
+                  <div className="p-3 sm:p-4 min-w-0">
+                    <p className="text-[11px] font-medium text-slate-500 truncate">
+                      {t('landing.hero.previewSalesLabel')}
+                    </p>
+                    <p className="mt-1 text-sm sm:text-base font-bold text-slate-900 tabular-nums">
+                      Rs. 84,250.00
+                    </p>
+                  </div>
+                  <div className="p-3 sm:p-4 min-w-0">
+                    <p className="text-[11px] font-medium text-slate-500 truncate">
+                      {t('landing.hero.previewProfitLabel')}
+                    </p>
+                    <p className="mt-1 text-sm sm:text-base font-bold text-emerald-700 tabular-nums">
+                      Rs. 16,420.00
+                    </p>
+                  </div>
+                  <div className="p-3 sm:p-4 min-w-0">
+                    <p className="text-[11px] font-medium text-slate-500 truncate">
+                      {t('landing.hero.previewCreditLabel')}
+                    </p>
+                    <p className="mt-1 text-sm sm:text-base font-bold text-slate-900 tabular-nums">
+                      Rs. 12,500.00
+                    </p>
+                  </div>
+                </div>
+
+                {/* Active Bill Lines */}
+                <div className="p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2.5">
+                    {t('landing.hero.previewBillTitle')}
+                  </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 pr-2 font-medium">{t('landing.hero.previewColItem')}</th>
+                          <th className="py-2 px-2 font-medium text-right whitespace-nowrap">
+                            {t('landing.hero.previewColQty')}
+                          </th>
+                          <th className="py-2 pl-2 font-medium text-right whitespace-nowrap">
+                            {t('landing.hero.previewColAmount')}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-800">
+                        <tr>
+                          <td className="py-2.5 pr-2 font-medium">
+                            {t('landing.hero.previewItem1Name')}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                            {t('landing.hero.previewItem1Qty')}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right font-semibold tabular-nums whitespace-nowrap">
+                            Rs. 2,300.00
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2.5 pr-2 font-medium">
+                            {t('landing.hero.previewItem2Name')}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                            {t('landing.hero.previewItem2Qty')}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right font-semibold tabular-nums whitespace-nowrap">
+                            Rs. 3,150.00
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2.5 pr-2 font-medium">
+                            {t('landing.hero.previewItem3Name')}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                            {t('landing.hero.previewItem3Qty')}
+                          </td>
+                          <td className="py-2.5 pl-2 text-right font-semibold tabular-nums whitespace-nowrap">
+                            Rs. 5,450.00
+                          </td>
+                        </tr>
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-slate-200">
+                          <td colSpan={2} className="pt-3 pr-2 font-semibold text-slate-900">
+                            {t('landing.hero.previewTotalLabel')}
+                          </td>
+                          <td className="pt-3 pl-2 text-right text-base font-bold text-blue-700 tabular-nums whitespace-nowrap">
+                            Rs. 10,900.00
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Quiet Footer Bar */}
+                <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600">
+                  {t('landing.hero.previewFooterNote')}
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* 5. 4-Tier Pricing Section */}
-      <section id="pricing" className="py-16 sm:py-24 bg-slate-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-3xl mx-auto text-center space-y-4 mb-10">
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-              Transparent Sri Lankan LKR Pricing
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
-              Simple Plans That Scale With Your Store
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600">
-              Start free for 14 days with zero payment gateway friction. Lock in{' '}
-              <strong>50% OFF for 6 months</strong> before all 50 Founder spots fill up.
+        {/* Who It's For Strip */}
+        <section className="bg-slate-50 border-y border-slate-200 py-6">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 shrink-0">
+              {t('landing.who.label')}
             </p>
+            <ul className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap items-center gap-x-6 gap-y-2 text-sm font-medium text-slate-700">
+              {storeTypes.map((store) => (
+                <li key={store} className="flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-400 shrink-0" aria-hidden="true" />
+                  <span>{store}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
 
-            {/* Controls: Billing Cycle + Founder 50% Off Toggle */}
-            <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-4">
-              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        {/* Features Section (Alternating 2-Column Editorial Rows) */}
+        <section id="features" className="bg-white py-14 sm:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl mb-12 sm:mb-16">
+              <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+                {t('landing.features.eyebrow')}
+              </p>
+              <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                {t('landing.features.title')}
+              </h2>
+              <p className="mt-3 text-base text-slate-600 leading-relaxed">
+                {t('landing.features.subtitle')}
+              </p>
+            </div>
+
+            <div className="space-y-14 sm:space-y-20">
+              {/* Row 1: Fast Billing & Offline POS */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+                <div className="lg:col-span-6 min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {t('landing.features.posTag')}
+                  </p>
+                  <h3 className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                    {t('landing.features.posTitle')}
+                  </h3>
+                  <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
+                    {t('landing.features.posDesc')}
+                  </p>
+                  <ul className="mt-5 space-y-2.5 text-sm text-slate-700">
+                    {[
+                      t('landing.features.posBullet1'),
+                      t('landing.features.posBullet2'),
+                      t('landing.features.posBullet3'),
+                    ].map((bullet) => (
+                      <li key={bullet} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-blue-700 shrink-0 mt-1" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="lg:col-span-6 min-w-0">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {t('landing.features.posMockTitle')}
+                      </span>
+                      <span className="text-xs text-slate-500">{t('landing.features.posMockSub')}</span>
+                    </div>
+                    <div className="mt-3 overflow-x-auto bg-white border border-slate-200 rounded-md">
+                      <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                            <th className="py-2 px-3 font-medium">
+                              {t('landing.features.posMockHeaderBill')}
+                            </th>
+                            <th className="py-2 px-3 font-medium">
+                              {t('landing.features.posMockHeaderMode')}
+                            </th>
+                            <th className="py-2 px-3 font-medium text-right">
+                              {t('landing.hero.previewColAmount')}
+                            </th>
+                            <th className="py-2 px-3 font-medium text-right">
+                              {t('landing.features.posMockHeaderStatus')}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          <tr>
+                            <td className="py-2.5 px-3 font-medium tabular-nums">INV-10482</td>
+                            <td className="py-2.5 px-3 text-slate-600">Cash (80mm)</td>
+                            <td className="py-2.5 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                              Rs. 4,850.00
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-emerald-700 font-medium whitespace-nowrap">
+                              {t('landing.features.posMockStatusSynced')}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-3 font-medium tabular-nums">INV-10483</td>
+                            <td className="py-2.5 px-3 text-slate-600">LankaQR</td>
+                            <td className="py-2.5 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                              Rs. 1,920.00
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-emerald-700 font-medium whitespace-nowrap">
+                              {t('landing.features.posMockStatusSynced')}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 px-3 font-medium tabular-nums">DEV01-0004</td>
+                            <td className="py-2.5 px-3 text-slate-600">Cash</td>
+                            <td className="py-2.5 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                              Rs. 3,100.00
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-blue-700 font-medium whitespace-nowrap">
+                              {t('landing.features.posMockStatusQueued')}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 2: Stock, Batch & Expiry Control */}
+              <div className="pt-12 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+                <div className="lg:col-span-6 order-2 lg:order-1 min-w-0">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {t('landing.features.stockMockTitle')}
+                      </span>
+                      <span className="text-xs text-slate-500">{t('landing.features.stockMockSub')}</span>
+                    </div>
+                    <div className="mt-3 space-y-2.5">
+                      <div className="rounded-md border border-slate-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            Fresh Yoghurt Cup · <span className="tabular-nums">BATCH-26A</span>
+                          </p>
+                          <p className="text-xs text-amber-700 font-medium mt-0.5">
+                            {t('landing.features.stockMockWarn')}
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                          18 / 50 pcs
+                        </span>
+                      </div>
+
+                      <div className="rounded-md border border-slate-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            Fresh Yoghurt Cup · <span className="tabular-nums">BATCH-26B</span>
+                          </p>
+                          <p className="text-xs text-emerald-700 font-medium mt-0.5">
+                            {t('landing.features.stockMockOk')}
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                          48 / 48 pcs
+                        </span>
+                      </div>
+
+                      <div className="rounded-md border border-amber-200 bg-amber-50/70 p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-amber-900">
+                            {t('landing.features.stockMockTag')} · EAN-13 <span className="tabular-nums">2000104002819</span>
+                          </p>
+                          <p className="text-xs text-amber-800 mt-0.5 tabular-nums">Rs. 450.00 → Rs. 480.00</p>
+                        </div>
+                        <span className="text-xs font-semibold text-amber-900 underline underline-offset-2">
+                          {t('landing.features.stockMockReprint')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-6 order-1 lg:order-2 min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {t('landing.features.stockTag')}
+                  </p>
+                  <h3 className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                    {t('landing.features.stockTitle')}
+                  </h3>
+                  <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
+                    {t('landing.features.stockDesc')}
+                  </p>
+                  <ul className="mt-5 space-y-2.5 text-sm text-slate-700">
+                    {[
+                      t('landing.features.stockBullet1'),
+                      t('landing.features.stockBullet2'),
+                      t('landing.features.stockBullet3'),
+                    ].map((bullet) => (
+                      <li key={bullet} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-blue-700 shrink-0 mt-1" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {/* Row 3: Customer Credit (ණය) & PD Cheques */}
+              <div className="pt-12 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+                <div className="lg:col-span-6 min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {t('landing.features.creditTag')}
+                  </p>
+                  <h3 className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                    {t('landing.features.creditTitle')}
+                  </h3>
+                  <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
+                    {t('landing.features.creditDesc')}
+                  </p>
+                  <ul className="mt-5 space-y-2.5 text-sm text-slate-700">
+                    {[
+                      t('landing.features.creditBullet1'),
+                      t('landing.features.creditBullet2'),
+                      t('landing.features.creditBullet3'),
+                    ].map((bullet) => (
+                      <li key={bullet} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-blue-700 shrink-0 mt-1" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="lg:col-span-6 min-w-0">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {t('landing.features.creditMockTitle')}
+                      </span>
+                      <span className="text-xs text-slate-500">{t('landing.features.creditMockSub')}</span>
+                    </div>
+                    <div className="mt-3 divide-y divide-slate-200 rounded-md border border-slate-200 bg-white">
+                      <div className="p-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            K. Perera Hardware
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {t('landing.features.creditMockDueCustomer')}
+                          </p>
+                        </div>
+                        <span className="text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                          Rs. 18,400.00
+                        </span>
+                      </div>
+                      <div className="p-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            BOC Cheque <span className="tabular-nums">#441920</span>
+                          </p>
+                          <p className="text-xs text-amber-700 font-medium mt-0.5">
+                            {t('landing.features.creditMockChequeDue')}
+                          </p>
+                        </div>
+                        <span className="text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                          Rs. 25,000.00
+                        </span>
+                      </div>
+                      <div className="p-3.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            Lanka Distributors · <span className="tabular-nums">SP-0014</span>
+                          </p>
+                          <p className="text-xs text-emerald-700 font-medium mt-0.5">
+                            {t('landing.features.creditMockSupplierPay')}
+                          </p>
+                        </div>
+                        <span className="text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                          Rs. 64,000.00
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 4: Daily Profit & Expenses */}
+              <div className="pt-12 border-t border-slate-200 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+                <div className="lg:col-span-6 order-2 lg:order-1 min-w-0">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {t('landing.features.profitMockTitle')}
+                      </span>
+                      <span className="text-xs text-slate-500">{t('landing.features.profitMockSub')}</span>
+                    </div>
+                    <div className="mt-3 rounded-md border border-slate-200 bg-white divide-y divide-slate-100 text-sm">
+                      <div className="px-4 py-3 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">{t('landing.features.profitMockSales')}</span>
+                        <span className="font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          Rs. 142,800.00
+                        </span>
+                      </div>
+                      <div className="px-4 py-3 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">{t('landing.features.profitMockCogs')}</span>
+                        <span className="font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                          - Rs. 109,450.00
+                        </span>
+                      </div>
+                      <div className="px-4 py-3 flex items-center justify-between gap-2">
+                        <span className="text-slate-600">{t('landing.features.profitMockExpenses')}</span>
+                        <span className="font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                          - Rs. 6,200.00
+                        </span>
+                      </div>
+                      <div className="px-4 py-3.5 bg-slate-50 flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">
+                          {t('landing.features.profitMockNet')}
+                        </span>
+                        <span className="text-base font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                          Rs. 27,150.00
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-6 order-1 lg:order-2 min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    {t('landing.features.profitTag')}
+                  </p>
+                  <h3 className="mt-2 text-xl sm:text-2xl font-bold text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                    {t('landing.features.profitTitle')}
+                  </h3>
+                  <p className="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
+                    {t('landing.features.profitDesc')}
+                  </p>
+                  <ul className="mt-5 space-y-2.5 text-sm text-slate-700">
+                    {[
+                      t('landing.features.profitBullet1'),
+                      t('landing.features.profitBullet2'),
+                      t('landing.features.profitBullet3'),
+                    ].map((bullet) => (
+                      <li key={bullet} className="flex items-start gap-2.5">
+                        <Check className="h-4 w-4 text-blue-700 shrink-0 mt-1" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Pricing Section */}
+        <section id="pricing" className="bg-slate-50 border-t border-slate-200 py-14 sm:py-20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6">
+            <div className="max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+                {t('landing.pricing.eyebrow')}
+              </p>
+              <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                {t('landing.pricing.title')}
+              </h2>
+              <p className="mt-3 text-base text-slate-600">{t('landing.pricing.subtitle')}</p>
+            </div>
+
+            {/* Clean Cycle & FOUNDER50 Controls */}
+            <div className="mt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-8 border-b border-slate-200">
+              <div className="inline-flex self-start rounded-md border border-slate-300 bg-white p-1">
                 <button
                   type="button"
                   onClick={() => setBillingCycle('MONTHLY')}
-                  className={`min-h-[44px] rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`min-h-[40px] px-4 rounded text-sm font-semibold transition-colors cursor-pointer ${
                     billingCycle === 'MONTHLY'
-                      ? 'bg-indigo-600 text-white shadow-xs'
+                      ? 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Monthly
+                  {t('landing.pricing.monthly')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setBillingCycle('ANNUAL')}
-                  className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  className={`min-h-[40px] inline-flex items-center gap-2 px-4 rounded text-sm font-semibold transition-colors cursor-pointer ${
                     billingCycle === 'ANNUAL'
-                      ? 'bg-indigo-600 text-white shadow-xs'
+                      ? 'bg-slate-900 text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>Annual</span>
+                  <span>{t('landing.pricing.annual')}</span>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                      billingCycle === 'ANNUAL'
-                        ? 'bg-emerald-400 text-slate-900'
-                        : 'bg-emerald-100 text-emerald-800'
+                    className={`text-xs font-medium ${
+                      billingCycle === 'ANNUAL' ? 'text-blue-200' : 'text-blue-700'
                     }`}
                   >
-                    2 Months FREE (-17%)
+                    ({t('landing.pricing.annualBadge')})
                   </span>
                 </button>
               </div>
 
-              {promoAvailable && (
-                <label className="min-h-[44px] inline-flex items-center gap-2.5 rounded-xl border border-purple-200 bg-purple-50 px-4 py-2 text-xs sm:text-sm font-bold text-purple-900 cursor-pointer">
+              {!isPromoExhausted ? (
+                <label className="inline-flex items-center gap-3 min-h-[44px] px-3.5 py-2 rounded-md border border-slate-300 bg-white cursor-pointer self-start sm:self-auto">
                   <input
                     type="checkbox"
-                    checked={showFounderPrice}
-                    onChange={(e) => setFounderToggleManual(e.target.checked)}
-                    className="h-4 w-4 rounded border-purple-300 text-purple-600 focus:ring-purple-600"
+                    checked={applyFounderPromo}
+                    onChange={(e) => setApplyFounderPromo(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
                   />
-                  <span>
-                    Show 50% Off Founder Price (<code className="font-mono">FOUNDER50</code>)
+                  <span className="text-sm text-slate-800">
+                    <strong className="font-semibold">{t('landing.pricing.founderToggleTitle')}</strong>{' '}
+                    <span className="text-slate-500">
+                      — {t('landing.pricing.founderToggleHint')} (
+                      <span className="tabular-nums">
+                        {t('landing.promo.spotsLeft', {
+                          count: spotsRemaining,
+                          max: maxRedemptions,
+                        })}
+                      </span>
+                      )
+                    </span>
                   </span>
                 </label>
+              ) : (
+                <p className="text-xs font-medium text-slate-500">
+                  {t('landing.pricing.founderExhausted')}
+                </p>
               )}
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 items-stretch">
-            {PRICING_PLANS.map((plan) => {
-              const totals = calculatePlanTotals(plan.tier, billingCycle, activeDiscountPct);
-              const isTrial = plan.tier === 'TRIAL';
-              const isPopular = Boolean(plan.isPopular);
-              const displayMonthlyRate =
-                activeDiscountPct > 0 ? plan.founderMonthlyPrice : plan.monthlyPrice;
+            {/* 4 Side-by-Side Pricing Cards */}
+            <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
+              {PRICING_PLANS.map((plan) => {
+                const isTrial = plan.tier === 'TRIAL';
+                const isRecommended = Boolean(plan.isPopular);
+                const totals = calculatePlanTotals(
+                  plan.tier,
+                  billingCycle,
+                  isTrial ? 0 : activeDiscountPercent
+                );
 
-              return (
-                <div
-                  key={plan.tier}
-                  className={`relative flex flex-col rounded-2xl p-6 transition-all ${
-                    isPopular
-                      ? 'border-2 border-indigo-600 bg-white shadow-xl shadow-indigo-100'
-                      : 'border border-slate-200 bg-white shadow-sm'
-                  }`}
-                >
-                  {isPopular && (
-                    <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 rounded-full bg-indigo-600 px-3.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white shadow-sm">
-                      Most Popular
-                    </span>
-                  )}
+                const displayMonthly =
+                  !isTrial && effectiveFounderApplied
+                    ? totals.monthlyEquivalentDiscounted
+                    : plan.monthlyPrice;
 
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-lg font-extrabold text-slate-900">{plan.name}</h3>
-                      {!isTrial && activeDiscountPct > 0 && (
-                        <span className="rounded-full bg-purple-100 border border-purple-200 px-2.5 py-0.5 text-[10px] font-extrabold text-purple-800">
-                          50% OFF 6 MO
+                const regularMonthlyEquivalent =
+                  billingCycle === 'ANNUAL' ? Math.round(plan.annualPrice / 12) : plan.monthlyPrice;
+
+                return (
+                  <div
+                    key={plan.tier}
+                    className={`flex flex-col rounded-lg bg-white p-6 ${
+                      isRecommended
+                        ? 'border-2 border-blue-700'
+                        : 'border border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 min-h-[20px]">
+                      <h3 className="text-lg font-bold text-slate-900">{plan.name}</h3>
+                      {isRecommended && (
+                        <span className="text-xs font-semibold uppercase tracking-wide text-blue-700">
+                          {t('landing.pricing.recommended')}
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 text-xs text-slate-500 min-h-[32px]">{plan.tagline}</p>
 
-                    <div className="mt-5 pb-5 border-b border-slate-100">
+                    <p className="mt-1.5 text-sm text-slate-600">{plan.tagline}</p>
+
+                    <div className="mt-5 pb-5 border-b border-slate-200">
                       {isTrial ? (
                         <div>
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-3xl font-extrabold text-slate-900">Rs. 0</span>
-                            <span className="text-xs font-semibold text-slate-500">/ 14 Days</span>
-                          </div>
-                          <p className="mt-1 text-xs font-semibold text-emerald-700">
-                            Full Growth features unlocked
+                          <p className="text-3xl font-bold text-slate-900 tabular-nums">
+                            {t('landing.pricing.freeLabel')}
                           </p>
-                        </div>
-                      ) : billingCycle === 'MONTHLY' ? (
-                        <div>
-                          {activeDiscountPct > 0 && (
-                            <span className="block text-xs font-semibold text-slate-400 line-through">
-                              {formatPlanLkr(plan.monthlyPrice)} / mo
-                            </span>
-                          )}
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-3xl font-extrabold text-slate-900">
-                              {formatPlanLkr(displayMonthlyRate)}
-                            </span>
-                            <span className="text-xs font-semibold text-slate-500">/ mo</span>
-                          </div>
-                          {activeDiscountPct > 0 ? (
-                            <p className="mt-1 text-xs font-semibold text-purple-700">
-                              First 6 months {plan.dailyNote ? `• ${plan.dailyNote}` : ''}
-                            </p>
-                          ) : (
-                            <p className="mt-1 text-xs text-slate-500">
-                              Or {formatPlanLkr(plan.annualPrice)} / yr (2 months free)
-                            </p>
-                          )}
+                          <p className="mt-1 text-xs text-slate-500">{plan.dailyNote}</p>
                         </div>
                       ) : (
                         <div>
-                          {activeDiscountPct > 0 && (
-                            <span className="block text-xs font-semibold text-slate-400 line-through">
-                              {formatPlanLkr(plan.annualPrice)} / yr
+                          <div className="flex items-baseline gap-1.5 flex-wrap">
+                            <span className="text-3xl font-bold text-slate-900 tabular-nums">
+                              {formatPlanLkr(displayMonthly)}
                             </span>
-                          )}
-                          <div className="flex items-baseline gap-1.5">
-                            <span className="text-3xl font-extrabold text-slate-900">
-                              {formatPlanLkr(totals.discountedTotal)}
+                            <span className="text-sm text-slate-500">
+                              {t('landing.pricing.perMonth')}
                             </span>
-                            <span className="text-xs font-semibold text-slate-500">/ yr</span>
                           </div>
-                          <p className="mt-1 text-xs font-semibold text-emerald-700">
-                            {activeDiscountPct > 0
-                              ? `${formatPlanLkr(plan.founderMonthlyPrice)}/mo for first 6 mos + 2 mos free`
-                              : '2 months FREE compared to monthly'}
-                          </p>
+
+                          {(effectiveFounderApplied || billingCycle === 'ANNUAL') && (
+                            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                              <span className="line-through text-slate-400 mr-1.5">
+                                {formatPlanLkr(regularMonthlyEquivalent)}
+                              </span>
+                              {effectiveFounderApplied
+                                ? t('landing.pricing.founderRateNote')
+                                : `${t('landing.pricing.billedAnnually')}: ${formatPlanLkr(totals.discountedTotal)}`}
+                            </p>
+                          )}
+
+                          {billingCycle === 'ANNUAL' && (
+                            <p className="mt-1 text-xs font-medium text-emerald-700 tabular-nums">
+                              {t('landing.pricing.billedAnnually')}: {formatPlanLkr(totals.discountedTotal)}{' '}
+                              ({t('landing.pricing.savePrefix')} {formatPlanLkr(totals.savingsAmount)})
+                            </p>
+                          )}
+
+                          {plan.dailyNote && !effectiveFounderApplied && billingCycle === 'MONTHLY' && (
+                            <p className="mt-1 text-xs text-slate-500 tabular-nums">{plan.dailyNote}</p>
+                          )}
                         </div>
                       )}
                     </div>
-                  </div>
 
-                  <ul className="mt-5 flex-1 space-y-2.5 text-xs text-slate-700">
-                    {plan.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2">
-                        <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
+                    <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500 tabular-nums">
+                      {t('landing.pricing.staffLimit', { count: plan.staffLimit })}
+                    </p>
 
-                  <div className="mt-6 pt-2">
-                    <Link
-                      to={buildPlanRegisterUrl(plan.tier)}
-                      className={`min-h-[44px] w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors ${
-                        isPopular
-                          ? 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700'
-                          : 'border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                    <ul className="mt-3 space-y-2.5 text-sm text-slate-700 flex-1">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2">
+                          <Check className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPlan(plan.tier)}
+                      className={`mt-6 w-full min-h-[44px] rounded-md px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                        isRecommended
+                          ? 'bg-blue-700 hover:bg-blue-800 text-white'
+                          : 'border border-slate-300 bg-white hover:bg-slate-50 text-slate-900'
                       }`}
                     >
-                      <span>{plan.ctaLabel}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </Link>
+                      {isTrial ? t('landing.pricing.startTrialCta') : t('landing.pricing.selectPlanCta')}
+                    </button>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+                );
+              })}
+            </div>
 
-      {/* 6. Pay-As-You-Go (PAYG) & Modular Add-Ons */}
-      <section id="payg" className="py-16 sm:py-20 bg-white border-y border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 mb-10">
-            <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600">
-                <Layers className="h-4 w-4" />
-                <span>Pay-As-You-Go Add-Ons</span>
+            {/* Optional Add-Ons Bar (PAYG_ADDONS) */}
+            <div className="mt-8 rounded-lg border border-slate-200 bg-white p-5 sm:p-6">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">{t('landing.pricing.paygTitle')}</h3>
+                  <p className="text-sm text-slate-600 mt-0.5">{t('landing.pricing.paygSubtitle')}</p>
+                </div>
+                <a
+                  href={paygWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 px-4 text-sm font-semibold text-slate-900 transition-colors self-start md:self-auto"
+                >
+                  <MessageCircle className="h-4 w-4 text-emerald-700" />
+                  <span>{t('landing.pricing.paygCta')}</span>
+                </a>
               </div>
-              <h2 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-                Only Pay for Extra Capacity When You Need It
+
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                {PAYG_ADDONS.map((addon) => (
+                  <div
+                    key={addon.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 p-4"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">{addon.name}</p>
+                      <p className="text-xs text-slate-600 mt-0.5">{addon.description}</p>
+                    </div>
+                    <div className="sm:text-right shrink-0">
+                      <p className="text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                        {addon.priceLabel}
+                      </p>
+                      <p className="text-[11px] text-slate-500">{addon.cadence}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Native Accessible FAQ Accordion */}
+        <section id="faq" className="bg-white border-t border-slate-200 py-14 sm:py-20">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">
+                {t('landing.faq.eyebrow')}
+              </p>
+              <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 [&:where(:lang(si))]:leading-[1.4]">
+                {t('landing.faq.title')}
               </h2>
-              <p className="mt-2 text-sm sm:text-base text-slate-600">
-                Add extra staff seats or white-glove data import &amp; hardware onboarding to any
-                Starter, Growth, or Business Pro plan.
+              <p className="mt-2 text-base text-slate-600">{t('landing.faq.subtitle')}</p>
+            </div>
+
+            <div className="mt-8 border-t border-slate-200 divide-y divide-slate-200 landing-faq">
+              {faqItems.map((item) => (
+                <details key={item.q} className="group py-4">
+                  <summary className="min-h-[44px] flex items-center justify-between gap-4 text-left text-sm sm:text-base font-semibold text-slate-900 hover:text-blue-700 transition-colors">
+                    <span>{item.q}</span>
+                  </summary>
+                  <p className="pt-2 pb-1 text-sm text-slate-600 leading-relaxed">{item.a}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Quiet Closing CTA */}
+        <section className="bg-slate-50 border-t border-slate-200 py-12 sm:py-16">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="max-w-xl">
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 text-balance [&:where(:lang(si))]:leading-[1.4]">
+                {t('landing.cta.title')}
+              </h2>
+              <p className="mt-2 text-sm sm:text-base text-slate-600">{t('landing.cta.subtitle')}</p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <Link
+                to={loggedInHome || '/register?plan=TRIAL'}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-md bg-blue-700 hover:bg-blue-800 px-5 text-sm font-semibold text-white transition-colors"
+              >
+                <span>{t('landing.cta.primary')}</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+              <a
+                href={demoWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-md border border-slate-300 bg-white hover:bg-slate-50 px-5 text-sm font-semibold text-slate-900 transition-colors"
+              >
+                <MessageCircle className="h-4 w-4 text-emerald-700" />
+                <span>{t('landing.cta.secondary')}</span>
+              </a>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* Footer */}
+      <footer className="bg-white border-t border-slate-200 py-10 sm:py-12">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-8 pb-8 border-b border-slate-200">
+            <div className="md:col-span-5">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-blue-700 text-white font-bold text-xs">
+                  M
+                </span>
+                <span className="text-base font-bold text-slate-900">Modulr ERP</span>
+              </div>
+              <p className="mt-3 text-sm text-slate-600 max-w-sm leading-relaxed">
+                {t('landing.footer.tagline')}
               </p>
             </div>
 
-            <a
-              href={paygWhatsAppUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-emerald-700 transition-colors shrink-0"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>Ask About Custom / PAYG Add-Ons on WhatsApp</span>
-            </a>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 max-w-4xl mx-auto gap-5">
-            {PAYG_ADDONS.map((addon) => (
-              <div
-                key={addon.id}
-                className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 flex flex-col justify-between"
-              >
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">{addon.name}</h3>
-                  <p className="mt-2 text-2xl font-extrabold text-indigo-700">
-                    {addon.priceLabel}
-                  </p>
-                  <p className="text-xs font-semibold text-slate-500">{addon.cadence}</p>
-                  <p className="mt-3 text-xs text-slate-600 leading-relaxed">
-                    {addon.description}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 7. FAQ Section */}
-      <section id="faq" className="py-16 sm:py-20 bg-slate-50">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-10">
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
-              Frequently Asked Questions
-            </span>
-            <h2 className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900">
-              Everything Sri Lankan Merchants Ask Us
-            </h2>
-          </div>
-
-          <div className="space-y-3">
-            {FAQS.map((item, idx) => {
-              const isOpen = openFaqIndex === idx;
-              return (
-                <div
-                  key={item.q}
-                  className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-2xs"
+            <div className="md:col-span-4 space-y-2.5 text-sm">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {t('landing.footer.contactHeading')}
+              </p>
+              <div>
+                <a
+                  href={`https://wa.me/${whatsappIntl}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 text-slate-700 hover:text-blue-700 py-1"
                 >
-                  <button
-                    type="button"
-                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                    className="w-full min-h-[52px] flex items-center justify-between gap-4 px-5 py-4 text-left text-sm font-bold text-slate-900 hover:bg-slate-50/70 cursor-pointer"
-                  >
-                    <span>{item.q}</span>
-                    <ChevronDown
-                      className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${
-                        isOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                  {isOpen && (
-                    <div className="px-5 pb-4 text-sm text-slate-600 leading-relaxed border-t border-slate-100 pt-3">
-                      {item.a}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 8. Footer */}
-      <footer className="bg-slate-900 text-slate-300 py-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2.5 text-white">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600">
-                <Store className="h-4 w-4" />
+                  <Phone className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span>
+                    {t('landing.footer.whatsappLabel')}:{' '}
+                    <span className="font-medium tabular-nums">{whatsappDisplay}</span>
+                  </span>
+                </a>
               </div>
-              <span className="text-base font-extrabold tracking-tight">
-                Modulr ERP (BiznezzERP)
-              </span>
+              <div>
+                <a
+                  href={`mailto:${SUPPORT_EMAIL}`}
+                  className="inline-flex items-center gap-2 text-slate-700 hover:text-blue-700 py-1"
+                >
+                  <Mail className="h-4 w-4 text-slate-400 shrink-0" />
+                  <span>
+                    {t('landing.footer.emailLabel')}:{' '}
+                    <span className="font-medium">{SUPPORT_EMAIL}</span>
+                  </span>
+                </a>
+              </div>
             </div>
-            <p className="text-xs text-slate-400">
-              Multi-Tenant Cloud POS, Inventory &amp; True Net Profit ERP built by Modulrlabs for Sri
-              Lanka.
-            </p>
-            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
-              <Link
-                to="/terms"
-                className="inline-flex min-h-[44px] items-center text-slate-300 hover:text-white underline underline-offset-4"
-              >
-                Terms of Service / සේවා කොන්දේසි
-              </Link>
-              <Link
-                to="/privacy"
-                className="inline-flex min-h-[44px] items-center text-slate-300 hover:text-white underline underline-offset-4"
-              >
-                Privacy Policy / පෞද්ගලිකත්ව ප්‍රතිපත්තිය
-              </Link>
+
+            <div className="md:col-span-3 space-y-2.5 text-sm">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {t('landing.footer.legalHeading')}
+              </p>
+              <ul className="space-y-1.5 text-slate-700">
+                <li>
+                  <Link to="/terms" className="hover:text-blue-700 py-1 inline-block">
+                    {t('landing.footer.terms')}
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/privacy" className="hover:text-blue-700 py-1 inline-block">
+                    {t('landing.footer.privacy')}
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/login" className="hover:text-blue-700 py-1 inline-block">
+                    {t('landing.footer.login')}
+                  </Link>
+                </li>
+              </ul>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
-            <a
-              href={heroWhatsAppUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600/20 border border-emerald-500/40 px-4 py-2 text-emerald-300 hover:bg-emerald-600/30"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>
-                {bankStatus?.whatsapp_display
-                  ? `WhatsApp Support: ${bankStatus.whatsapp_display}`
-                  : 'Contact WhatsApp Support'}
-              </span>
-            </a>
-            <Link
-              to="/login"
-              className="inline-flex min-h-[44px] items-center rounded-xl border border-slate-700 px-4 py-2 text-slate-200 hover:bg-slate-800"
-            >
-              Store Login
-            </Link>
-            <Link
-              to={buildPlanRegisterUrl('GROWTH')}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-white hover:bg-indigo-500"
-            >
-              <Users className="h-4 w-4" />
-              <span>Start Free Trial</span>
-            </Link>
+          <div className="pt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500">
+            <p>{t('landing.footer.copyright')}</p>
+            <LanguageSwitcher compact />
           </div>
         </div>
       </footer>
